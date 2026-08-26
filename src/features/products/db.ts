@@ -1,6 +1,7 @@
 import type { D1Database } from '@cloudflare/workers-types';
 import { withPublicId } from '../ids/publicId.ts';
 import { AVAILABLE_STOCK_SQL, withAvailableStock } from './stock.ts';
+import { publicProductVisibilitySql } from '../auth/memberAccess';
 
 export interface Product {
   id: number;
@@ -25,6 +26,8 @@ export interface Product {
   country_of_origin: string | null;
   /** Short customs description; null → use product name at label time. */
   customs_description: string | null;
+  /** 1 = requires a member session in selective access mode. */
+  members_only: number;
   file_key: string | null;
   file_name: string | null;
   file_mime: string | null;
@@ -48,6 +51,7 @@ export interface ProductFields {
   hs_code: string | null;
   country_of_origin: string | null;
   customs_description: string | null;
+  members_only: number;
 }
 
 /** Full input for create/update — form fields plus resolved image key + slug. */
@@ -62,10 +66,12 @@ export async function listProducts(
   limit: number,
   offset = 0,
   orderBy = 'created_at DESC',
+  opts: { publicOnly?: boolean } = {},
 ): Promise<Product[]> {
+  const visibility = opts.publicOnly ? ` AND ${publicProductVisibilitySql('p')}` : '';
   const { results } = await db
     .prepare(
-      `SELECT p.*, ${AVAILABLE_STOCK_SQL} AS available_stock FROM products p WHERE active = 1 ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
+      `SELECT p.*, ${AVAILABLE_STOCK_SQL} AS available_stock FROM products p WHERE active = 1${visibility} ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
     )
     .bind(limit, offset)
     .all<Product & { available_stock: number }>();
@@ -73,9 +79,13 @@ export async function listProducts(
 }
 
 /** Total active products (for pagination). */
-export async function countProducts(db: D1Database): Promise<number> {
+export async function countProducts(
+  db: D1Database,
+  opts: { publicOnly?: boolean } = {},
+): Promise<number> {
+  const visibility = opts.publicOnly ? ` AND ${publicProductVisibilitySql('products')}` : '';
   const row = await db
-    .prepare('SELECT COUNT(*) AS n FROM products WHERE active = 1')
+    .prepare(`SELECT COUNT(*) AS n FROM products WHERE active = 1${visibility}`)
     .first<{ n: number }>();
   return row?.n ?? 0;
 }
@@ -192,15 +202,16 @@ export async function setRelatedIds(
 export async function getProductsByIds(
   db: D1Database,
   ids: number[],
-  opts: { activeOnly?: boolean } = {},
+  opts: { activeOnly?: boolean; publicOnly?: boolean } = {},
 ): Promise<Product[]> {
   const unique = [...new Set(ids.filter((id) => Number.isFinite(id) && id > 0))];
   if (unique.length === 0) return [];
   const placeholders = unique.map(() => '?').join(',');
   const activeClause = opts.activeOnly === false ? '' : ' AND active = 1';
+  const visibility = opts.publicOnly ? ` AND ${publicProductVisibilitySql('p')}` : '';
   const { results } = await db
     .prepare(
-      `SELECT p.*, ${AVAILABLE_STOCK_SQL} AS available_stock FROM products p WHERE id IN (${placeholders})${activeClause}`,
+      `SELECT p.*, ${AVAILABLE_STOCK_SQL} AS available_stock FROM products p WHERE id IN (${placeholders})${activeClause}${visibility}`,
     )
     .bind(...unique)
     .all<Product & { available_stock: number }>();
@@ -413,8 +424,8 @@ export async function createProduct(db: D1Database, p: ProductInput): Promise<nu
   return withPublicId('product', async (publicId) => {
     const row = await db
       .prepare(
-        `INSERT INTO products (name, slug, description, price_cents, currency, image_key, stock, active, weight_grams, requires_shipping, hs_code, country_of_origin, customs_description, public_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO products (name, slug, description, price_cents, currency, image_key, stock, active, weight_grams, requires_shipping, hs_code, country_of_origin, customs_description, members_only, public_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          RETURNING id`,
       )
       .bind(
@@ -431,6 +442,7 @@ export async function createProduct(db: D1Database, p: ProductInput): Promise<nu
         p.hs_code,
         p.country_of_origin,
         p.customs_description,
+        p.members_only,
         publicId,
       )
       .first<{ id: number }>();
@@ -443,7 +455,7 @@ export async function updateProduct(db: D1Database, id: number, p: ProductInput)
     .prepare(
       `UPDATE products
          SET name = ?, slug = ?, description = ?, price_cents = ?, currency = ?, image_key = ?, stock = ?, active = ?,
-             weight_grams = ?, requires_shipping = ?, hs_code = ?, country_of_origin = ?, customs_description = ?
+             weight_grams = ?, requires_shipping = ?, hs_code = ?, country_of_origin = ?, customs_description = ?, members_only = ?
        WHERE id = ?`,
     )
     .bind(
@@ -460,6 +472,7 @@ export async function updateProduct(db: D1Database, id: number, p: ProductInput)
       p.hs_code,
       p.country_of_origin,
       p.customs_description,
+      p.members_only,
       id,
     )
     .run();

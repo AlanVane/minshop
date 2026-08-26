@@ -1,4 +1,4 @@
-import type { APIRoute } from 'astro';
+import type { APIRoute, AstroCookies } from 'astro';
 import { env } from 'cloudflare:workers';
 import { getProductByPublicId, getProductBySlug, type Product } from '../../features/products/db';
 import {
@@ -29,6 +29,12 @@ import {
   methodBlockedByTax,
 } from '../../features/payments';
 import { getStoreSettings } from '../../features/settings/db';
+import {
+  hideMembersOnlyProducts,
+  memberLoginRedirect,
+  productRequiresMemberAccess,
+} from '../../features/auth/memberAccess';
+import { memberCodeIsActive, memberSessionCodeId } from '../../features/auth/member';
 import { createConfigRatesCalculator } from '../../features/shipping/calculator';
 import { shippingFor } from '../../features/shipping/effective';
 import { shipmentWeightFor } from '../../features/shipping/lines';
@@ -120,7 +126,7 @@ export const GET: APIRoute = async () => {
 // instead of a redirect. Form posts keep the existing browser flow below.
 export const POST: APIRoute = async ({ request, cookies, url, redirect }) => {
   if ((request.headers.get('content-type') ?? '').includes('application/json')) {
-    return handleJsonCheckout(request, url);
+    return handleJsonCheckout(request, url, cookies);
   }
 
   const form = await request.formData();
@@ -220,6 +226,24 @@ export const POST: APIRoute = async ({ request, cookies, url, redirect }) => {
       303,
     );
   }
+
+  let memberAuthenticated = false;
+  if (env.AUTH_SECRET) {
+    const codeId = await memberSessionCodeId(
+      cookies.get('member_session')?.value,
+      env.AUTH_SECRET,
+      Date.now() / 1000,
+    );
+    memberAuthenticated = !!(codeId && (await memberCodeIsActive(env.DB, codeId)));
+  }
+  if (hideMembersOnlyProducts(settings, memberAuthenticated)) {
+    for (const line of lines) {
+      if (await productRequiresMemberAccess(env.DB, line.product.id)) {
+        return redirect(memberLoginRedirect(url, '/cart'), 303);
+      }
+    }
+  }
+
   if (
     requestedRaw &&
     requestedRaw !== 'demo' &&
@@ -443,7 +467,11 @@ export const POST: APIRoute = async ({ request, cookies, url, redirect }) => {
  * standards aren't settled). Reuses the same createCheckout() as the browser
  * flow, so shipping/tax/discounts behave the same.
  */
-async function handleJsonCheckout(request: Request, url: URL): Promise<Response> {
+async function handleJsonCheckout(
+  request: Request,
+  url: URL,
+  cookies: AstroCookies,
+): Promise<Response> {
   const origin = url.origin;
 
   // Early reject on the declared size, then enforce the cap on the bytes we
@@ -480,6 +508,15 @@ async function handleJsonCheckout(request: Request, url: URL): Promise<Response>
   // Optional { method } selects the rail; default = the store's default (first
   // available). Must be one the store actually offers.
   const jsonSettings = await getStoreSettings(env.DB);
+  let memberAuthenticated = false;
+  if (env.AUTH_SECRET) {
+    const codeId = await memberSessionCodeId(
+      cookies.get('member_session')?.value,
+      env.AUTH_SECRET,
+      Date.now() / 1000,
+    );
+    memberAuthenticated = !!(codeId && (await memberCodeIsActive(env.DB, codeId)));
+  }
   const available = enabledMethods(jsonSettings);
   if (available.length === 0) {
     return cjson({ error: 'This store is not accepting payments right now.' }, 503);
@@ -618,6 +655,14 @@ async function handleJsonCheckout(request: Request, url: URL): Promise<Response>
       variant,
       extras,
     });
+  }
+
+  if (hideMembersOnlyProducts(jsonSettings, memberAuthenticated)) {
+    for (const line of lines) {
+      if (await productRequiresMemberAccess(env.DB, line.product.id)) {
+        return cjson({ error: 'Member access required.', login_url: '/login' }, 401);
+      }
+    }
   }
 
   const storeCurrency = cfg.currency;

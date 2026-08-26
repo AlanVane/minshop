@@ -16,25 +16,25 @@ export function createFtsSearch(db: D1Database): SearchProvider {
       const limit = Math.max(0, Math.trunc(options.limit ?? 50));
       const offset = Math.max(0, Math.trunc(options.offset ?? 0));
       const excludeIds = options.excludeIds ?? [];
-      const directTotal = await countSearchProducts(db, normalized);
+      const directTotal = await countSearchProducts(db, normalized, [], options.publicOnly);
       if (directTotal > 0) {
         const total =
           excludeIds.length > 0
-            ? await countSearchProducts(db, normalized, excludeIds)
+            ? await countSearchProducts(db, normalized, excludeIds, options.publicOnly)
             : directTotal;
-        const products = await searchProducts(db, normalized, limit, offset, excludeIds);
+        const products = await searchProducts(db, normalized, limit, offset, excludeIds, options.publicOnly);
         return { products, total, correctedTo: null };
       }
 
       const suggestion = await suggestQuery(db, normalized);
       if (suggestion) {
-        const correctedTotal = await countSearchProducts(db, suggestion);
+        const correctedTotal = await countSearchProducts(db, suggestion, [], options.publicOnly);
         if (correctedTotal > 0) {
           const total =
             excludeIds.length > 0
-              ? await countSearchProducts(db, suggestion, excludeIds)
+              ? await countSearchProducts(db, suggestion, excludeIds, options.publicOnly)
               : correctedTotal;
-          const products = await searchProducts(db, suggestion, limit, offset, excludeIds);
+          const products = await searchProducts(db, suggestion, limit, offset, excludeIds, options.publicOnly);
           return { products, total, correctedTo: suggestion };
         }
       }

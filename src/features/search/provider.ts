@@ -22,6 +22,8 @@ export interface SearchOptions {
   offset?: number;
   /** Product ids already supplied by a higher-priority provider. */
   excludeIds?: number[];
+  /** Hide members-only products from anonymous visitors (selective mode). */
+  publicOnly?: boolean;
 }
 
 export interface SearchProvider {

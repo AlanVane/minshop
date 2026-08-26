@@ -53,6 +53,8 @@ export type LoadedProductDetail =
     };
 
 export interface ProductDetailOptions {
+  /** Hide members-only related products for anonymous visitors. */
+  publicOnly?: boolean;
   slug: string | undefined;
   searchParams: URLSearchParams;
   settings: StoreSettings | undefined;
@@ -95,7 +97,7 @@ export async function loadProductDetail(
   // pays one concurrent wait instead of a serial chain.
   const [categories, storedRelated, variants, extras, gallery] = await Promise.all([
     categoriesForProduct(db, product.id),
-    getRelatedStored(product, RELATED_TARGET),
+    getRelatedStored(product, RELATED_TARGET, options.publicOnly),
     listVariants(db, product.id),
     listExtras(db, product.id),
     listProductImages(db, product.id),
@@ -105,7 +107,9 @@ export async function loadProductDetail(
   let related = semantic;
   if (related.length < RELATED_TARGET) {
     const seen = new Set(related.map((p) => p.id));
-    const byCategory = await relatedProducts(db, product.id, RELATED_TARGET + semantic.length);
+    const byCategory = await relatedProducts(db, product.id, RELATED_TARGET + semantic.length, {
+        publicOnly: options.publicOnly,
+      });
     related = [...related, ...byCategory.filter((p) => !seen.has(p.id))].slice(0, RELATED_TARGET);
   }
 

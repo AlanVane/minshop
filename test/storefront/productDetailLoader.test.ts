@@ -29,6 +29,7 @@ const rows = {
     hs_code: null,
     country_of_origin: null,
     customs_description: null,
+    members_only: 0,
     related_ids: null,
     created_at: '2026-01-01T00:00:00Z',
   } as Record<string, unknown>,

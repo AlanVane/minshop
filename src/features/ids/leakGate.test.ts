@@ -25,6 +25,7 @@ const product: Product = {
   hs_code: null,
   country_of_origin: null,
   customs_description: null,
+  members_only: 0,
   related_ids: null,
   created_at: '2026-06-18 00:00:00',
 };

@@ -10,21 +10,26 @@ import { MAX_PUBLIC_PAGE, paginate, queryHref, requestedPage } from '../paginati
 import Pagination from '../components/Pagination.astro';
 import { normalizeSearchQuery } from '../features/search/query';
 import { addCacheTags, productCacheTags } from '../features/cache/tags';
+import { hideMembersOnlyProducts } from '../features/auth/memberAccess';
 
 const q = normalizeSearchQuery(Astro.url.searchParams.get('q') ?? '');
 const PAGE_SIZE = 24;
 const requested = requestedPage(Astro.url.searchParams, MAX_PUBLIC_PAGE);
 const requestedOffset = (requested - 1) * PAGE_SIZE;
+const publicOnly = hideMembersOnlyProducts(
+  Astro.locals.settings,
+  Astro.locals.memberAuthenticated,
+);
 
 // The active backend (FTS5 keyword by default, or semantic Vectorize when
 // configured) decides how to match — and whether it auto-corrected a typo.
 const provider = await getSearchProvider();
 let result = q
-  ? await provider.search(q, { limit: PAGE_SIZE, offset: requestedOffset })
+  ? await provider.search(q, { limit: PAGE_SIZE, offset: requestedOffset, publicOnly })
   : { products: [], total: 0, correctedTo: null };
 const pageInfo = paginate(Astro.url.searchParams, result.total, PAGE_SIZE, MAX_PUBLIC_PAGE);
 if (q && pageInfo.offset !== requestedOffset) {
-  result = await provider.search(q, { limit: PAGE_SIZE, offset: pageInfo.offset });
+  result = await provider.search(q, { limit: PAGE_SIZE, offset: pageInfo.offset, publicOnly });
 }
 const { products, total, correctedTo: suggestion } = result;
 const { page, totalPages } = pageInfo;
@@ -43,6 +48,7 @@ const fillers =
         env.DB,
         products.map((p) => p.id),
         TARGET - products.length,
+        { publicOnly },
       )
     : [];
 addCacheTags(

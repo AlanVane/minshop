@@ -2,6 +2,7 @@ import type { D1Database } from '@cloudflare/workers-types';
 import type { Product } from './db';
 import { normalizeSearchQuery } from '../search/query';
 import { AVAILABLE_STOCK_SQL, withAvailableStock } from './stock';
+import { publicProductVisibilitySql } from '../auth/memberAccess';
 
 /**
  * Turn raw user input into a safe FTS5 MATCH query. FTS5 throws a syntax error
@@ -25,16 +26,18 @@ export async function countSearchProducts(
   db: D1Database,
   raw: string,
   excludeIds: number[] = [],
+  publicOnly = false,
 ): Promise<number> {
   const query = toFtsQuery(raw);
   if (!query) return 0;
+  const visibility = publicOnly ? ` AND ${publicProductVisibilitySql('p')}` : '';
 
   const row = await db
     .prepare(
       `SELECT COUNT(*) AS n
          FROM products_fts f
          JOIN products p ON p.id = f.rowid
-        WHERE products_fts MATCH ? AND p.active = 1${exclusionSql(excludeIds)}`,
+        WHERE products_fts MATCH ? AND p.active = 1${visibility}${exclusionSql(excludeIds)}`,
     )
     .bind(query, ...excludeIds)
     .first<{ n: number }>();
@@ -48,16 +51,18 @@ export async function searchProducts(
   limit = 50,
   offset = 0,
   excludeIds: number[] = [],
+  publicOnly = false,
 ): Promise<Product[]> {
   const query = toFtsQuery(raw);
   if (!query || limit <= 0) return [];
+  const visibility = publicOnly ? ` AND ${publicProductVisibilitySql('p')}` : '';
 
   const { results } = await db
     .prepare(
       `SELECT p.*, ${AVAILABLE_STOCK_SQL} AS available_stock
          FROM products_fts f
          JOIN products p ON p.id = f.rowid
-        WHERE products_fts MATCH ? AND p.active = 1${exclusionSql(excludeIds)}
+        WHERE products_fts MATCH ? AND p.active = 1${visibility}${exclusionSql(excludeIds)}
         ORDER BY bm25(products_fts)
         LIMIT ? OFFSET ?`,
     )

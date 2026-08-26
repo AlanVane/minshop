@@ -83,7 +83,7 @@ export function createVectorSearch(d: VectorSearchDeps): SearchProvider {
 
       const offset = Math.max(0, Math.trunc(options.offset ?? 0));
       const limit = Math.max(0, Math.trunc(options.limit ?? d.topK));
-      const products = await getProductsByIds(d.db, ids);
+      const products = await getProductsByIds(d.db, ids, { publicOnly: options.publicOnly });
       return {
         products: products.slice(offset, offset + limit),
         total: products.length,
