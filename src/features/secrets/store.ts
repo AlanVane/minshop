@@ -19,6 +19,7 @@ export type SecretName =
   | 'shippo_api_key'
   | 'tge_api_key'
   | 'tge_api_password'
+  | 'royal_mail_click_drop_api_key'
   | 'resend_api_key'
   | 'turnstile_secret_key'
   | 'lnbits_api_key'
@@ -31,6 +32,7 @@ export const SECRET_NAMES: readonly SecretName[] = [
   'shippo_api_key',
   'tge_api_key',
   'tge_api_password',
+  'royal_mail_click_drop_api_key',
   'resend_api_key',
   'turnstile_secret_key',
   'lnbits_api_key',

@@ -119,6 +119,7 @@ To swap/add a provider, write one adapter file + wire the factory:
 | `LightningBackend` | `payments/lightning/backend.ts` | `payments/lightning/index.ts` | phoenixd, lnbits |
 | `ShippingCalculator` | `shipping/calculator.ts` | (config-rates) | carrier rates (future) |
 | `LabelProvider` | `shipping/labelProvider.ts` | `shipping/labels.ts` | shippo, tge (fulfillment labels) |
+| *(Click & Drop push)* | `shipping/clickDrop.ts` | Admin order action | royal mail C&D create-order + dashboard link |
 | `StorageProvider` | `storage/provider.ts` | `storage/index.ts` | r2 |
 | `EmailProvider` | `email/provider.ts` | `email/index.ts` | resend, cloudflare |
 | `SearchProvider` | `search/provider.ts` | `search/index.ts` | fts, vector (Workers AI + Vectorize) |
