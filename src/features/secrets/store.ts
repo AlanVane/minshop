@@ -16,6 +16,7 @@ export type SecretName =
   | 'stripe_secret_key'
   | 'stripe_webhook_secret'
   | 'opennode_api_key'
+  | 'sumup_api_key'
   | 'shippo_api_key'
   | 'tge_api_key'
   | 'tge_api_password'
@@ -29,6 +30,7 @@ export const SECRET_NAMES: readonly SecretName[] = [
   'stripe_secret_key',
   'stripe_webhook_secret',
   'opennode_api_key',
+  'sumup_api_key',
   'shippo_api_key',
   'tge_api_key',
   'tge_api_password',
