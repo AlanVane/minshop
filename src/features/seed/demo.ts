@@ -27,14 +27,21 @@ export async function catalogIsEmpty(db: D1Database): Promise<boolean> {
 }
 
 /**
- * Load the demo catalog into D1. Idempotent (guarded inserts); runs in one batch.
- * Stamps the store-wide currency afterward — seed SQL omits currency and would
- * otherwise inherit the schema default (`usd`).
+ * Load the demo catalog into D1. Idempotent (guarded inserts); the inserts and
+ * the store-currency stamp run in ONE batch. If the stamp fails the whole seed
+ * rolls back, leaving the catalog empty for a retry instead of a USD catalog
+ * that blocks the next attempt.
  */
-export async function seedDemoCatalog(db: D1Database): Promise<void> {
+export async function seedDemoCatalog(
+  db: D1Database,
+  currency = getConfig().currency,
+): Promise<void> {
   const stmts = statements(demoSql);
   if (stmts.length === 0) return;
-  await db.batch(stmts.map((s) => db.prepare(s)));
-  const currency = getConfig().currency.toLowerCase();
-  await db.prepare('UPDATE products SET currency = ?').bind(currency).run();
+  await db.batch([
+    ...stmts.map((s) => db.prepare(s)),
+    db.prepare(`UPDATE products SET currency = ? WHERE currency = 'usd'`).bind(
+      currency.toLowerCase(),
+    ),
+  ]);
 }
