@@ -5,6 +5,7 @@ import { releaseExpiredReservations } from './features/orders/reservations';
 import { getSecret } from './features/secrets/store';
 import { getSetting } from './features/settings/db';
 import { syncPendingClickDropOrders } from './features/shipping/clickDropSync';
+import { sweepExpiredSumUpCheckouts } from './features/payments/sumupSweep';
 
 /**
  * Worker entrypoint.
@@ -50,6 +51,15 @@ async function runScheduledSweeps(): Promise<void> {
     }
   } catch (err) {
     console.error('Scheduled notification sweep failed:', err);
+  }
+
+  // SumUp releases stock only from a return/webhook nudge. Re-fetch expired
+  // pending rows so a lost nudge cannot hold inventory forever; only the
+  // provider's FAILED/EXPIRED answer releases the reservation.
+  try {
+    await sweepExpiredSumUpCheckouts(db, origin);
+  } catch (err) {
+    console.error('Scheduled SumUp sweep failed:', err);
   }
 
   // Click & Drop has no webhook for custom API keys — poll orders we pushed

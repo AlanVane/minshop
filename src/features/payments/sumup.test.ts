@@ -3,6 +3,8 @@ import {
   assertExpectedSumUpCheckout,
   sumupAmountValue,
 } from './sumup';
+import { methodBlockedByTax } from './index';
+import type { StoreSettings } from '../settings/db';
 
 describe('sumupAmountValue', () => {
   it('formats two-decimal currencies', () => {
@@ -56,5 +58,13 @@ describe('assertExpectedSumUpCheckout', () => {
         currency: 'EUR',
       }),
     ).toThrow(/currency/);
+  });
+});
+
+describe('methodBlockedByTax', () => {
+  it('blocks SumUp only when automatic tax is on', () => {
+    expect(methodBlockedByTax('sumup', { taxEnabled: true } as StoreSettings)).toBe(true);
+    expect(methodBlockedByTax('sumup', { taxEnabled: false } as StoreSettings)).toBe(false);
+    expect(methodBlockedByTax('stripe', { taxEnabled: true } as StoreSettings)).toBe(false);
   });
 });

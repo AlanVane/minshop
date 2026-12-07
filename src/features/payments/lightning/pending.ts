@@ -111,6 +111,17 @@ export async function markPendingSettled(db: D1Database, paymentHash: string): P
 }
 
 /**
+ * Flip a pending row to 'expired' after the provider confirmed it cannot settle.
+ * Conditional so a late paid webhook that already marked it settled wins.
+ */
+export async function markPendingExpired(db: D1Database, paymentHash: string): Promise<void> {
+  await db
+    .prepare(`UPDATE pending_payments SET status = 'expired' WHERE payment_hash = ? AND status = 'pending'`)
+    .bind(paymentHash)
+    .run();
+}
+
+/**
  * Build a PaidOrderInput from a settled pending row (pure). The cart snapshot was
  * stored as the compact checkout snapshot shape: [{ id, q, n, p }].
  * Lives here (not in a provider) so it stays free of `cloudflare:workers` imports

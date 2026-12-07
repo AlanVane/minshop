@@ -26,6 +26,7 @@ import {
   SUMUP_CHECKOUT_TTL_SECONDS,
   RESERVATION_EXPIRY_GRACE_SECONDS,
   DEMO_CHECKOUT_TTL_SECONDS,
+  methodBlockedByTax,
 } from '../../features/payments';
 import { getStoreSettings } from '../../features/settings/db';
 import { createConfigRatesCalculator } from '../../features/shipping/calculator';
@@ -213,6 +214,12 @@ export const POST: APIRoute = async ({ request, cookies, url, redirect }) => {
   const requestedRaw = String(form.get('method') ?? '').trim();
   const requested = requestedRaw as PaymentMethod;
   const settings = await getStoreSettings(env.DB);
+  if (requestedRaw === 'sumup' && methodBlockedByTax('sumup', settings)) {
+    return redirect(
+      `/cart?error=${encodeURIComponent('SumUp is unavailable while automatic tax is enabled.')}`,
+      303,
+    );
+  }
   if (
     requestedRaw &&
     requestedRaw !== 'demo' &&

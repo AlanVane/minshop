@@ -9,6 +9,7 @@ import { createOpenNodeProvider } from './opennode';
 import { createSumUpProvider } from './sumup';
 import { createDemoProvider } from './demo';
 import { getSecret, vaultReady } from '../secrets/store';
+import { getConfig } from '../../config';
 
 export type { PaymentProvider } from './provider';
 export {
@@ -68,7 +69,9 @@ export function isMethodAvailable(
 
 /** True when at least one REAL payment rail is configured (demo doesn't count). */
 export function hasRealMethod(settings: StoreSettings, vault = vaultReady()): boolean {
-  return ALL_METHODS.some((m) => isMethodAvailable(m, settings, vault));
+  return ALL_METHODS.some(
+    (m) => !methodBlockedByTax(m, settings) && isMethodAvailable(m, settings, vault),
+  );
 }
 
 /** No real rail configured: only the demo method can take a payment. */
@@ -79,6 +82,16 @@ export function paymentsInDemoMode(settings: StoreSettings, vault = vaultReady()
 /** The store's default rail (Settings → Payments; default 'stripe'). */
 export function defaultMethod(settings: StoreSettings): PaymentMethod {
   return settings.paymentProvider;
+}
+
+/**
+ * SumUp Hosted Checkout cannot apply Stripe Tax, and the checkout passes
+ * `automaticTax` only to Stripe. Hide it while automatic tax is on so a buyer
+ * cannot choose a rail that would silently skip tax. Pending SumUp payments
+ * still settle through the webhook; this gate is only for new checkouts.
+ */
+export function methodBlockedByTax(method: PaymentMethod, settings: StoreSettings): boolean {
+  return method === 'sumup' && (settings.taxEnabled ?? getConfig().tax.enabled);
 }
 
 /**
@@ -99,6 +112,7 @@ export function enabledMethods(
   const real = orderedReal
     .filter((m): m is Exclude<PaymentMethod, 'demo'> => m !== 'demo')
     .filter((m) => isMethodAvailable(m, settings, vault))
+    .filter((m) => !methodBlockedByTax(m, settings))
     .filter((m) => !off.has(m));
   if (off.has('demo')) return real;
   return def === 'demo' ? ['demo', ...real] : [...real, 'demo'];
@@ -117,7 +131,10 @@ export function offeredMethods(
 ): PaymentMethod[] {
   const off = new Set(settings.disabledPaymentMethods);
   const extra = ALL_METHODS.filter(
-    (m) => !OFFERED.includes(m) && isMethodAvailable(m, settings, vault),
+    (m) =>
+      !OFFERED.includes(m) &&
+      !methodBlockedByTax(m, settings) &&
+      isMethodAvailable(m, settings, vault),
   );
   return (['stripe', 'lightning', ...extra, 'demo'] as PaymentMethod[]).filter((m) => !off.has(m));
 }
