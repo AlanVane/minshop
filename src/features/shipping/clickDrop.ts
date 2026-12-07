@@ -77,7 +77,10 @@ export function buildClickDropCreatePayload(input: ClickDropPushInput): Record<s
   const linesCents = items.reduce((s, it) => s + it.price_cents * it.quantity, 0);
   const goodsCents = linesCents > 0 ? linesCents : subtotalCents;
 
-  const weightGrams = Math.max(1, Math.min(30000, order.shipping_weight_grams ?? 500));
+  if (order.shipping_weight_grams == null) {
+    throw new Error('Click & Drop requires a packed weight before a label can be bought.');
+  }
+  const weightGrams = Math.max(1, Math.min(30000, order.shipping_weight_grams));
   const ref = (order.public_id ?? `order-${order.created_at}`).slice(0, 40);
 
   const contents =
@@ -152,6 +155,12 @@ export async function pushOrderToClickDrop(
     return {
       ok: false,
       error: 'This order’s shipping address is incomplete — Click & Drop needs name, street, city, and country.',
+    };
+  }
+  if (input.order.shipping_weight_grams == null || input.order.shipping_weight_grams <= 0) {
+    return {
+      ok: false,
+      error: 'This order has no packed weight. Set the shipping weight before pushing to Click & Drop.',
     };
   }
 

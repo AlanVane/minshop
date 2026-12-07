@@ -175,4 +175,17 @@ describe('pushOrderToClickDrop', () => {
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toContain('Invalid postcode');
   });
+
+  it('refuses to push an order with no packed weight', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const result = await pushOrderToClickDrop('key', {
+      order: { ...order, shipping_weight_grams: null },
+      shipTo,
+      items: [],
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain('no packed weight');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });
