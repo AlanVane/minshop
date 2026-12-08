@@ -83,6 +83,7 @@ export function isMemberPublicPath(pathname: string): boolean {
     pathname.startsWith('/pay/') ||
     pathname === '/api/webhook' ||
     pathname.startsWith('/api/webhook/') ||
+    pathname === '/api/paypal/return' ||
     pathname === '/api/health' ||
     pathname.startsWith('/admin') ||
     pathname.startsWith('/api/admin') ||

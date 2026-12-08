@@ -11,7 +11,7 @@ import { readBoundedText } from '../../../features/http/requestBody';
 
 export const prerender = false;
 
-const METHODS: PaymentMethod[] = ['stripe', 'lightning', 'opennode', 'sumup'];
+const METHODS: PaymentMethod[] = ['stripe', 'lightning', 'opennode', 'paypal', 'sumup'];
 
 const MAX_WEBHOOK_BYTES = 1024 * 1024;
 
