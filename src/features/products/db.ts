@@ -1,7 +1,7 @@
 import type { D1Database } from '@cloudflare/workers-types';
 import { withPublicId } from '../ids/publicId.ts';
 import { AVAILABLE_STOCK_SQL, withAvailableStock } from './stock.ts';
-import { publicProductVisibilitySql } from '../auth/memberAccess';
+import { publicProductVisibilitySql } from '../auth/memberAccess.ts';
 
 export interface Product {
   id: number;
@@ -450,31 +450,38 @@ export async function createProduct(db: D1Database, p: ProductInput): Promise<nu
   });
 }
 
-export async function updateProduct(db: D1Database, id: number, p: ProductInput): Promise<void> {
+/** A partial product edit; undefined fields are left untouched. */
+export type ProductUpdate = Partial<ProductInput>;
+
+const PRODUCT_UPDATE_FIELDS = [
+  'name',
+  'slug',
+  'description',
+  'price_cents',
+  'currency',
+  'image_key',
+  'stock',
+  'active',
+  'weight_grams',
+  'requires_shipping',
+  'hs_code',
+  'country_of_origin',
+  'customs_description',
+  'members_only',
+] as const satisfies readonly (keyof ProductUpdate)[];
+
+export async function updateProduct(
+  db: D1Database,
+  id: number,
+  patch: ProductUpdate,
+): Promise<void> {
+  // Only the fields the caller actually set. Writing every column here would
+  // let a partial edit (MCP, a future API) clear the fields it did not touch.
+  const fields = PRODUCT_UPDATE_FIELDS.filter((field) => patch[field] !== undefined);
+  if (fields.length === 0) return;
   await db
-    .prepare(
-      `UPDATE products
-         SET name = ?, slug = ?, description = ?, price_cents = ?, currency = ?, image_key = ?, stock = ?, active = ?,
-             weight_grams = ?, requires_shipping = ?, hs_code = ?, country_of_origin = ?, customs_description = ?, members_only = ?
-       WHERE id = ?`,
-    )
-    .bind(
-      p.name,
-      p.slug,
-      p.description,
-      p.price_cents,
-      p.currency,
-      p.image_key,
-      p.stock,
-      p.active,
-      p.weight_grams,
-      p.requires_shipping,
-      p.hs_code,
-      p.country_of_origin,
-      p.customs_description,
-      p.members_only,
-      id,
-    )
+    .prepare(`UPDATE products SET ${fields.map((field) => `${field} = ?`).join(', ')} WHERE id = ?`)
+    .bind(...fields.map((field) => patch[field]), id)
     .run();
 }
 
