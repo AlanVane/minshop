@@ -480,4 +480,13 @@ export const adminSettings = {
   "adminSettings.chip.apiUrl": "URL API",
   "adminSettings.chip.apiUrlPlaceholder": "(puste = live; https://gate.chip-in.asia/api/v1)",
   "adminSettings.chip.webhookHelp": "Utwórz webhook na portal.chip-in.asia wskazujący na <code class=\"text-[11px]\">/api/webhook/chip</code> ze zdarzeniami <code class=\"text-[11px]\">purchase.paid</code>, <code class=\"text-[11px]\">purchase.expired</code> i <code class=\"text-[11px]\">purchase.cancelled</code>, a następnie wklej jego <code class=\"text-[11px]\">public_key</code>. Każdy webhook ma własny klucz — klucz publiczny sprzedawcy nie zweryfikuje tych dostaw. Zwroty: na razie przez portal CHIP.",
+  "adminSettings.payments.paystack": "Paystack",
+  "adminSettings.paystack.notInstalled": "Dodaj klucz sekretny, aby uruchomić",
+  "adminSettings.paystack.taxHidden": "Ukryte przy kasie, gdy włączony jest automatyczny podatek: Paystack nie obsługuje Stripe Tax.",
+  "adminSettings.paystack.currencyNote": "Paystack obsługuje NGN, GHS, ZAR, KES, USD i XOF. Ten sklep używa {currency}.",
+  "adminSettings.paystack.secretKey": "Klucz sekretny",
+  "adminSettings.paystack.secretKeyHint": "sk_test_… lub sk_live_…",
+  "adminSettings.paystack.webhookSecret": "Signing secret webhooka (opcjonalnie)",
+  "adminSettings.paystack.webhookSecretHint": "whsec_… — włącza weryfikację Paystack-Signature z ochroną przed replay",
+  "adminSettings.paystack.webhookHelp": "Wskaż webhook Paystack na <code class=\"text-[11px]\">/api/webhook/paystack</code> (zdarzenie: <code class=\"text-[11px]\">charge.success</code>). Zwroty z Admina korzystają z API zwrotów Paystack; zwroty z dashboardu nie są synchronizowane.",
 } satisfies Catalog;

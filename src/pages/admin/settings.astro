@@ -16,6 +16,7 @@ import { getConfig, formatPrice } from '../../config';
 import {
   isMethodAvailable,
   isPaymentMethod,
+  paystackSupportsCurrency,
   type PaymentMethod,
 } from '../../features/payments';
 import {
@@ -344,6 +345,8 @@ if (Astro.request.method === 'POST') {
       String(form.get('chip_api_url') ?? '').trim() || null,
     );
     await applySecrets(['chip_api_key', 'chip_webhook_public_key']);
+  } else if (action === 'save_paystack') {
+    await applySecrets(['paystack_secret_key', 'paystack_webhook_secret']);
   }
   // Admin saves are deliberately coarse and infrequent. Purge both public
   // dependency roots after the write rather than risk a newly added setting
@@ -493,6 +496,7 @@ const paymentMethods: { m: PaymentMethod; label: string }[] = [
   { m: 'paypal', label: t('adminSettings.payments.paypal') },
   { m: 'sumup', label: t('adminSettings.payments.sumup') },
   { m: 'chip', label: t('adminSettings.payments.chip') },
+  { m: 'paystack', label: t('adminSettings.payments.paystack') },
   { m: 'demo', label: t('adminSettings.payments.demo') },
 ];
 const pmRows = paymentMethods.map((r) => {
@@ -1295,6 +1299,42 @@ const sections = [
           <SecretField name="chip_webhook_public_key" label={t('adminSettings.chip.webhookPublicKey')} hint={t('adminSettings.chip.webhookPublicKeyHint')} storedInD1={inD1('chip_webhook_public_key')} vault={vault} />
           <p class="text-xs text-gray-500">
             <Fragment set:html={th('adminSettings.chip.webhookHelp')} />
+          </p>
+          {vault && (
+            <button type="submit" class="mt-1 rounded-md bg-brand px-4 py-2 text-xs font-medium uppercase tracking-wider text-white hover:bg-brand-hover">
+              {t('adminSettings.common.save')}
+            </button>
+          )}
+        </form>
+      </div>
+
+      {/* Paystack */}
+      <div class="rounded-lg border border-gray-200 bg-white p-4">
+        <div class="mb-3 flex items-center justify-between gap-3">
+          <div>
+            <p class="font-medium">{t('adminSettings.payments.paystack')}</p>
+            <p class={pmMap.paystack.installed ? 'text-xs text-gray-500' : 'text-xs text-amber-700'}>
+              {pmMap.paystack.installed ? t('adminSettings.common.live') : t('adminSettings.paystack.notInstalled')}
+            </p>
+          </div>
+          {pmMap.paystack.installed && <MethodToggle method="paystack" enabled={pmMap.paystack.enabled} label={t('adminSettings.payments.paystack')} />}
+        </div>
+        {(settings.taxEnabled ?? cfg.tax.enabled) && (
+          <p class="mb-3 text-xs text-amber-700">
+            {t('adminSettings.paystack.taxHidden')}
+          </p>
+        )}
+        {!paystackSupportsCurrency(currency) && (
+          <p class="mb-3 text-xs text-amber-700">
+            {t('adminSettings.paystack.currencyNote', { currency: currency.toUpperCase() })}
+          </p>
+        )}
+        <form method="POST" class="space-y-3 border-t border-gray-100 pt-3">
+          <input type="hidden" name="_action" value="save_paystack" />
+          <SecretField name="paystack_secret_key" label={t('adminSettings.paystack.secretKey')} hint={t('adminSettings.paystack.secretKeyHint')} storedInD1={inD1('paystack_secret_key')} vault={vault} />
+          <SecretField name="paystack_webhook_secret" label={t('adminSettings.paystack.webhookSecret')} hint={t('adminSettings.paystack.webhookSecretHint')} storedInD1={inD1('paystack_webhook_secret')} vault={vault} />
+          <p class="text-xs text-gray-500">
+            <Fragment set:html={th('adminSettings.paystack.webhookHelp')} />
           </p>
           {vault && (
             <button type="submit" class="mt-1 rounded-md bg-brand px-4 py-2 text-xs font-medium uppercase tracking-wider text-white hover:bg-brand-hover">

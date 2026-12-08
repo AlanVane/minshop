@@ -222,4 +222,13 @@ export const settingsGeneral = {
   "adminSettings.chip.apiUrl": "API URL",
   "adminSettings.chip.apiUrlPlaceholder": "（留空 = 正式環境；https://gate.chip-in.asia/api/v1）",
   "adminSettings.chip.webhookHelp": "在 portal.chip-in.asia 建立指向 <code class=\"text-[11px]\">/api/webhook/chip</code> 的 webhook，訂閱 <code class=\"text-[11px]\">purchase.paid</code>、<code class=\"text-[11px]\">purchase.expired</code> 與 <code class=\"text-[11px]\">purchase.cancelled</code>，然後貼上其 <code class=\"text-[11px]\">public_key</code>。每個 webhook 都有專屬金鑰——商戶層級公鑰無法驗證這些通知。退款：目前請使用 CHIP 後台。",
+  "adminSettings.payments.paystack": "Paystack",
+  "adminSettings.paystack.notInstalled": "新增密鑰後即可啟用",
+  "adminSettings.paystack.taxHidden": "啟用自動稅金時會在結帳隱藏：Paystack 無法套用 Stripe Tax。",
+  "adminSettings.paystack.currencyNote": "Paystack 支援 NGN、GHS、ZAR、KES、USD 與 XOF。此商店使用 {currency}。",
+  "adminSettings.paystack.secretKey": "密鑰",
+  "adminSettings.paystack.secretKeyHint": "sk_test_… 或 sk_live_…",
+  "adminSettings.paystack.webhookSecret": "Webhook 簽章密鑰（選填）",
+  "adminSettings.paystack.webhookSecretHint": "whsec_… — 啟用具重放保護的 Paystack-Signature 驗證",
+  "adminSettings.paystack.webhookHelp": "將 Paystack webhook 指向 <code class=\"text-[11px]\">/api/webhook/paystack</code>（事件：<code class=\"text-[11px]\">charge.success</code>）。從管理後台發起的退款會使用 Paystack 退款 API；Paystack 後台的退款不會同步回來。",
 } satisfies Catalog;

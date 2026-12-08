@@ -22,6 +22,8 @@ export type SecretName =
   | 'sumup_api_key'
   | 'chip_api_key'
   | 'chip_webhook_public_key'
+  | 'paystack_secret_key'
+  | 'paystack_webhook_secret'
   | 'shippo_api_key'
   | 'tge_api_key'
   | 'tge_api_password'
@@ -41,6 +43,8 @@ export const SECRET_NAMES: readonly SecretName[] = [
   'sumup_api_key',
   'chip_api_key',
   'chip_webhook_public_key',
+  'paystack_secret_key',
+  'paystack_webhook_secret',
   'shippo_api_key',
   'tge_api_key',
   'tge_api_password',

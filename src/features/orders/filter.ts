@@ -61,6 +61,7 @@ const METHOD_LABELS: Record<string, MessageKey | null> = {
   opennode: "adminOrders.filter.methodOpennode",
   sumup: "adminOrders.filter.methodSumup",
   chip: "adminOrders.filter.methodChip",
+  paystack: "adminOrders.filter.methodPaystack",
   demo: "adminOrders.filter.methodDemo",
 };
 

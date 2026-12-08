@@ -313,7 +313,7 @@ export function createChipProvider(
           0,
         ) + shippingCents;
       const publicId = params.metadata?.public_id ?? crypto.randomUUID();
-      const email = params.selectedShipping?.email ?? null;
+      const email = params.customerEmail ?? params.selectedShipping?.email ?? null;
 
       // CHIP totals products only; shipping must be a named line so the buyer
       // sees it and CHIP's total matches the reservation.

@@ -6,6 +6,7 @@ export const OPENNODE_CHECKOUT_TTL_SECONDS = 10 * 60;
 export const SUMUP_CHECKOUT_TTL_SECONDS = 30 * 60;
 export const PAYPAL_CHECKOUT_TTL_SECONDS = 30 * 60;
 export const CHIP_CHECKOUT_TTL_SECONDS = 30 * 60;
+export const PAYSTACK_CHECKOUT_TTL_SECONDS = 30 * 60;
 export const RESERVATION_EXPIRY_GRACE_SECONDS = 5 * 60;
 
 /**
@@ -45,6 +46,8 @@ export interface CreateCheckoutParams {
   accessToken?: string;
   /** Server-side cart snapshot for adapters that persist pending payment state. */
   orderItemsJson?: string;
+  /** Buyer email when the rail needs one but no shipping step collected it. */
+  customerEmail?: string;
   /** Show the "add promotion code" field on hosted checkout (codes live in Stripe). */
   allowPromotionCodes?: boolean;
   /** Compute sales tax / VAT via Stripe Tax (requires Stripe Tax activated). */

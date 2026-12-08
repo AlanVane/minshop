@@ -8,6 +8,7 @@ import { syncPendingClickDropOrders } from './features/shipping/clickDropSync';
 import { sweepExpiredSumUpCheckouts } from './features/payments/sumupSweep';
 import { sweepExpiredPayPalOrders } from './features/payments/paypalSweep';
 import { sweepExpiredChipPurchases } from './features/payments/chipSweep';
+import { sweepExpiredPaystackTransactions } from './features/payments/paystackSweep';
 
 /**
  * Worker entrypoint.
@@ -79,6 +80,14 @@ async function runScheduledSweeps(): Promise<void> {
     await sweepExpiredChipPurchases(db, origin);
   } catch (err) {
     console.error('Scheduled CHIP sweep failed:', err);
+  }
+
+  // Paystack only webhooks successes. Re-verify expired pending transactions;
+  // abandoned ones release, pending ones are re-checked later.
+  try {
+    await sweepExpiredPaystackTransactions(db, origin);
+  } catch (err) {
+    console.error('Scheduled Paystack sweep failed:', err);
   }
 
   // Click & Drop has no webhook for custom API keys — poll orders we pushed

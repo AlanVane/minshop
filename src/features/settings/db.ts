@@ -53,7 +53,7 @@ export type SettingKey =
   | 'email_notify_to' // owner "new order" alert recipient; absent = store.config.ts notifyTo
   | 'turnstile_enabled' // '1' = bot challenge on (admin login + customer sign-in); absent = off
   | 'turnstile_site_key' // Turnstile public sitekey
-  | 'payment_provider' // 'stripe' | 'lightning' | 'opennode' | 'paypal' | 'sumup' | 'chip' | 'demo'; absent = stripe
+  | 'payment_provider' // 'stripe' | 'lightning' | 'opennode' | 'paypal' | 'sumup' | 'chip' | 'paystack' | 'demo'; absent = stripe
   | 'lightning_backend' // 'phoenixd' | 'lnbits'; absent = phoenixd
   | 'lnbits_url' // LNbits node URL (the invoice/read key is in the vault)
   | 'phoenixd_url' // phoenixd node URL (the password is in the vault)
@@ -131,7 +131,15 @@ export interface StoreSettings {
   /** Turnstile public sitekey, or null. (The secret lives in the vault.) */
   turnstileSiteKey: string | null;
   /** Default payment rail (Settings → Payments). Default 'stripe'. */
-  paymentProvider: 'stripe' | 'lightning' | 'opennode' | 'paypal' | 'sumup' | 'chip' | 'demo';
+  paymentProvider:
+    | 'stripe'
+    | 'lightning'
+    | 'opennode'
+    | 'paypal'
+    | 'sumup'
+    | 'chip'
+    | 'paystack'
+    | 'demo';
   /** Self-hosted Lightning node (when provider/rail is lightning). Default 'phoenixd'. */
   lightningBackend: 'phoenixd' | 'lnbits';
   /** Lightning node URLs, or null. (The key/password live in the vault.) */
@@ -243,6 +251,7 @@ export function parseStoreSettings(
       : map.get('payment_provider') === 'paypal' ? 'paypal'
       : map.get('payment_provider') === 'sumup' ? 'sumup'
       : map.get('payment_provider') === 'chip' ? 'chip'
+      : map.get('payment_provider') === 'paystack' ? 'paystack'
       : map.get('payment_provider') === 'demo' ? 'demo'
       : 'stripe',
     lightningBackend: map.get('lightning_backend') === 'lnbits' ? 'lnbits' : 'phoenixd',

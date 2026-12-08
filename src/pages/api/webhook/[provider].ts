@@ -18,6 +18,7 @@ const METHODS: PaymentMethod[] = [
   'paypal',
   'sumup',
   'chip',
+  'paystack',
 ];
 
 const MAX_WEBHOOK_BYTES = 1024 * 1024;

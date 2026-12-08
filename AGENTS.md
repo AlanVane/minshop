@@ -92,7 +92,7 @@ src/
   features/
     products/  db · form · image · ProductForm.astro · sort · search · stock · slug
     orders/    db · number · reservations (atomic checkout stock holds)
-    payments/  provider (port) · stripe · sumup · chip · opennode · lightning-provider · index (factory)
+    payments/  provider (port) · stripe · sumup · chip · paystack · opennode · lightning-provider · index (factory)
                lightning/  backend (port) · phoenixd · lnbits · index · rate · pending
     shipping/  calculator (zones + ShippingCalculator port)
     storage/   provider (port) · r2 · index (factory)
@@ -115,7 +115,7 @@ To swap/add a provider, write one adapter file + wire the factory:
 
 | Port | Where | Factory | Adapters |
 |---|---|---|---|
-| `PaymentProvider` | `payments/provider.ts` | `payments/index.ts` | stripe, sumup, chip, opennode, lightning |
+| `PaymentProvider` | `payments/provider.ts` | `payments/index.ts` | stripe, sumup, chip, paystack, opennode, lightning |
 | `LightningBackend` | `payments/lightning/backend.ts` | `payments/lightning/index.ts` | phoenixd, lnbits |
 | `ShippingCalculator` | `shipping/calculator.ts` | (config-rates) | carrier rates (future) |
 | `LabelProvider` | `shipping/labelProvider.ts` | `shipping/labels.ts` | shippo, tge (fulfillment labels) |

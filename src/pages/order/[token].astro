@@ -52,6 +52,7 @@ const PAYMENT_LABELS: Record<string, string> = {
   paypal: 'PayPal',
   sumup: 'SumUp',
   chip: 'CHIP',
+  paystack: 'Paystack',
   demo: t('order.payment.demo'),
 };
 const paymentLabel = order?.payment_method ? PAYMENT_LABELS[order.payment_method] ?? null : null;

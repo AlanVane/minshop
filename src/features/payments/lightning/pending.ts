@@ -122,6 +122,20 @@ export async function markPendingExpired(db: D1Database, paymentHash: string): P
     .run();
 }
 
+/** Push a still-pending row's next sweep deadline forward without changing status. */
+export async function touchPendingExpiry(
+  db: D1Database,
+  paymentHash: string,
+  expiresAt: string,
+): Promise<void> {
+  await db
+    .prepare(
+      `UPDATE pending_payments SET expires_at = ? WHERE payment_hash = ? AND status = 'pending'`,
+    )
+    .bind(expiresAt, paymentHash)
+    .run();
+}
+
 /**
  * Build a PaidOrderInput from a settled pending row (pure). The cart snapshot was
  * stored as the compact checkout snapshot shape: [{ id, q, n, p }].

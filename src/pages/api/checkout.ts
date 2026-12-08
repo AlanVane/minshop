@@ -30,6 +30,7 @@ import {
   PAYPAL_CHECKOUT_TTL_SECONDS,
   SUMUP_CHECKOUT_TTL_SECONDS,
   CHIP_CHECKOUT_TTL_SECONDS,
+  PAYSTACK_CHECKOUT_TTL_SECONDS,
   RESERVATION_EXPIRY_GRACE_SECONDS,
   DEMO_CHECKOUT_TTL_SECONDS,
   methodBlockedByTax,
@@ -133,7 +134,9 @@ function reservationTtlSeconds(method: PaymentMethod): number {
           ? SUMUP_CHECKOUT_TTL_SECONDS
           : method === "chip"
             ? CHIP_CHECKOUT_TTL_SECONDS
-            : STRIPE_CHECKOUT_TTL_SECONDS;
+            : method === "paystack"
+              ? PAYSTACK_CHECKOUT_TTL_SECONDS
+              : STRIPE_CHECKOUT_TTL_SECONDS;
   return providerTtl + RESERVATION_EXPIRY_GRACE_SECONDS;
 }
 
@@ -297,6 +300,7 @@ export const POST: APIRoute = async ({
     sumup: "SumUp",
     paypal: "PayPal",
     chip: "CHIP",
+    paystack: "Paystack",
   };
   if (taxBlockedLabel[requested] && methodBlockedByTax(requested, settings)) {
     const label = taxBlockedLabel[requested];
@@ -329,7 +333,7 @@ export const POST: APIRoute = async ({
     requestedRaw &&
     requestedRaw !== "demo" &&
     (
-      ["stripe", "lightning", "opennode", "paypal", "sumup", "chip"] as string[]
+      ["stripe", "lightning", "opennode", "paypal", "sumup", "chip", "paystack"] as string[]
     ).includes(requestedRaw) &&
     !isMethodAvailable(requested, settings)
   ) {
@@ -371,9 +375,13 @@ export const POST: APIRoute = async ({
     "opennode",
     "sumup",
     "chip",
+    "paystack",
     "demo",
   ];
-  if (IN_APP_SHIPPING_RAILS.includes(selected) && shippingApplies) {
+  if (
+    IN_APP_SHIPPING_RAILS.includes(selected) &&
+    (shippingApplies || selected === "paystack")
+  ) {
     const params = new URLSearchParams({ method: selected });
     if (productPublicId) {
       params.set("product_id", productPublicId);
@@ -989,6 +997,7 @@ async function handleJsonCheckout(
     "opennode",
     "sumup",
     "chip",
+    "paystack",
     "demo",
   ];
   const needsShipTo = shippingOn && IN_APP_JSON_RAILS.includes(method);
@@ -1031,6 +1040,19 @@ async function handleJsonCheckout(
         400,
       );
     }
+  }
+
+  // Paystack needs an email even when the order ships nothing; an agent can
+  // supply it as a top-level `email` (a shipped order's ship_to carries one).
+  const customerEmail =
+    String((body as { email?: unknown }).email ?? "").trim() ||
+    shipTo?.email ||
+    "";
+  if (method === "paystack" && !/.+@.+\..+/.test(customerEmail)) {
+    return cjson(
+      { error: 'Paystack checkout requires a valid customer email ("email").' },
+      400,
+    );
   }
 
   if (method === "lightning" && shippingOn && shipTo && chosen && inAppQuote) {
@@ -1182,6 +1204,7 @@ async function handleJsonCheckout(
       })),
       successUrl: `${origin}/order/${accessToken}`,
       cancelUrl: `${origin}/`,
+      customerEmail: customerEmail || undefined,
       shipping: method === "stripe" ? shipping : undefined,
       ...(chosen &&
         shipTo && {
@@ -1231,7 +1254,7 @@ async function handleJsonCheckout(
   // webhook → the order is recorded. Hosted providers expose checkout_url only.
   const ln = result.lightning;
   return cjson({
-    method, // the rail used: 'stripe' | 'lightning' | 'opennode' | 'paypal' | 'sumup' | 'chip'
+    method, // the rail used: 'stripe' | 'lightning' | 'opennode' | 'paypal' | 'sumup' | 'chip' | 'paystack'
     available_methods: available, // what else this store offers
     flow: ln ? "invoice" : "redirect",
     checkout_url: result.url, // human fallback (QR page for Lightning, hosted page otherwise)

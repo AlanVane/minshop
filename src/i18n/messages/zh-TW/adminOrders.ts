@@ -355,4 +355,6 @@ export const adminOrders = {
 
   "adminOrders.filter.methodChip": "CHIP（FPX / DuitNow）",
   "adminOrders.detail.methodChip": "CHIP（FPX / DuitNow）",
+  "adminOrders.filter.methodPaystack": "Paystack",
+  "adminOrders.detail.methodPaystack": "Paystack",
 } satisfies Catalog;

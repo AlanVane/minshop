@@ -9,20 +9,23 @@ import { createOpenNodeProvider } from './opennode';
 import { createPayPalProvider } from './paypal';
 import { createSumUpProvider } from './sumup';
 import { createChipProvider } from './chip';
+import { createPaystackProvider, paystackSupportsCurrency } from './paystack';
 import { createDemoProvider } from './demo';
 import { getSecret, vaultReady } from '../secrets/store';
 import { getConfig } from '../../config';
 
-export type { PaymentProvider } from './provider';
+export type { PaymentProvider, CreateCheckoutParams } from './provider';
 export {
   STRIPE_CHECKOUT_TTL_SECONDS,
   OPENNODE_CHECKOUT_TTL_SECONDS,
   SUMUP_CHECKOUT_TTL_SECONDS,
   PAYPAL_CHECKOUT_TTL_SECONDS,
   CHIP_CHECKOUT_TTL_SECONDS,
+  PAYSTACK_CHECKOUT_TTL_SECONDS,
   RESERVATION_EXPIRY_GRACE_SECONDS,
 } from './provider';
 export { DEMO_CHECKOUT_TTL_SECONDS } from './demo';
+export { paystackSupportsCurrency } from './paystack';
 
 // 'demo' is a first-class method — a simulated checkout that's ALWAYS offered
 // (records a real, demo-tagged order). The real rails work only when configured.
@@ -33,6 +36,7 @@ export type PaymentMethod =
   | 'paypal'
   | 'sumup'
   | 'chip'
+  | 'paystack'
   | 'demo';
 const ALL_METHODS: PaymentMethod[] = [
   'stripe',
@@ -41,6 +45,7 @@ const ALL_METHODS: PaymentMethod[] = [
   'paypal',
   'sumup',
   'chip',
+  'paystack',
 ];
 // The buttons always presented at checkout. Each real rail works if configured,
 // else its button leads to setup instructions; demo always works.
@@ -54,6 +59,7 @@ export function isPaymentMethod(value: string): value is PaymentMethod {
     value === 'paypal' ||
     value === 'sumup' ||
     value === 'chip' ||
+    value === 'paystack' ||
     value === 'demo'
   );
 }
@@ -89,6 +95,8 @@ export function isMethodAvailable(
         has('chip_api_key') &&
         has('chip_webhook_public_key')
       );
+    case 'paystack':
+      return paystackSupportsCurrency(getConfig().currency) && has('paystack_secret_key');
     case 'lightning':
       return settings.lightningBackend === 'lnbits'
         ? !!settings.lnbitsUrl && has('lnbits_api_key')
@@ -116,14 +124,17 @@ export function defaultMethod(settings: StoreSettings): PaymentMethod {
 }
 
 /**
- * SumUp Hosted Checkout and CHIP cannot apply Stripe Tax, and the checkout
- * passes `automaticTax` only to Stripe. Hide them while automatic tax is on so a
- * buyer cannot choose a rail that would silently skip tax. Pending payments
- * still settle through the webhook; this gate is only for new checkouts.
+ * SumUp, CHIP and Paystack cannot apply Stripe Tax, and the checkout passes
+ * `automaticTax` only to Stripe. Hide them while automatic tax is on so a buyer
+ * cannot choose a rail that would silently skip tax. Pending payments still
+ * settle through the webhook; this gate is only for new checkouts.
  */
 export function methodBlockedByTax(method: PaymentMethod, settings: StoreSettings): boolean {
   return (
-    (method === 'sumup' || method === 'paypal' || method === 'chip') &&
+    (method === 'sumup' ||
+      method === 'paypal' ||
+      method === 'chip' ||
+      method === 'paystack') &&
     (settings.taxEnabled ?? getConfig().tax.enabled)
   );
 }
@@ -227,6 +238,15 @@ export async function getPaymentProvider(method?: PaymentMethod): Promise<Paymen
         brandId,
         webhookPublicKey,
         apiBase: settings.chipApiUrl ?? undefined,
+      });
+    }
+    case 'paystack': {
+      const secretKey = await getSecret(env.DB, 'paystack_secret_key');
+      const webhookSecret = await getSecret(env.DB, 'paystack_webhook_secret');
+      if (!secretKey) throw new Error('Paystack is not configured.');
+      return createPaystackProvider(env.DB, {
+        secretKey,
+        webhookSecret: webhookSecret ?? undefined,
       });
     }
     case 'stripe':

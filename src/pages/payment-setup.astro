@@ -72,6 +72,16 @@ const GUIDES: Record<string, Guide> = {
       t('checkout.setup.chip.step4'),
     ],
   },
+  paystack: {
+    title: t('checkout.setup.paystack.title'),
+    intro: t('checkout.setup.paystack.intro'),
+    steps: [
+      t('checkout.setup.paystack.step1'),
+      t('checkout.setup.paystack.step2', { url: `${origin}/api/webhook/paystack` }),
+      t('checkout.setup.paystack.step3'),
+      t('checkout.setup.paystack.step4'),
+    ],
+  },
 };
 const guide = GUIDES[method] ?? null;
 ---

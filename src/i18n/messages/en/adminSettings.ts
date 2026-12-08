@@ -180,6 +180,7 @@ export const adminSettings = {
   "adminSettings.payments.paypal": "PayPal",
   "adminSettings.payments.sumup": "Card (SumUp)",
   "adminSettings.payments.chip": "CHIP (FPX / DuitNow)",
+  "adminSettings.payments.paystack": "Paystack",
   "adminSettings.payments.demo": "Demo checkout",
   "adminSettings.payments.demoDesc":
     "Always available — reserves stock and places a real, demo-tagged order (no charge).",
@@ -525,5 +526,13 @@ export const adminSettings = {
   "adminSettings.chip.apiUrl": "API URL",
   "adminSettings.chip.apiUrlPlaceholder": "(blank = live; https://gate.chip-in.asia/api/v1)",
   "adminSettings.chip.webhookHelp": "Create a webhook at portal.chip-in.asia pointing at <code class=\"text-[11px]\">/api/webhook/chip</code> with events <code class=\"text-[11px]\">purchase.paid</code>, <code class=\"text-[11px]\">purchase.expired</code>, and <code class=\"text-[11px]\">purchase.cancelled</code>, then paste its <code class=\"text-[11px]\">public_key</code>. Each webhook has its own key — the merchant-level public key will not verify these deliveries. Refunds: use the CHIP portal for now.",
+  "adminSettings.paystack.notInstalled": "Add the secret key to go live",
+  "adminSettings.paystack.taxHidden": "Hidden at checkout while Automatic tax is on: Paystack cannot apply Stripe Tax.",
+  "adminSettings.paystack.currencyNote": "Paystack supports NGN, GHS, ZAR, KES, USD and XOF. This store uses {currency}.",
+  "adminSettings.paystack.secretKey": "Secret key",
+  "adminSettings.paystack.secretKeyHint": "sk_test_… or sk_live_…",
+  "adminSettings.paystack.webhookSecret": "Webhook signing secret (optional)",
+  "adminSettings.paystack.webhookSecretHint": "whsec_… — enables replay-protected Paystack-Signature verification",
+  "adminSettings.paystack.webhookHelp": "Point a Paystack webhook at <code class=\"text-[11px]\">/api/webhook/paystack</code> (event: <code class=\"text-[11px]\">charge.success</code>). Refunds issued from Admin use the Paystack refund API; dashboard refunds are not synced back.",
 
 } satisfies Record<`adminSettings.${string}`, Message>;

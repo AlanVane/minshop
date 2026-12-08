@@ -283,7 +283,15 @@ export async function reserveInventory(
   publicId: string,
   items: ReservationItem[],
   ttlSeconds: number,
-  paymentMethod: 'stripe' | 'opennode' | 'paypal' | 'sumup' | 'chip' | 'lightning' | 'demo',
+  paymentMethod:
+    | 'stripe'
+    | 'opennode'
+    | 'paypal'
+    | 'sumup'
+    | 'chip'
+    | 'paystack'
+    | 'lightning'
+    | 'demo',
   purger?: StockTransitionPurger,
   release: DigitalDeliveryRelease = DIGITAL_DELIVERY_RELEASE,
 ): Promise<boolean> {

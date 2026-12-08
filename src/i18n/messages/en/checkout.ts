@@ -20,6 +20,9 @@ export const checkout = {
   'checkout.method.chip.label': 'Pay with FPX / DuitNow',
   'checkout.method.chip.hint': 'Malaysian banks, e-wallets & cards via CHIP',
   'checkout.method.chip.setup': 'Set up CHIP',
+  'checkout.method.paystack.label': 'Pay with Paystack',
+  'checkout.method.paystack.hint': 'Card, bank transfer, USSD & mobile money',
+  'checkout.method.paystack.setup': 'Set up Paystack',
   'checkout.method.demo.label': 'Demo checkout',
   'checkout.method.demo.hint': 'Simulated — places a real test order, no charge',
 
@@ -72,6 +75,7 @@ export const checkout = {
   'checkout.rail.paypal': 'Pay with PayPal',
   'checkout.rail.sumup': 'Pay with SumUp',
   'checkout.rail.chip': 'Pay with FPX / DuitNow',
+  'checkout.rail.paystack': 'Pay with Paystack',
   'checkout.rail.demo': 'Place demo order',
 
   // Checkout errors (shown on /checkout, or carried to /cart or the product page)
@@ -209,5 +213,11 @@ export const checkout = {
   "checkout.setup.chip.step2": "Create a webhook pointing at {url} with events purchase.paid, purchase.expired, and purchase.cancelled. Copy the webhook's public key — CHIP signs each webhook with its own key, not the merchant-level public key.",
   "checkout.setup.chip.step3": "In Admin → Settings → Payments → CHIP, paste the API key, Brand ID, and webhook public key. CHIP only works when the store currency is MYR.",
   "checkout.setup.chip.step4": "The FPX / DuitNow button goes live automatically. Test with card 4444 3333 2222 1111, any future expiry, and CVC 123.",
+  "checkout.setup.paystack.title": "Set up Paystack",
+  "checkout.setup.paystack.intro": "Accept cards, bank transfers, USSD and mobile money across Paystack markets.",
+  "checkout.setup.paystack.step1": "Create a Paystack account and copy your test secret key (sk_test_…) from Developers → API configuration.",
+  "checkout.setup.paystack.step2": "Add a webhook pointing at {url} with the charge.success event. If you enable a signing secret, copy the whsec_… value too.",
+  "checkout.setup.paystack.step3": "In Admin → Settings → Payments → Paystack, paste the secret key and (optionally) the webhook signing secret. Paystack supports NGN, GHS, ZAR, KES, USD and XOF.",
+  "checkout.setup.paystack.step4": "The Paystack button goes live automatically. Test with card 4084 0840 8408 4081, CVV 408, and any future expiry.",
 
 } satisfies Record<`checkout.${string}`, Message>;
