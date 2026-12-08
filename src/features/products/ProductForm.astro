@@ -40,8 +40,8 @@ const {
 } = Astro.props;
 const { t, th } = Astro.locals.i18n;
 const selected = new Set(selectedCategoryIds);
-// Currency is store-wide (build-time). Always label and submit the store code —
-// product.currency may still say `usd` from the schema default / demo seed.
+// Currency is store-wide (build-time). Label with the store code; the server
+// writes it and ignores any submitted value.
 const defaultCurrency = getConfig().currency;
 const priceDecimals = currencyDecimals(defaultCurrency);
 const price = product
@@ -267,8 +267,6 @@ const fileName = product?.file_name ?? t('adminProducts.form.defaultFileName');
     Members only
     <span class="font-normal text-faint">(requires an access code when Member access is set to Selected)</span>
   </label>
-
-  <input type="hidden" name="currency" value={defaultCurrency} />
 
   <div class="flex gap-3 pt-2">
     <button type="submit" class="rounded-md bg-brand px-5 py-2 font-medium text-on-brand hover:bg-brand-hover">

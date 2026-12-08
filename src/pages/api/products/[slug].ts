@@ -44,15 +44,17 @@ export const GET: APIRoute = async ({ params, url, cookies }) => {
     listVariants(env.DB, product.id),
     listExtras(env.DB, product.id),
   ]);
+  const cfg = getConfig();
   const response = catalogJson(
     toCatalogProduct(
       product,
       cats.map((c) => c.name),
       publicOrigin(url.origin, env.CANONICAL_ORIGIN),
+      cfg.currency,
       {
         variants,
         extras,
-        imageBaseUrl: getConfig().images.baseUrl,
+        imageBaseUrl: cfg.images.baseUrl,
       },
     ),
   );

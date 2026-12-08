@@ -32,7 +32,7 @@ const product: Product = {
 
 describe('findLeaks', () => {
   it('passes the real catalog serializer output', () => {
-    const c = toCatalogProduct(product, ['Apparel'], 'https://shop.example.com', {
+    const c = toCatalogProduct(product, ['Apparel'], 'https://shop.example.com', 'usd', {
       variants: [
         { id: 1, public_id: 'var_n9fx2km7qc', product_id: 4, label: 'S', price_cents: 2400, stock: 1, sku: null, position: 0, active: 1, image_id: null, weight_grams: null },
       ],

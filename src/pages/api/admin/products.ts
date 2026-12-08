@@ -1,5 +1,6 @@
 import type { APIRoute } from 'astro';
 import { env } from 'cloudflare:workers';
+import { getConfig } from '../../../config';
 import {
   createProduct,
   deleteProduct,
@@ -32,6 +33,9 @@ const fail = (msg: string) => `/admin/products/new?error=${encodeURIComponent(ms
 // POST /api/admin/products — create a product (with optional image), then redirect.
 export const POST: APIRoute = async ({ request, redirect, locals }) => {
   const form = await request.formData();
+  // The store currency is server-owned; overwrite anything the browser sent
+  // before the parser scales the major-unit price.
+  form.set('currency', getConfig().currency);
   // The store's display unit, plus whether a blank weight would make this product
   // unsellable (every enabled zone prices by weight). Both come from settings the
   // request already loaded.

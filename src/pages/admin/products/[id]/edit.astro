@@ -60,7 +60,6 @@ const priceStep = 1 / minorUnitsPerMajor(storeCurrency);
 const major = (cents: number) => toMajorUnits(cents, storeCurrency);
 const weightUnit = Astro.locals.settings?.weightUnit ?? 'g';
 const weightRequired = zonesRequireWeight(shippingFor(Astro.locals.settings).config);
-const currencyCode = product.currency.toUpperCase();
 ---
 
 <AdminLayout title={t('adminProducts.edit.pageTitle', { name: product.name })} active="products">

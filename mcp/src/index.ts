@@ -2,6 +2,8 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { McpAgent } from 'agents/mcp';
 import { z } from 'zod';
 import { timingSafeEqual } from 'node:crypto';
+import { storeOverrides } from '../../src/store.config';
+import { DEFAULT_CURRENCY } from '../../src/money';
 
 // Reuse the storefront's query logic (the db modules import only TYPES from
 // workers-types, so they're clean to share across Workers — no duplication).
@@ -38,6 +40,9 @@ import {
   publicIdToken,
 } from '../../src/features/ids/publicId';
 import type { D1Database } from '@cloudflare/workers-types';
+
+/** The store-wide currency; every price in MCP output is in its minor units. */
+const STORE_CURRENCY = storeOverrides.currency ?? DEFAULT_CURRENCY;
 
 async function secureEqual(provided: string, expected: string): Promise<boolean> {
   const encoder = new TextEncoder();
@@ -84,7 +89,7 @@ function productDto(p: Product) {
     name: p.name,
     description: p.description,
     price_cents: p.price_cents,
-    currency: p.currency,
+    currency: STORE_CURRENCY,
     stock: p.stock,
     active: p.active === 1,
     variant_label: p.variant_label,
@@ -409,25 +414,24 @@ export class StoreMcp extends McpAgent<Env, Record<string, never>, SessionProps>
       'create_product',
       {
         description:
-          'Create a product. price_cents is integer cents; slug is auto-generated from the ' +
-          'name. Returns the new prod_… public ID and slug.',
+          'Create a product. price_cents is an integer amount in the store currency (minor ' +
+          'units); slug is auto-generated from the name. Returns the new prod_… public ID and slug.',
         inputSchema: {
           name: z.string().min(1),
           price_cents: z.number().int().nonnegative(),
           description: z.string().optional(),
           stock: z.number().int().nonnegative().default(0),
-          currency: z.string().default('usd'),
           active: z.boolean().default(true),
         },
       },
-      async ({ name, price_cents, description, stock, currency, active }) => {
+      async ({ name, price_cents, description, stock, active }) => {
         const slug = await uniqueSlug(db, slugify(name));
         const input: ProductInput = {
           name,
           slug,
           description: description ?? null,
           price_cents,
-          currency,
+          currency: STORE_CURRENCY,
           image_key: null,
           stock,
           active: active ? 1 : 0,
@@ -460,11 +464,10 @@ export class StoreMcp extends McpAgent<Env, Record<string, never>, SessionProps>
           price_cents: z.number().int().nonnegative().optional(),
           description: z.string().nullable().optional(),
           stock: z.number().int().nonnegative().optional(),
-          currency: z.string().optional(),
           active: z.boolean().optional(),
         },
       },
-      async ({ id, name, price_cents, description, stock, currency, active }) => {
+      async ({ id, name, price_cents, description, stock, active }) => {
         const cur = await resolveProduct(db, id);
         if (cur === 'numeric') return result(NUMERIC_PRODUCT_ERROR);
         if (!cur) return result(`No product with id ${id}.`);
@@ -473,7 +476,6 @@ export class StoreMcp extends McpAgent<Env, Record<string, never>, SessionProps>
         if (description !== undefined) patch.description = description;
         if (price_cents !== undefined) patch.price_cents = price_cents;
         if (stock !== undefined) patch.stock = stock;
-        if (currency !== undefined) patch.currency = currency;
         if (active !== undefined) patch.active = active ? 1 : 0;
         await updateProduct(db, cur.id, patch);
         return result({ id: requirePublicId(cur.public_id, cur.id, 'product'), slug: cur.slug });

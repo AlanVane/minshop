@@ -10,6 +10,9 @@ export interface Product {
   slug: string;
   description: string | null;
   price_cents: number;
+  /** Denormalized copy of the store-wide currency at write time; not
+   *  authoritative. Storefront/catalog reads use `getConfig().currency`; do not
+   *  add new readers of this column. */
   currency: string;
   image_key: string | null;
   stock: number;

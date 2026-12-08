@@ -1,5 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { storeOverrides } from './store.config';
+import { DEFAULT_CURRENCY } from './money';
 import type { ShippingConfig } from './features/shipping/calculator';
 import { LOCALES, resolveLocale } from './i18n/core';
 
@@ -204,7 +205,7 @@ function deepMerge<T>(base: T, override: DeepPartial<T>): T {
 function defaultConfig(): SiteConfig {
   return {
     storeName: env.STORE_NAME ?? 'My Shop',
-    currency: 'usd', // store-wide currency (ISO 4217, lowercase)
+    currency: DEFAULT_CURRENCY, // store-wide currency (ISO 4217, lowercase)
     locale: 'en', // storefront + email language (src/i18n/core.ts LOCALES)
     timeZone: env.TIME_ZONE ?? 'UTC', // setup/admin settings can override this at runtime
     features: {

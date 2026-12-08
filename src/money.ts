@@ -12,6 +12,9 @@
  * multiples of 10. Add an override map here if you ever sell in those.
  */
 
+/** Upstream default currency, shared by config and the MCP. */
+export const DEFAULT_CURRENCY = 'usd';
+
 /** Decimal places a currency uses (2 USD, 0 JPY, 3 BHD). */
 export function currencyDecimals(currency: string): number {
   return (

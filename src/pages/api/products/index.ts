@@ -61,7 +61,8 @@ export const GET: APIRoute = async ({ url, cookies }) => {
     total = await countProducts(env.DB, { publicOnly });
   }
 
-  const imageBaseUrl = getConfig().images.baseUrl;
+  const cfg = getConfig();
+  const imageBaseUrl = cfg.images.baseUrl;
   const categories = await categoriesForProducts(
     env.DB,
     page.map((p) => p.id),
@@ -71,6 +72,7 @@ export const GET: APIRoute = async ({ url, cookies }) => {
       p,
       (categories.get(p.id) ?? []).map((c) => c.name),
       origin,
+      cfg.currency,
       { imageBaseUrl },
     ),
   );
