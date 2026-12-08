@@ -4,6 +4,7 @@ import type { PaidOrderInput, ShippingAddress } from '../orders/db';
 export const STRIPE_CHECKOUT_TTL_SECONDS = 30 * 60;
 export const OPENNODE_CHECKOUT_TTL_SECONDS = 10 * 60;
 export const SUMUP_CHECKOUT_TTL_SECONDS = 30 * 60;
+export const PAYPAL_CHECKOUT_TTL_SECONDS = 30 * 60;
 export const RESERVATION_EXPIRY_GRACE_SECONDS = 5 * 60;
 
 /**

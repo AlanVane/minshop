@@ -6,6 +6,7 @@ import { createStripeProvider } from './stripe';
 import { createLightningProvider } from './lightning-provider';
 import { getLightningBackend } from './lightning';
 import { createOpenNodeProvider } from './opennode';
+import { createPayPalProvider } from './paypal';
 import { createSumUpProvider } from './sumup';
 import { createDemoProvider } from './demo';
 import { getSecret, vaultReady } from '../secrets/store';
@@ -16,23 +17,25 @@ export {
   STRIPE_CHECKOUT_TTL_SECONDS,
   OPENNODE_CHECKOUT_TTL_SECONDS,
   SUMUP_CHECKOUT_TTL_SECONDS,
+  PAYPAL_CHECKOUT_TTL_SECONDS,
   RESERVATION_EXPIRY_GRACE_SECONDS,
 } from './provider';
 export { DEMO_CHECKOUT_TTL_SECONDS } from './demo';
 
 // 'demo' is a first-class method — a simulated checkout that's ALWAYS offered
 // (records a real, demo-tagged order). The real rails work only when configured.
-export type PaymentMethod = 'stripe' | 'lightning' | 'opennode' | 'sumup' | 'demo';
-const ALL_METHODS: PaymentMethod[] = ['stripe', 'lightning', 'opennode', 'sumup'];
+export type PaymentMethod = 'stripe' | 'lightning' | 'opennode' | 'paypal' | 'sumup' | 'demo';
+const ALL_METHODS: PaymentMethod[] = ['stripe', 'lightning', 'opennode', 'paypal', 'sumup'];
 // The buttons always presented at checkout. Each real rail works if configured,
 // else its button leads to setup instructions; demo always works.
-const OFFERED: PaymentMethod[] = ['stripe', 'lightning', 'demo'];
+const OFFERED: PaymentMethod[] = ['stripe', 'lightning', 'paypal', 'demo'];
 
 export function isPaymentMethod(value: string): value is PaymentMethod {
   return (
     value === 'stripe' ||
     value === 'lightning' ||
     value === 'opennode' ||
+    value === 'paypal' ||
     value === 'sumup' ||
     value === 'demo'
   );
@@ -56,6 +59,8 @@ export function isMethodAvailable(
       return has('stripe_secret_key') && has('stripe_webhook_secret');
     case 'opennode':
       return has('opennode_api_key');
+    case 'paypal':
+      return has('paypal_client_id') && has('paypal_client_secret') && has('paypal_webhook_id');
     case 'sumup':
       return !!settings.sumupMerchantCode && has('sumup_api_key');
     case 'lightning':
@@ -91,7 +96,10 @@ export function defaultMethod(settings: StoreSettings): PaymentMethod {
  * still settle through the webhook; this gate is only for new checkouts.
  */
 export function methodBlockedByTax(method: PaymentMethod, settings: StoreSettings): boolean {
-  return method === 'sumup' && (settings.taxEnabled ?? getConfig().tax.enabled);
+  return (
+    (method === 'sumup' || method === 'paypal') &&
+    (settings.taxEnabled ?? getConfig().tax.enabled)
+  );
 }
 
 /**
@@ -136,7 +144,9 @@ export function offeredMethods(
       !methodBlockedByTax(m, settings) &&
       isMethodAvailable(m, settings, vault),
   );
-  return (['stripe', 'lightning', ...extra, 'demo'] as PaymentMethod[]).filter((m) => !off.has(m));
+  return (['stripe', 'lightning', 'paypal', ...extra, 'demo'] as PaymentMethod[]).filter(
+    (m) => !off.has(m),
+  );
 }
 
 /**
@@ -158,6 +168,20 @@ export async function getPaymentProvider(method?: PaymentMethod): Promise<Paymen
       const key = await getSecret(env.DB, 'opennode_api_key');
       if (!key) throw new Error('OpenNode is not configured.');
       return createOpenNodeProvider(env.DB, key, settings.opennodeApiUrl ?? undefined);
+    }
+    case 'paypal': {
+      const clientId = await getSecret(env.DB, 'paypal_client_id');
+      const clientSecret = await getSecret(env.DB, 'paypal_client_secret');
+      const webhookId = await getSecret(env.DB, 'paypal_webhook_id');
+      if (!clientId || !clientSecret || !webhookId) {
+        throw new Error('PayPal is not fully configured.');
+      }
+      return createPayPalProvider(env.DB, {
+        clientId,
+        clientSecret,
+        webhookId,
+        apiBase: settings.paypalApiUrl ?? undefined,
+      });
     }
     case 'sumup': {
       const apiKey = await getSecret(env.DB, 'sumup_api_key');

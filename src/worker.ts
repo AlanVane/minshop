@@ -6,6 +6,7 @@ import { getSecret } from './features/secrets/store';
 import { getSetting } from './features/settings/db';
 import { syncPendingClickDropOrders } from './features/shipping/clickDropSync';
 import { sweepExpiredSumUpCheckouts } from './features/payments/sumupSweep';
+import { sweepExpiredPayPalOrders } from './features/payments/paypalSweep';
 
 /**
  * Worker entrypoint.
@@ -60,6 +61,15 @@ async function runScheduledSweeps(): Promise<void> {
     await sweepExpiredSumUpCheckouts(db, origin);
   } catch (err) {
     console.error('Scheduled SumUp sweep failed:', err);
+  }
+
+  // PayPal's return/webhook can both be lost. Re-fetch expired pending rows;
+  // release only on PayPal's own VOIDED/EXPIRED/DECLINED state, and capture an
+  // APPROVED order so a lost return does not lose a real payment.
+  try {
+    await sweepExpiredPayPalOrders(db, origin);
+  } catch (err) {
+    console.error('Scheduled PayPal sweep failed:', err);
   }
 
   // Click & Drop has no webhook for custom API keys — poll orders we pushed

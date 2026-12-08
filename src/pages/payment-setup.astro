@@ -42,6 +42,16 @@ const GUIDES: Record<string, Guide> = {
       `Point its webhook at ${origin}/api/webhook/opennode, and set the default rail to OpenNode in Settings → Payments.`,
     ],
   },
+  paypal: {
+    title: 'Set up PayPal payments',
+    intro: 'Accept PayPal balance, linked cards, and bank-funded payments via PayPal Checkout.',
+    steps: [
+      'Create a PayPal developer app and copy its client ID and secret.',
+      `Add a webhook in the same app pointing at ${origin}/api/webhook/paypal. Subscribe to PAYMENT.CAPTURE.COMPLETED, PAYMENT.CAPTURE.DENIED, PAYMENT.CAPTURE.PENDING, CHECKOUT.ORDER.VOIDED, CHECKOUT.ORDER.EXPIRED, and CHECKOUT.PAYMENT-APPROVAL.REVERSED.`,
+      'In Admin → Settings → Payments → PayPal, paste the client ID, secret, and webhook ID. For sandbox, set the API URL to https://api-m.sandbox.paypal.com.',
+      'Promotion codes remain Stripe-only. PayPal is hidden while Automatic tax is on because it cannot apply Stripe Tax.',
+    ],
+  },
   sumup: {
     title: 'Set up card payments (SumUp)',
     intro: 'Accept cards via SumUp Hosted Checkout.',

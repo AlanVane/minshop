@@ -12,6 +12,7 @@ describe('isMemberPublicPath', () => {
   it('allows login, webhooks, and admin without a session', () => {
     expect(isMemberPublicPath('/login')).toBe(true);
     expect(isMemberPublicPath('/api/webhook/stripe')).toBe(true);
+    expect(isMemberPublicPath('/api/paypal/return')).toBe(true);
     expect(isMemberPublicPath('/admin/products')).toBe(true);
     expect(isMemberPublicPath('/products/tee')).toBe(false);
     expect(isMemberPublicPath('/api/products')).toBe(false);
