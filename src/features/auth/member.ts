@@ -68,8 +68,11 @@ export async function memberSessionCodeId(
 export async function authenticateMemberCode(db: D1Database, code: string): Promise<number | null> {
   const { results } = await db
     .prepare(
+      // datetime(expires_at) parses both the canonical form the admin form
+      // writes and the legacy '...T...' form; malformed values compare NULL,
+      // so an invalid expiry fails closed.
       `SELECT id, code_hash FROM member_access_codes
-       WHERE enabled = 1 AND (expires_at IS NULL OR expires_at > datetime('now'))`,
+       WHERE enabled = 1 AND (expires_at IS NULL OR datetime(expires_at) > datetime('now'))`,
     )
     .all<{ id: number; code_hash: string }>();
   for (const row of results ?? []) {
@@ -88,7 +91,7 @@ export async function memberCodeIsActive(db: D1Database, id: number): Promise<bo
   const row = await db
     .prepare(
       `SELECT 1 AS active FROM member_access_codes
-       WHERE id = ? AND enabled = 1 AND (expires_at IS NULL OR expires_at > datetime('now'))`,
+       WHERE id = ? AND enabled = 1 AND (expires_at IS NULL OR datetime(expires_at) > datetime('now'))`,
     )
     .bind(id)
     .first<{ active: number }>();

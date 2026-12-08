@@ -32,10 +32,10 @@ export interface SiteConfig {
   adminLocale?: string;
   /**
    * IANA time zone (e.g. 'America/Los_Angeles', 'Europe/London', 'UTC') used to
-   * display stored timestamps in the admin. Dates are stored as UTC; this only
-   * changes how they're formatted for the store owner. The first-run wizard
-   * detects the admin browser's zone and stores a runtime override in D1;
-   * TIME_ZONE remains the deployment-level fallback.
+   * display stored timestamps in the admin and to interpret admin wall-clock
+   * inputs such as member-code expiry. Dates are stored as UTC. The first-run
+   * wizard detects the admin browser's zone and stores a runtime override in
+   * D1; TIME_ZONE remains the deployment-level fallback.
    */
   timeZone: string;
   features: {
