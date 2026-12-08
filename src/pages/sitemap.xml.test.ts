@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { sitemapLocs } from './sitemap.xml';
+import { sitemapEntries, sitemapLocs, xml } from './sitemap.xml';
 
 const origin = 'https://shop.example';
 const data = {
@@ -37,5 +37,39 @@ describe('sitemapLocs', () => {
       const locs = sitemapLocs(origin, home, data);
       expect(new Set(locs).size).toBe(locs.length);
     }
+  });
+});
+
+describe('sitemapEntries', () => {
+  it('adds ISO lastmod values from row timestamps', () => {
+    const entries = sitemapEntries(origin, null, {
+      categories: [{ slug: 'hats', created_at: '2026-12-01 10:00:00' }],
+      products: [{ slug: 'beanie', created_at: '2026-12-02T11:00:00' }],
+      pages: [{ slug: 'about', updated_at: '2026-12-03 12:00:00' }],
+    });
+    expect(entries.find((e) => e.loc.endsWith('/categories/hats'))?.lastmod).toBe(
+      '2026-12-01T10:00:00.000Z',
+    );
+    expect(entries.find((e) => e.loc.endsWith('/products/beanie'))?.lastmod).toBe(
+      '2026-12-02T11:00:00.000Z',
+    );
+    expect(entries.find((e) => e.loc.endsWith('/pages/about'))?.lastmod).toBe(
+      '2026-12-03T12:00:00.000Z',
+    );
+  });
+
+  it('omits lastmod when a row has no timestamp', () => {
+    const entries = sitemapEntries(origin, null, {
+      categories: [{ slug: 'hats' }],
+      products: [],
+      pages: [],
+    });
+    expect(entries.find((e) => e.loc.endsWith('/categories/hats'))?.lastmod).toBeUndefined();
+  });
+});
+
+describe('xml', () => {
+  it('escapes XML special characters', () => {
+    expect(xml(`a&b<c>d"e'f`)).toBe('a&amp;b&lt;c&gt;d&quot;e&apos;f');
   });
 });
