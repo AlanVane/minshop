@@ -332,6 +332,18 @@ if (Astro.request.method === 'POST') {
       String(form.get('sumup_merchant_code') ?? '').trim() || null,
     );
     await applySecrets(['sumup_api_key']);
+  } else if (action === 'save_chip') {
+    await setSetting(
+      env.DB,
+      'chip_brand_id',
+      String(form.get('chip_brand_id') ?? '').trim() || null,
+    );
+    await setSetting(
+      env.DB,
+      'chip_api_url',
+      String(form.get('chip_api_url') ?? '').trim() || null,
+    );
+    await applySecrets(['chip_api_key', 'chip_webhook_public_key']);
   }
   // Admin saves are deliberately coarse and infrequent. Purge both public
   // dependency roots after the write rather than risk a newly added setting
@@ -480,6 +492,7 @@ const paymentMethods: { m: PaymentMethod; label: string }[] = [
   { m: 'opennode', label: 'Bitcoin (OpenNode)' },
   { m: 'paypal', label: t('adminSettings.payments.paypal') },
   { m: 'sumup', label: t('adminSettings.payments.sumup') },
+  { m: 'chip', label: t('adminSettings.payments.chip') },
   { m: 'demo', label: t('adminSettings.payments.demo') },
 ];
 const pmRows = paymentMethods.map((r) => {
@@ -497,6 +510,8 @@ const payments = {
   opennodeApiUrl: settings.opennodeApiUrl ?? '',
   paypalApiUrl: settings.paypalApiUrl ?? '',
   sumupMerchantCode: settings.sumupMerchantCode ?? '',
+  chipBrandId: settings.chipBrandId ?? '',
+  chipApiUrl: settings.chipApiUrl ?? '',
 };
 
 // Encrypted key vault (features/secrets). Keys are write-only — stored AES-GCM in
@@ -1234,6 +1249,52 @@ const sections = [
           <SecretField name="sumup_api_key" label={t('adminSettings.sumup.apiKey')} hint={t('adminSettings.sumup.apiKeyHint')} storedInD1={inD1('sumup_api_key')} vault={vault} />
           <p class="text-xs text-gray-500">
             <Fragment set:html={th('adminSettings.sumup.webhookHelp')} />
+          </p>
+          {vault && (
+            <button type="submit" class="mt-1 rounded-md bg-brand px-4 py-2 text-xs font-medium uppercase tracking-wider text-white hover:bg-brand-hover">
+              {t('adminSettings.common.save')}
+            </button>
+          )}
+        </form>
+      </div>
+
+      {/* CHIP (Malaysia: FPX, DuitNow, e-wallets, cards) */}
+      <div class="rounded-lg border border-gray-200 bg-white p-4">
+        <div class="mb-3 flex items-center justify-between gap-3">
+          <div>
+            <p class="font-medium">{t('adminSettings.payments.chip')}</p>
+            <p class={pmMap.chip.installed ? 'text-xs text-gray-500' : 'text-xs text-amber-700'}>
+              {pmMap.chip.installed ? t('adminSettings.common.live') : t('adminSettings.chip.notInstalled')}
+            </p>
+          </div>
+          {pmMap.chip.installed && <MethodToggle method="chip" enabled={pmMap.chip.enabled} label={t('adminSettings.payments.chip')} />}
+        </div>
+        {(settings.taxEnabled ?? cfg.tax.enabled) && (
+          <p class="mb-3 text-xs text-amber-700">
+            {t('adminSettings.chip.taxHidden')}
+          </p>
+        )}
+        {currency.toUpperCase() !== 'MYR' && (
+          <p class="mb-3 text-xs text-amber-700">
+            <Fragment set:html={th('adminSettings.chip.currencyNote', { currency: currency.toUpperCase() })} />
+          </p>
+        )}
+        <form method="POST" class="space-y-3 border-t border-gray-100 pt-3">
+          <input type="hidden" name="_action" value="save_chip" />
+          <div class="flex flex-wrap items-end gap-3">
+            <label class="flex flex-col gap-1 text-xs uppercase tracking-widest text-gray-400">
+              {t('adminSettings.chip.brandId')}
+              <input type="text" name="chip_brand_id" value={payments.chipBrandId} placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" class="w-80 max-w-full rounded-md border border-gray-300 px-3 py-2 text-sm normal-case tracking-normal text-gray-900 focus:border-brand focus:outline-none" />
+            </label>
+            <label class="flex flex-col gap-1 text-xs uppercase tracking-widest text-gray-400">
+              {t('adminSettings.chip.apiUrl')}
+              <input type="url" name="chip_api_url" value={payments.chipApiUrl} placeholder={t('adminSettings.chip.apiUrlPlaceholder')} class="w-80 max-w-full rounded-md border border-gray-300 px-3 py-2 text-sm normal-case tracking-normal text-gray-900 focus:border-brand focus:outline-none" />
+            </label>
+          </div>
+          <SecretField name="chip_api_key" label={t('adminSettings.chip.apiKey')} hint={t('adminSettings.chip.apiKeyHint')} storedInD1={inD1('chip_api_key')} vault={vault} />
+          <SecretField name="chip_webhook_public_key" label={t('adminSettings.chip.webhookPublicKey')} hint={t('adminSettings.chip.webhookPublicKeyHint')} storedInD1={inD1('chip_webhook_public_key')} vault={vault} />
+          <p class="text-xs text-gray-500">
+            <Fragment set:html={th('adminSettings.chip.webhookHelp')} />
           </p>
           {vault && (
             <button type="submit" class="mt-1 rounded-md bg-brand px-4 py-2 text-xs font-medium uppercase tracking-wider text-white hover:bg-brand-hover">

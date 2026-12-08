@@ -86,7 +86,7 @@ A few decisions in here are worth reading even if you never deploy a store:
 | Styling | Tailwind CSS v4 (`@tailwindcss/vite`) |
 | Data | Cloudflare D1 (SQLite) — products, orders |
 | Images | Cloudflare R2 — zero egress |
-| Payments | Stripe Checkout, SumUp Hosted Checkout, Bitcoin Lightning (phoenixd / LNbits), OpenNode, or demo |
+| Payments | Stripe Checkout, SumUp Hosted Checkout, CHIP (FPX / DuitNow), Bitcoin Lightning (phoenixd / LNbits), OpenNode, or demo |
 
 ## Quick start (local)
 
@@ -308,14 +308,15 @@ Checkout and the webhook depend on a `PaymentProvider` port (`src/features/payme
 |---|---|---|
 | `stripe` *(default)* | Hosted card checkout | paste the secret key + webhook signing secret |
 | `sumup` | Hosted card checkout (SumUp) — redirect + status webhook | paste the merchant code + API key |
+| `chip` | Hosted FPX / DuitNow / e-wallet / card checkout (CHIP Collect, **MYR only**) — redirect + webhook | paste the API key, Brand ID, and the webhook's public key |
 | `lightning` | Bitcoin Lightning via a **self-hosted** node — minshop mints a BOLT11 invoice and renders its own `/pay` page (QR + `lightning:` link), then confirms settlement | run **phoenixd** or **LNbits** (below); enter its URL + key |
 | `opennode` | **Hosted** Lightning checkout (custodial processor) — redirect + webhook, like Stripe | paste the OpenNode API key |
 
-Two ports, nested: the outer `PaymentProvider` (stripe / sumup / lightning / opennode) and an inner `LightningBackend` (phoenixd / lnbits) shared by the self-rendered flow. Adding another node is one adapter file.
+Two ports, nested: the outer `PaymentProvider` (stripe / sumup / chip / lightning / opennode) and an inner `LightningBackend` (phoenixd / lnbits) shared by the self-rendered flow. Adding another node is one adapter file.
 
 **How settlement is trusted.** Lightning webhooks are treated as an untrusted *nudge* — on receipt minshop **re-polls the node** for the payment (the authority), so a forged webhook can't fake a sale. The `/pay` page also settles on load by polling, so it works even with no public webhook (e.g. local dev). SumUp and OpenNode work the same way: the webhook/return URL is a nudge; settlement re-fetches the checkout from the provider API. Orders stay "paid-only": unpaid invoices live in a `pending_payments` table, never in `orders`.
 
-**Shipping (in-app rails).** When shipping is enabled, the Lightning, OpenNode, SumUp, and Demo carts route through minshop's own `/checkout` page — a server-rendered address + shipping-option step priced from the Admin-managed zones (see [Shipping](#shipping-and-order-email)) — so the invoice total includes shipping and the address + email land on the order, same as Stripe. The Demo rail arrives with a sample address prefilled (it ships nowhere; the step exists to exercise the real rate configuration). Programmatic checkout accepts the same address as a `ship_to` object. (Stripe keeps its own hosted address/shipping collection, unchanged.)
+**Shipping (in-app rails).** When shipping is enabled, the Lightning, OpenNode, SumUp, CHIP, and Demo carts route through minshop's own `/checkout` page — a server-rendered address + shipping-option step priced from the Admin-managed zones (see [Shipping](#shipping-and-order-email)) — so the invoice total includes shipping and the address + email land on the order, same as Stripe. The Demo rail arrives with a sample address prefilled (it ships nowhere; the step exists to exercise the real rate configuration). Programmatic checkout accepts the same address as a `ship_to` object. (Stripe keeps its own hosted address/shipping collection, unchanged.)
 
 **Limitations (Lightning).** **Tax** and promo codes are still Stripe-Checkout features and are skipped on the Lightning path — to charge tax on a non-Stripe rail you'd compute it yourself (e.g. Stripe's Tax *Calculation* API) and add it to the total. No automatic refunds (Lightning can't reverse in place). Invoices are priced in sats from a BTC spot rate fetched at checkout (`payments.lightning.rateUrl`, default Coinbase — no key).
 

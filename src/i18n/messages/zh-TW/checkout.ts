@@ -157,4 +157,14 @@ export const checkout = {
   "checkout.setup.sumup.step2": "在「管理 → 設定 → 付款 → 信用卡（SumUp）」貼上商家代碼與 API 金鑰。",
   "checkout.setup.sumup.step3": "結帳通知會自動送往 {url}（每次結帳都會設定 return_url）。若希望 SumUp 優先，請設為預設付款方式。",
 
+  "checkout.method.chip.label": "使用 FPX / DuitNow 付款",
+  "checkout.method.chip.hint": "透過 CHIP 使用馬來西亞銀行、電子錢包與信用卡",
+  "checkout.method.chip.setup": "設定 CHIP",
+  "checkout.rail.chip": "使用 FPX / DuitNow 付款",
+  "checkout.setup.chip.title": "設定馬來西亞付款（CHIP）",
+  "checkout.setup.chip.intro": "透過 CHIP Collect 接受 FPX 網路銀行、DuitNow QR、電子錢包與信用卡。",
+  "checkout.setup.chip.step1": "在 chip-in.asia 建立 CHIP Collect 帳戶，從商戶後台複製 API 金鑰與 Brand ID（先使用測試金鑰）。",
+  "checkout.setup.chip.step2": "建立指向 {url} 的 webhook，訂閱 purchase.paid、purchase.expired 與 purchase.cancelled。複製該 webhook 的公鑰——CHIP 會用每個 webhook 專屬的金鑰簽署，而不是商戶層級的公鑰。",
+  "checkout.setup.chip.step3": "在「管理 → 設定 → 付款 → CHIP」貼上 API 金鑰、Brand ID 與 webhook 公鑰。CHIP 僅在商店貨幣為 MYR 時可用。",
+  "checkout.setup.chip.step4": "FPX / DuitNow 按鈕會自動啟用。使用卡號 4444 3333 2222 1111、任何未來到期日與 CVC 123 測試。",
 } satisfies Catalog;

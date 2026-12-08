@@ -2,10 +2,11 @@ import type { D1Database } from '@cloudflare/workers-types';
 import type { PaidOrderInput, OrderItemInput, ShippingAddress } from '../../orders/db';
 
 /**
- * Pending Lightning payments — the in-flight state between minting a BOLT11
- * invoice and the customer paying it. NOT an order until settled (see
- * migrations/0014). Used only by the self-rendered backends (phoenixd / LNbits);
- * OpenNode also uses it because its webhook cannot echo application state.
+ * Pending payments — the in-flight state between starting a hosted checkout
+ * and the customer paying it. NOT an order until settled (see migrations/0014).
+ * Shared by the self-rendered Lightning backends (phoenixd / LNbits) and every
+ * hosted rail whose webhook cannot echo our cart snapshot (OpenNode, SumUp,
+ * PayPal, CHIP).
  */
 export interface PendingPayment {
   id: number;

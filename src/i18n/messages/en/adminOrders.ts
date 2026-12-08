@@ -29,6 +29,7 @@ export const adminOrders = {
   'adminOrders.filter.methodStripe': 'Card (Stripe)',
   'adminOrders.filter.methodOpennode': 'Bitcoin (OpenNode)',
   'adminOrders.filter.methodSumup': 'Card (SumUp)',
+  'adminOrders.filter.methodChip': 'CHIP (FPX / DuitNow)',
   'adminOrders.filter.methodDemo': 'Demo',
 
   // Order list (admin/orders/index.astro).
@@ -102,6 +103,7 @@ export const adminOrders = {
   'adminOrders.detail.methodOpennode': 'Bitcoin (OpenNode)',
   'adminOrders.detail.methodPaypal': 'PayPal',
   'adminOrders.detail.methodSumup': 'Card (SumUp)',
+  'adminOrders.detail.methodChip': 'CHIP (FPX / DuitNow)',
   'adminOrders.detail.methodDemo': 'Demo (no charge)',
   'adminOrders.detail.fulfillment': 'Fulfillment',
   'adminOrders.detail.labelUnreconciledTitle': 'A purchased label is not reflected on this order',

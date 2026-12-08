@@ -29,6 +29,7 @@ import {
   OPENNODE_CHECKOUT_TTL_SECONDS,
   PAYPAL_CHECKOUT_TTL_SECONDS,
   SUMUP_CHECKOUT_TTL_SECONDS,
+  CHIP_CHECKOUT_TTL_SECONDS,
   RESERVATION_EXPIRY_GRACE_SECONDS,
   DEMO_CHECKOUT_TTL_SECONDS,
   methodBlockedByTax,
@@ -130,7 +131,9 @@ function reservationTtlSeconds(method: PaymentMethod): number {
         ? PAYPAL_CHECKOUT_TTL_SECONDS
         : method === "sumup"
           ? SUMUP_CHECKOUT_TTL_SECONDS
-          : STRIPE_CHECKOUT_TTL_SECONDS;
+          : method === "chip"
+            ? CHIP_CHECKOUT_TTL_SECONDS
+            : STRIPE_CHECKOUT_TTL_SECONDS;
   return providerTtl + RESERVATION_EXPIRY_GRACE_SECONDS;
 }
 
@@ -290,11 +293,13 @@ export const POST: APIRoute = async ({
   const requestedRaw = String(form.get("method") ?? "").trim();
   const requested = requestedRaw as PaymentMethod;
   const settings = await getStoreSettings(env.DB);
-  if (
-    (requestedRaw === "sumup" || requestedRaw === "paypal") &&
-    methodBlockedByTax(requested, settings)
-  ) {
-    const label = requestedRaw === "sumup" ? "SumUp" : "PayPal";
+  const taxBlockedLabel: Partial<Record<PaymentMethod, string>> = {
+    sumup: "SumUp",
+    paypal: "PayPal",
+    chip: "CHIP",
+  };
+  if (taxBlockedLabel[requested] && methodBlockedByTax(requested, settings)) {
+    const label = taxBlockedLabel[requested];
     return redirect(
       `/cart?error=${encodeURIComponent(`${label} is unavailable while automatic tax is enabled.`)}`,
       303,
@@ -324,7 +329,7 @@ export const POST: APIRoute = async ({
     requestedRaw &&
     requestedRaw !== "demo" &&
     (
-      ["stripe", "lightning", "opennode", "paypal", "sumup"] as string[]
+      ["stripe", "lightning", "opennode", "paypal", "sumup", "chip"] as string[]
     ).includes(requestedRaw) &&
     !isMethodAvailable(requested, settings)
   ) {
@@ -365,6 +370,7 @@ export const POST: APIRoute = async ({
     "lightning",
     "opennode",
     "sumup",
+    "chip",
     "demo",
   ];
   if (IN_APP_SHIPPING_RAILS.includes(selected) && shippingApplies) {
@@ -982,6 +988,7 @@ async function handleJsonCheckout(
     "lightning",
     "opennode",
     "sumup",
+    "chip",
     "demo",
   ];
   const needsShipTo = shippingOn && IN_APP_JSON_RAILS.includes(method);
@@ -1224,7 +1231,7 @@ async function handleJsonCheckout(
   // webhook → the order is recorded. Hosted providers expose checkout_url only.
   const ln = result.lightning;
   return cjson({
-    method, // the rail used: 'stripe' | 'lightning' | 'opennode' | 'paypal' | 'sumup'
+    method, // the rail used: 'stripe' | 'lightning' | 'opennode' | 'paypal' | 'sumup' | 'chip'
     available_methods: available, // what else this store offers
     flow: ln ? "invoice" : "redirect",
     checkout_url: result.url, // human fallback (QR page for Lightning, hosted page otherwise)

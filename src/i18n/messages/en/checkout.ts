@@ -17,6 +17,9 @@ export const checkout = {
   'checkout.method.sumup.label': 'Pay with SumUp',
   'checkout.method.sumup.hint': 'Card via SumUp Hosted Checkout',
   'checkout.method.sumup.setup': 'Set up SumUp',
+  'checkout.method.chip.label': 'Pay with FPX / DuitNow',
+  'checkout.method.chip.hint': 'Malaysian banks, e-wallets & cards via CHIP',
+  'checkout.method.chip.setup': 'Set up CHIP',
   'checkout.method.demo.label': 'Demo checkout',
   'checkout.method.demo.hint': 'Simulated — places a real test order, no charge',
 
@@ -68,6 +71,7 @@ export const checkout = {
   'checkout.rail.opennode': 'Pay with Bitcoin',
   'checkout.rail.paypal': 'Pay with PayPal',
   'checkout.rail.sumup': 'Pay with SumUp',
+  'checkout.rail.chip': 'Pay with FPX / DuitNow',
   'checkout.rail.demo': 'Place demo order',
 
   // Checkout errors (shown on /checkout, or carried to /cart or the product page)
@@ -199,5 +203,11 @@ export const checkout = {
   "checkout.setup.sumup.step1": "Create a SumUp developer account and an API key at developer.sumup.com.",
   "checkout.setup.sumup.step2": "In Admin → Settings → Payments → Card (SumUp), paste your merchant code and API key.",
   "checkout.setup.sumup.step3": "Checkout notifications go to {url} automatically (each checkout sets return_url). Set the default rail to SumUp when you want it first.",
+  "checkout.setup.chip.title": "Set up Malaysian payments (CHIP)",
+  "checkout.setup.chip.intro": "Accept FPX online banking, DuitNow QR, e-wallets, and cards via CHIP Collect.",
+  "checkout.setup.chip.step1": "Create a CHIP Collect account at chip-in.asia and copy your API key and Brand ID from the merchant portal (start with the test key).",
+  "checkout.setup.chip.step2": "Create a webhook pointing at {url} with events purchase.paid, purchase.expired, and purchase.cancelled. Copy the webhook's public key — CHIP signs each webhook with its own key, not the merchant-level public key.",
+  "checkout.setup.chip.step3": "In Admin → Settings → Payments → CHIP, paste the API key, Brand ID, and webhook public key. CHIP only works when the store currency is MYR.",
+  "checkout.setup.chip.step4": "The FPX / DuitNow button goes live automatically. Test with card 4444 3333 2222 1111, any future expiry, and CVC 123.",
 
 } satisfies Record<`checkout.${string}`, Message>;

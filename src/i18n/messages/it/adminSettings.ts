@@ -457,4 +457,16 @@ export const adminSettings = {
   "adminSettings.sumup.apiKeyHint": "da developer.sumup.com → API Keys",
   "adminSettings.sumup.webhookHelp": "Indirizza le notifiche checkout SumUp a <code class=\"text-[11px]\">/api/webhook/sumup</code> tramite il <code class=\"text-[11px]\">return_url</code> di ogni checkout (impostato automaticamente). Rimborsi: per ora usa la dashboard SumUp.",
 
+  "adminSettings.payments.chip": "CHIP (FPX / DuitNow)",
+  "adminSettings.chip.notInstalled": "Aggiungi chiave API, Brand ID e chiave pubblica del webhook per andare live",
+  "adminSettings.chip.taxHidden": "Nascosto al checkout con l’imposta automatica attiva: CHIP non può applicare Stripe Tax.",
+  "adminSettings.chip.currencyNote": "CHIP supporta solo MYR. Questo negozio usa {currency}; imposta <code class=\"text-[11px]\">currency: 'myr'</code> in <code class=\"text-[11px]\">store.config.ts</code> per abilitarlo.",
+  "adminSettings.chip.brandId": "Brand ID",
+  "adminSettings.chip.apiKey": "Chiave API",
+  "adminSettings.chip.apiKeyHint": "da portal.chip-in.asia → Developers → API keys",
+  "adminSettings.chip.webhookPublicKey": "Chiave pubblica del webhook",
+  "adminSettings.chip.webhookPublicKeyHint": "PEM del webhook che hai creato (Webhook.public_key)",
+  "adminSettings.chip.apiUrl": "URL API",
+  "adminSettings.chip.apiUrlPlaceholder": "(vuoto = live; https://gate.chip-in.asia/api/v1)",
+  "adminSettings.chip.webhookHelp": "Crea un webhook su portal.chip-in.asia verso <code class=\"text-[11px]\">/api/webhook/chip</code> con gli eventi <code class=\"text-[11px]\">purchase.paid</code>, <code class=\"text-[11px]\">purchase.expired</code> e <code class=\"text-[11px]\">purchase.cancelled</code>, poi incolla la sua <code class=\"text-[11px]\">public_key</code>. Ogni webhook ha la propria chiave: quella pubblica a livello di esercente non verificherà queste consegne. Rimborsi: per ora usa il portale CHIP.",
 } satisfies Catalog;

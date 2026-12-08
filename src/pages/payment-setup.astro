@@ -62,6 +62,16 @@ const GUIDES: Record<string, Guide> = {
       t('checkout.setup.sumup.step3', { url: `${origin}/api/webhook/sumup` }),
     ],
   },
+  chip: {
+    title: t('checkout.setup.chip.title'),
+    intro: t('checkout.setup.chip.intro'),
+    steps: [
+      t('checkout.setup.chip.step1'),
+      t('checkout.setup.chip.step2', { url: `${origin}/api/webhook/chip` }),
+      t('checkout.setup.chip.step3'),
+      t('checkout.setup.chip.step4'),
+    ],
+  },
 };
 const guide = GUIDES[method] ?? null;
 ---

@@ -210,4 +210,16 @@ export const settingsGeneral = {
   "adminSettings.sumup.apiKeyHint": "來自 developer.sumup.com → API Keys",
   "adminSettings.sumup.webhookHelp": "請透過每次結帳的 <code class=\"text-[11px]\">return_url</code>（會自動設定）將 SumUp 結帳通知指向 <code class=\"text-[11px]\">/api/webhook/sumup</code>。退款：目前請使用 SumUp 後台。",
 
+  "adminSettings.payments.chip": "CHIP（FPX / DuitNow）",
+  "adminSettings.chip.notInstalled": "新增 API 金鑰、Brand ID 與 webhook 公鑰後即可啟用",
+  "adminSettings.chip.taxHidden": "啟用自動稅金時會在結帳隱藏：CHIP 無法套用 Stripe Tax。",
+  "adminSettings.chip.currencyNote": "CHIP 僅支援 MYR。此商店使用 {currency}；請在 <code class=\"text-[11px]\">store.config.ts</code> 設定 <code class=\"text-[11px]\">currency: 'myr'</code> 以啟用。",
+  "adminSettings.chip.brandId": "Brand ID",
+  "adminSettings.chip.apiKey": "API 金鑰",
+  "adminSettings.chip.apiKeyHint": "來自 portal.chip-in.asia → Developers → API keys",
+  "adminSettings.chip.webhookPublicKey": "Webhook 公鑰",
+  "adminSettings.chip.webhookPublicKeyHint": "你建立的 webhook 的 PEM（Webhook.public_key）",
+  "adminSettings.chip.apiUrl": "API URL",
+  "adminSettings.chip.apiUrlPlaceholder": "（留空 = 正式環境；https://gate.chip-in.asia/api/v1）",
+  "adminSettings.chip.webhookHelp": "在 portal.chip-in.asia 建立指向 <code class=\"text-[11px]\">/api/webhook/chip</code> 的 webhook，訂閱 <code class=\"text-[11px]\">purchase.paid</code>、<code class=\"text-[11px]\">purchase.expired</code> 與 <code class=\"text-[11px]\">purchase.cancelled</code>，然後貼上其 <code class=\"text-[11px]\">public_key</code>。每個 webhook 都有專屬金鑰——商戶層級公鑰無法驗證這些通知。退款：目前請使用 CHIP 後台。",
 } satisfies Catalog;

@@ -444,4 +444,6 @@ export const adminOrders = {
   "adminOrders.refunds.reasonSynced": "Sincronizzato manualmente dalla dashboard del provider",
   "adminOrders.refunds.reasonProviderEvent": "Sincronizzato da un evento di rimborso del provider",
 
+  "adminOrders.filter.methodChip": "CHIP (FPX / DuitNow)",
+  "adminOrders.detail.methodChip": "CHIP (FPX / DuitNow)",
 } satisfies Catalog;

@@ -179,6 +179,7 @@ export const adminSettings = {
   "adminSettings.payments.card": "Card (Stripe)",
   "adminSettings.payments.paypal": "PayPal",
   "adminSettings.payments.sumup": "Card (SumUp)",
+  "adminSettings.payments.chip": "CHIP (FPX / DuitNow)",
   "adminSettings.payments.demo": "Demo checkout",
   "adminSettings.payments.demoDesc":
     "Always available — reserves stock and places a real, demo-tagged order (no charge).",
@@ -513,5 +514,16 @@ export const adminSettings = {
   "adminSettings.sumup.apiKey": "API key",
   "adminSettings.sumup.apiKeyHint": "from developer.sumup.com → API Keys",
   "adminSettings.sumup.webhookHelp": "Point SumUp checkout notifications at <code class=\"text-[11px]\">/api/webhook/sumup</code> via each checkout's <code class=\"text-[11px]\">return_url</code> (set automatically). Refunds: use the SumUp dashboard for now.",
+  "adminSettings.chip.notInstalled": "Add API key, Brand ID, and webhook public key to go live",
+  "adminSettings.chip.taxHidden": "Hidden at checkout while Automatic tax is on: CHIP cannot apply Stripe Tax.",
+  "adminSettings.chip.currencyNote": "CHIP is MYR-only. This store uses {currency}; set <code class=\"text-[11px]\">currency: 'myr'</code> in <code class=\"text-[11px]\">store.config.ts</code> to enable it.",
+  "adminSettings.chip.brandId": "Brand ID",
+  "adminSettings.chip.apiKey": "API key",
+  "adminSettings.chip.apiKeyHint": "from portal.chip-in.asia → Developers → API keys",
+  "adminSettings.chip.webhookPublicKey": "Webhook public key",
+  "adminSettings.chip.webhookPublicKeyHint": "PEM from the webhook you created (Webhook.public_key)",
+  "adminSettings.chip.apiUrl": "API URL",
+  "adminSettings.chip.apiUrlPlaceholder": "(blank = live; https://gate.chip-in.asia/api/v1)",
+  "adminSettings.chip.webhookHelp": "Create a webhook at portal.chip-in.asia pointing at <code class=\"text-[11px]\">/api/webhook/chip</code> with events <code class=\"text-[11px]\">purchase.paid</code>, <code class=\"text-[11px]\">purchase.expired</code>, and <code class=\"text-[11px]\">purchase.cancelled</code>, then paste its <code class=\"text-[11px]\">public_key</code>. Each webhook has its own key — the merchant-level public key will not verify these deliveries. Refunds: use the CHIP portal for now.",
 
 } satisfies Record<`adminSettings.${string}`, Message>;

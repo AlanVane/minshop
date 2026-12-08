@@ -51,6 +51,7 @@ const PAYMENT_LABELS: Record<string, string> = {
   opennode: 'Bitcoin',
   paypal: 'PayPal',
   sumup: 'SumUp',
+  chip: 'CHIP',
   demo: t('order.payment.demo'),
 };
 const paymentLabel = order?.payment_method ? PAYMENT_LABELS[order.payment_method] ?? null : null;

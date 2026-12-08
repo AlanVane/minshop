@@ -8,6 +8,7 @@ import { getLightningBackend } from './lightning';
 import { createOpenNodeProvider } from './opennode';
 import { createPayPalProvider } from './paypal';
 import { createSumUpProvider } from './sumup';
+import { createChipProvider } from './chip';
 import { createDemoProvider } from './demo';
 import { getSecret, vaultReady } from '../secrets/store';
 import { getConfig } from '../../config';
@@ -18,14 +19,29 @@ export {
   OPENNODE_CHECKOUT_TTL_SECONDS,
   SUMUP_CHECKOUT_TTL_SECONDS,
   PAYPAL_CHECKOUT_TTL_SECONDS,
+  CHIP_CHECKOUT_TTL_SECONDS,
   RESERVATION_EXPIRY_GRACE_SECONDS,
 } from './provider';
 export { DEMO_CHECKOUT_TTL_SECONDS } from './demo';
 
 // 'demo' is a first-class method — a simulated checkout that's ALWAYS offered
 // (records a real, demo-tagged order). The real rails work only when configured.
-export type PaymentMethod = 'stripe' | 'lightning' | 'opennode' | 'paypal' | 'sumup' | 'demo';
-const ALL_METHODS: PaymentMethod[] = ['stripe', 'lightning', 'opennode', 'paypal', 'sumup'];
+export type PaymentMethod =
+  | 'stripe'
+  | 'lightning'
+  | 'opennode'
+  | 'paypal'
+  | 'sumup'
+  | 'chip'
+  | 'demo';
+const ALL_METHODS: PaymentMethod[] = [
+  'stripe',
+  'lightning',
+  'opennode',
+  'paypal',
+  'sumup',
+  'chip',
+];
 // The buttons always presented at checkout. Each real rail works if configured,
 // else its button leads to setup instructions; demo always works.
 const OFFERED: PaymentMethod[] = ['stripe', 'lightning', 'paypal', 'demo'];
@@ -37,6 +53,7 @@ export function isPaymentMethod(value: string): value is PaymentMethod {
     value === 'opennode' ||
     value === 'paypal' ||
     value === 'sumup' ||
+    value === 'chip' ||
     value === 'demo'
   );
 }
@@ -63,6 +80,15 @@ export function isMethodAvailable(
       return has('paypal_client_id') && has('paypal_client_secret') && has('paypal_webhook_id');
     case 'sumup':
       return !!settings.sumupMerchantCode && has('sumup_api_key');
+    case 'chip':
+      // CHIP is MYR-only, and its webhook must be verifiable. Missing the
+      // public key would take money that can never settle, so fail closed.
+      return (
+        getConfig().currency.toUpperCase() === 'MYR' &&
+        !!settings.chipBrandId &&
+        has('chip_api_key') &&
+        has('chip_webhook_public_key')
+      );
     case 'lightning':
       return settings.lightningBackend === 'lnbits'
         ? !!settings.lnbitsUrl && has('lnbits_api_key')
@@ -90,14 +116,14 @@ export function defaultMethod(settings: StoreSettings): PaymentMethod {
 }
 
 /**
- * SumUp Hosted Checkout cannot apply Stripe Tax, and the checkout passes
- * `automaticTax` only to Stripe. Hide it while automatic tax is on so a buyer
- * cannot choose a rail that would silently skip tax. Pending SumUp payments
+ * SumUp Hosted Checkout and CHIP cannot apply Stripe Tax, and the checkout
+ * passes `automaticTax` only to Stripe. Hide them while automatic tax is on so a
+ * buyer cannot choose a rail that would silently skip tax. Pending payments
  * still settle through the webhook; this gate is only for new checkouts.
  */
 export function methodBlockedByTax(method: PaymentMethod, settings: StoreSettings): boolean {
   return (
-    (method === 'sumup' || method === 'paypal') &&
+    (method === 'sumup' || method === 'paypal' || method === 'chip') &&
     (settings.taxEnabled ?? getConfig().tax.enabled)
   );
 }
@@ -188,6 +214,20 @@ export async function getPaymentProvider(method?: PaymentMethod): Promise<Paymen
       const merchantCode = settings.sumupMerchantCode;
       if (!apiKey || !merchantCode) throw new Error('SumUp is not fully configured.');
       return createSumUpProvider(env.DB, { apiKey, merchantCode });
+    }
+    case 'chip': {
+      const apiKey = await getSecret(env.DB, 'chip_api_key');
+      const webhookPublicKey = await getSecret(env.DB, 'chip_webhook_public_key');
+      const brandId = settings.chipBrandId;
+      if (!apiKey || !webhookPublicKey || !brandId) {
+        throw new Error('CHIP is not fully configured.');
+      }
+      return createChipProvider(env.DB, {
+        apiKey,
+        brandId,
+        webhookPublicKey,
+        apiBase: settings.chipApiUrl ?? undefined,
+      });
     }
     case 'stripe':
     default: {

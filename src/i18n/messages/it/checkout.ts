@@ -194,4 +194,14 @@ export const checkout = {
   "checkout.setup.sumup.step2": "In Admin → Impostazioni → Pagamenti → Carta (SumUp) incolla il codice esercente e la chiave API.",
   "checkout.setup.sumup.step3": "Le notifiche di checkout vanno automaticamente a {url} (ogni checkout imposta return_url). Imposta SumUp come metodo predefinito se lo vuoi per primo.",
 
+  "checkout.method.chip.label": "Paga con FPX / DuitNow",
+  "checkout.method.chip.hint": "Banche, portafogli elettronici e carte malesi tramite CHIP",
+  "checkout.method.chip.setup": "Configura CHIP",
+  "checkout.rail.chip": "Paga con FPX / DuitNow",
+  "checkout.setup.chip.title": "Configura i pagamenti malesi (CHIP)",
+  "checkout.setup.chip.intro": "Accetta FPX, DuitNow QR, portafogli elettronici e carte tramite CHIP Collect.",
+  "checkout.setup.chip.step1": "Crea un account CHIP Collect su chip-in.asia e copia la chiave API e il Brand ID dal portale esercente (inizia con la chiave di test).",
+  "checkout.setup.chip.step2": "Crea un webhook verso {url} con gli eventi purchase.paid, purchase.expired e purchase.cancelled. Copia la chiave pubblica del webhook: CHIP firma ogni webhook con la propria chiave, non con quella pubblica a livello di esercente.",
+  "checkout.setup.chip.step3": "In Admin → Impostazioni → Pagamenti → CHIP incolla la chiave API, il Brand ID e la chiave pubblica del webhook. CHIP funziona solo se la valuta del negozio è MYR.",
+  "checkout.setup.chip.step4": "Il pulsante FPX / DuitNow si attiva automaticamente. Prova con la carta 4444 3333 2222 1111, una scadenza futura e CVC 123.",
 } satisfies Catalog;

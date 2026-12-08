@@ -353,4 +353,6 @@ export const adminOrders = {
   "adminOrders.refunds.reasonSynced": "從服務商後台手動同步",
   "adminOrders.refunds.reasonProviderEvent": "從服務商退款事件同步",
 
+  "adminOrders.filter.methodChip": "CHIP（FPX / DuitNow）",
+  "adminOrders.detail.methodChip": "CHIP（FPX / DuitNow）",
 } satisfies Catalog;

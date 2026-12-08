@@ -60,6 +60,7 @@ const METHOD_LABELS: Record<string, MessageKey | null> = {
   lightning: null,
   opennode: "adminOrders.filter.methodOpennode",
   sumup: "adminOrders.filter.methodSumup",
+  chip: "adminOrders.filter.methodChip",
   demo: "adminOrders.filter.methodDemo",
 };
 

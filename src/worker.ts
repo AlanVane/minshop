@@ -7,6 +7,7 @@ import { getSetting } from './features/settings/db';
 import { syncPendingClickDropOrders } from './features/shipping/clickDropSync';
 import { sweepExpiredSumUpCheckouts } from './features/payments/sumupSweep';
 import { sweepExpiredPayPalOrders } from './features/payments/paypalSweep';
+import { sweepExpiredChipPurchases } from './features/payments/chipSweep';
 
 /**
  * Worker entrypoint.
@@ -70,6 +71,14 @@ async function runScheduledSweeps(): Promise<void> {
     await sweepExpiredPayPalOrders(db, origin);
   } catch (err) {
     console.error('Scheduled PayPal sweep failed:', err);
+  }
+
+  // CHIP purchases stay payable past our hold. At the TTL, cancel any purchase
+  // CHIP still considers payable before the reservation sweep frees its stock.
+  try {
+    await sweepExpiredChipPurchases(db, origin);
+  } catch (err) {
+    console.error('Scheduled CHIP sweep failed:', err);
   }
 
   // Click & Drop has no webhook for custom API keys — poll orders we pushed
