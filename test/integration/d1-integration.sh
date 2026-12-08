@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# A developer's ~/.curlrc can turn on `location` (follow redirects), rewrite
+# the User-Agent, or inject a proxy. Any of those change what this gate
+# observes: with redirects followed, `--write-out '%{http_code}'` reports the
+# LAST hop instead of the 301 the retired-URL assertion is checking, and the
+# gate fails on a Worker that behaves correctly. curl honours `-q` only as its
+# FIRST argument, so it cannot be appended to an existing invocation — hence
+# the wrapper, which every call below goes through.
+curl() { command curl -q "$@"; }
+
 # Clean-room D1 integration gate: use an isolated Miniflare state directory so
 # neither a developer's normal local database nor production can be touched.
 state_dir="$(mktemp -d "${TMPDIR:-/tmp}/minshop-d1-integration.XXXXXX")"

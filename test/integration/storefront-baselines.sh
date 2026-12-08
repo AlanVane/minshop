@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# A developer's ~/.curlrc can turn on `location` (follow redirects) or inject a
+# proxy, either of which changes what this gate observes. curl honours `-q`
+# only as its FIRST argument, so it cannot be appended to an existing
+# invocation — hence the wrapper every call below goes through.
+curl() { command curl -q "$@"; }
+
 # Storefront extraction-equivalence gate. Boots the BUILT Worker against an
 # isolated, deterministically seeded D1 so rendered HTML can be compared before
 # and after a component extraction.
