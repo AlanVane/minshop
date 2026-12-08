@@ -7,6 +7,7 @@ export interface ParsedCategoryForm {
   /** cat_ public ID from the parent selector; resolved to a row id at the boundary. */
   parentPublicId: string | null;
   members_only: number;
+  robots_index: number;
 }
 
 export function parseCategoryForm(
@@ -25,5 +26,13 @@ export function parseCategoryForm(
     if (!parentPublicId) return { error: 'Invalid parent category.' };
   }
 
-  return { data: { name, slugInput, parentPublicId, members_only: form.get('members_only') != null ? 1 : 0 } };
+  return {
+    data: {
+      name,
+      slugInput,
+      parentPublicId,
+      members_only: form.get('members_only') != null ? 1 : 0,
+      robots_index: form.get('robots_index') != null ? 1 : 0,
+    },
+  };
 }

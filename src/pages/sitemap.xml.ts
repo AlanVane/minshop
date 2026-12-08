@@ -50,17 +50,19 @@ export function sitemapEntries(
   origin: string,
   homePage: string | null | undefined,
   data: {
-    categories: { slug: string; created_at?: string }[];
+    categories: { slug: string; created_at?: string; robots_index?: number }[];
     products: { slug: string; created_at?: string }[];
     pages: { slug: string; updated_at?: string }[];
   },
 ): SitemapEntry[] {
   const entries: SitemapEntry[] = [
     { loc: `${origin}${catalogPath(homePage)}` },
-    ...data.categories.map((c) => ({
-      loc: `${origin}/categories/${c.slug}`,
-      lastmod: lastmod(c.created_at),
-    })),
+    ...data.categories
+      .filter((c) => c.robots_index !== 0)
+      .map((c) => ({
+        loc: `${origin}/categories/${c.slug}`,
+        lastmod: lastmod(c.created_at),
+      })),
     ...data.products.map((p) => ({
       loc: `${origin}/products/${p.slug}`,
       lastmod: lastmod(p.created_at),
@@ -83,7 +85,7 @@ export function sitemapLocs(
   origin: string,
   homePage: string | null | undefined,
   data: {
-    categories: { slug: string; created_at?: string }[];
+    categories: { slug: string; created_at?: string; robots_index?: number }[];
     products: { slug: string; created_at?: string }[];
     pages: { slug: string; updated_at?: string }[];
   },

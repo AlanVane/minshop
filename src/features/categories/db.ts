@@ -11,6 +11,8 @@ export interface Category {
   parent_id: number | null;
   public_id: string | null;
   members_only: number;
+  /** 1 = indexable; 0 = noindex and omitted from sitemap.xml / llms.txt. */
+  robots_index: number;
   created_at: string;
 }
 
@@ -33,6 +35,7 @@ export interface CategoryFields {
   slug: string;
   parent_id: number | null;
   members_only: number;
+  robots_index: number;
 }
 
 export async function listCategories(db: D1Database): Promise<Category[]> {
@@ -76,9 +79,9 @@ export async function createCategory(db: D1Database, c: CategoryFields): Promise
   return withPublicId('category', async (publicId) => {
     const row = await db
       .prepare(
-        'INSERT INTO categories (name, slug, parent_id, members_only, public_id) VALUES (?, ?, ?, ?, ?) RETURNING id',
+        'INSERT INTO categories (name, slug, parent_id, members_only, robots_index, public_id) VALUES (?, ?, ?, ?, ?, ?) RETURNING id',
       )
-      .bind(c.name, c.slug, c.parent_id, c.members_only, publicId)
+      .bind(c.name, c.slug, c.parent_id, c.members_only, c.robots_index, publicId)
       .first<{ id: number }>();
     return row!.id;
   });
@@ -86,8 +89,10 @@ export async function createCategory(db: D1Database, c: CategoryFields): Promise
 
 export async function updateCategory(db: D1Database, id: number, c: CategoryFields): Promise<void> {
   await db
-    .prepare('UPDATE categories SET name = ?, slug = ?, parent_id = ?, members_only = ? WHERE id = ?')
-    .bind(c.name, c.slug, c.parent_id, c.members_only, id)
+    .prepare(
+      'UPDATE categories SET name = ?, slug = ?, parent_id = ?, members_only = ?, robots_index = ? WHERE id = ?',
+    )
+    .bind(c.name, c.slug, c.parent_id, c.members_only, c.robots_index, id)
     .run();
 }
 
@@ -126,13 +131,13 @@ export async function descendantIds(db: D1Database, id: number): Promise<number[
 export async function ancestors(db: D1Database, id: number): Promise<Category[]> {
   const { results } = await db
     .prepare(
-      `WITH RECURSIVE up(id, name, slug, parent_id, created_at, depth) AS (
-         SELECT id, name, slug, parent_id, created_at, 0 FROM categories WHERE id = ?1
+      `WITH RECURSIVE up(id, name, slug, parent_id, robots_index, created_at, depth) AS (
+         SELECT id, name, slug, parent_id, robots_index, created_at, 0 FROM categories WHERE id = ?1
          UNION ALL
-         SELECT c.id, c.name, c.slug, c.parent_id, c.created_at, up.depth + 1
+         SELECT c.id, c.name, c.slug, c.parent_id, c.robots_index, c.created_at, up.depth + 1
          FROM categories c JOIN up ON c.id = up.parent_id
        )
-       SELECT id, name, slug, parent_id, created_at FROM up ORDER BY depth DESC`,
+       SELECT id, name, slug, parent_id, robots_index, created_at FROM up ORDER BY depth DESC`,
     )
     .bind(id)
     .all<Category>();
@@ -175,7 +180,7 @@ export async function categoriesForProducts(
   const { results } = await db
     .prepare(
       `SELECT pc.product_id,
-              c.id, c.name, c.slug, c.parent_id, c.created_at
+              c.id, c.name, c.slug, c.parent_id, c.robots_index, c.created_at
          FROM product_categories pc
          JOIN categories c ON c.id = pc.category_id
         WHERE pc.product_id IN (${placeholders})

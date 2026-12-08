@@ -100,7 +100,7 @@ const hrefFor = (p: number) =>
 const shopHref = catalogPath(Astro.locals.settings?.homePage);
 ---
 
-<Layout title={category.name}>
+<Layout title={category.name} noindex={category.robots_index === 0}>
   <nav class="mb-4 flex flex-wrap gap-x-2 text-xs uppercase tracking-widest text-faint">
     <a href={shopHref} class="hover:text-brand">Shop</a>
     {

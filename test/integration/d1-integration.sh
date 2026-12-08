@@ -33,7 +33,7 @@ npx wrangler d1 execute DB --local --persist-to "$state_dir" \
 npx wrangler d1 execute DB --local --persist-to "$state_dir" \
   --command "WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 30) INSERT INTO products (name, slug, description, price_cents, stock) SELECT 'Pagination Item ' || n, 'pagination-item-' || n, 'pagination fixture', 1000 + n, 10 FROM seq;" >/dev/null
 npx wrangler d1 execute DB --local --persist-to "$state_dir" \
-  --command "INSERT INTO categories (name, slug) VALUES ('Apparel', 'apparel'); INSERT INTO product_categories (product_id, category_id) SELECT p.id, c.id FROM products p, categories c WHERE p.slug = 'sample-tee' AND c.slug = 'apparel';" >/dev/null
+  --command "INSERT INTO categories (name, slug) VALUES ('Apparel', 'apparel'); INSERT INTO categories (name, slug, robots_index) VALUES ('Hidden', 'hidden', 0); INSERT INTO product_categories (product_id, category_id) SELECT p.id, c.id FROM products p, categories c WHERE p.slug = 'sample-tee' AND c.slug = 'apparel';" >/dev/null
 image_bucket="$(node -e '
   const config = require("node:fs").readFileSync("wrangler.jsonc", "utf8");
   const match = config.match(/"binding"\s*:\s*"BUCKET"[\s\S]*?"bucket_name"\s*:\s*"([^"]+)"/);
@@ -191,6 +191,22 @@ for path in /products/sample-tee /categories/apparel; do
     exit 1
   fi
 done
+
+hidden_body="$(curl --max-time 30 --silent "http://127.0.0.1:$test_port/categories/hidden")"
+if [[ "$hidden_body" != *'name="robots" content="noindex"'* ]]; then
+  echo "D1 integration failed: noindex category did not emit a robots noindex meta" >&2
+  exit 1
+fi
+sitemap_body="$(curl --max-time 30 --silent "http://127.0.0.1:$test_port/sitemap.xml")"
+if [[ "$sitemap_body" == *"/categories/hidden"* ]]; then
+  echo "D1 integration failed: noindex category was listed in the sitemap" >&2
+  exit 1
+fi
+llms_body="$(curl --max-time 30 --silent "http://127.0.0.1:$test_port/llms.txt")"
+if [[ "$llms_body" == *"/categories/hidden"* ]]; then
+  echo "D1 integration failed: noindex category was listed in llms.txt" >&2
+  exit 1
+fi
 
 # Merchant-authored pages: published ones are public and discoverable, drafts are
 # neither. Seeded directly because the integration harness has no admin session.

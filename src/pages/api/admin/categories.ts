@@ -31,6 +31,7 @@ export const POST: APIRoute = async ({ request, redirect }) => {
     slug,
     parent_id: parentId,
     members_only: parsed.data.members_only,
+    robots_index: parsed.data.robots_index,
   });
   await purgeCacheTags([CACHE_TAG.catalog]);
   return redirect('/admin/categories', 303);
