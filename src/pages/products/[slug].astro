@@ -12,6 +12,7 @@ import {
   productRequiresMemberAccess,
 } from '../../features/auth/memberAccess';
 import { getProductBySlug } from '../../features/products/db';
+import { redirectedProductSlug } from '../../features/products/slug';
 
 const publicOnly = hideMembersOnlyProducts(
   Astro.locals.settings,
@@ -32,6 +33,12 @@ const loaded = await loadProductDetail(env.DB, {
 // Status, metadata, JSON-LD, and cache tagging stay with the route: none of
 // them is a presentation decision, and all of them are easy to break silently.
 if (loaded.status === 'not_found') {
+  const redirect = Astro.params.slug
+    ? await redirectedProductSlug(env.DB, Astro.params.slug)
+    : undefined;
+  if (redirect) {
+    return Astro.redirect(`/products/${encodeURIComponent(redirect)}${Astro.url.search}`, 301);
+  }
   return new Response('Not found', { status: 404 });
 }
 

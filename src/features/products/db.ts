@@ -505,6 +505,7 @@ export async function deleteProduct(db: D1Database, id: number): Promise<void> {
   await db.batch([
     db.prepare('DELETE FROM product_categories WHERE product_id = ?').bind(id),
     db.prepare('DELETE FROM product_images WHERE product_id = ?').bind(id),
+    db.prepare('DELETE FROM product_slug_redirects WHERE product_id = ?').bind(id),
     db.prepare('DELETE FROM products WHERE id = ?').bind(id),
   ]);
 }
