@@ -37,7 +37,7 @@ npx wrangler d1 execute DB --local --persist-to "$state_dir" \
 npx wrangler d1 execute DB --local --persist-to "$state_dir" \
   --command "INSERT INTO products (name, slug, description, price_cents, stock, active) VALUES ('Alias Fixture', 'alias-old', 'alias fixture', 100, 5, 1); UPDATE products SET slug = 'alias-new' WHERE slug = 'alias-old';" >/dev/null
 npx wrangler d1 execute DB --local --persist-to "$state_dir" \
-  --command "INSERT INTO categories (name, slug) VALUES ('Apparel', 'apparel'); INSERT INTO categories (name, slug, robots_index) VALUES ('Hidden', 'hidden', 0); INSERT INTO product_categories (product_id, category_id) SELECT p.id, c.id FROM products p, categories c WHERE p.slug = 'sample-tee' AND c.slug = 'apparel';" >/dev/null
+  --command "INSERT INTO categories (name, slug) VALUES ('Apparel', 'apparel'); INSERT INTO categories (name, slug, robots_index) VALUES ('Hidden', 'hidden', 0); INSERT INTO categories (name, slug) VALUES ('Alias Category', 'alias-cat-old'); UPDATE categories SET slug = 'alias-cat-new' WHERE slug = 'alias-cat-old'; INSERT INTO product_categories (product_id, category_id) SELECT p.id, c.id FROM products p, categories c WHERE p.slug = 'sample-tee' AND c.slug = 'apparel';" >/dev/null
 image_bucket="$(node -e '
   const config = require("node:fs").readFileSync("wrangler.jsonc", "utf8");
   const match = config.match(/"binding"\s*:\s*"BUCKET"[\s\S]*?"bucket_name"\s*:\s*"([^"]+)"/);
@@ -201,6 +201,13 @@ alias_redirect="$(curl --max-time 30 --silent --output /dev/null \
   "http://127.0.0.1:$test_port/products/alias-old?sort=price")"
 if [[ "$alias_redirect" != "301 http://127.0.0.1:$test_port/products/alias-new?sort=price" ]]; then
   echo "D1 integration failed: old product slug did not redirect to the current slug (got $alias_redirect)" >&2
+  exit 1
+fi
+alias_cat_redirect="$(curl --max-time 30 --silent --output /dev/null \
+  --write-out '%{http_code} %{redirect_url}' \
+  "http://127.0.0.1:$test_port/categories/alias-cat-old?sort=name")"
+if [[ "$alias_cat_redirect" != "301 http://127.0.0.1:$test_port/categories/alias-cat-new?sort=name" ]]; then
+  echo "D1 integration failed: old category slug did not redirect to the current slug (got $alias_cat_redirect)" >&2
   exit 1
 fi
 
