@@ -4,7 +4,7 @@ import { env } from 'cloudflare:workers';
 import Layout from '../../layouts/Layout.astro';
 import { verifyConfiguredTurnstile, TURNSTILE_FIELD } from '../../features/auth/turnstile';
 import { signSession, verifySession } from '../../features/auth/session';
-import { adminCredential } from '../../features/auth/admin';
+import { adminCredential, hasAdminRecoveryCode } from '../../features/auth/admin';
 import { getSecret } from '../../features/secrets/store';
 import Turnstile from '../../features/auth/Turnstile.astro';
 
@@ -29,6 +29,11 @@ if (
 
 const SESSION_TTL = 7 * 24 * 3600; // 7 days
 let error = '';
+const hasRecovery = await hasAdminRecoveryCode(env.DB);
+const notice =
+  Astro.url.searchParams.get('password') === 'updated'
+    ? 'Password updated. Sign in with your new password.'
+    : '';
 
 if (Astro.request.method === 'POST') {
   const form = await Astro.request.formData();
@@ -68,6 +73,14 @@ if (Astro.request.method === 'POST') {
     <h1 class="mb-6 text-2xl font-bold">Admin sign in</h1>
 
     {
+      notice && (
+        <p class="mb-4 rounded-md border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">
+          {notice}
+        </p>
+      )
+    }
+
+    {
       error && (
         <p class="mb-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
           {error}
@@ -99,5 +112,15 @@ if (Astro.request.method === 'POST') {
         Sign in
       </button>
     </form>
+
+    {
+      hasRecovery && (
+        <p class="mt-4 text-center text-sm">
+          <a href="/admin/reset-password" class="text-brand hover:underline">
+            Forgot password? Use a recovery code
+          </a>
+        </p>
+      )
+    }
   </div>
 </Layout>

@@ -1,10 +1,10 @@
 import type { D1Database } from '@cloudflare/workers-types';
-import { normalizeTimeZone } from './timeZone';
+import { normalizeTimeZone } from './timeZone.ts';
 import {
   parseRuntimeShippingConfig,
   type ParsedRuntimeShippingConfig,
-} from '../shipping/settings';
-import { defaultWeightUnit, isWeightUnit, type WeightUnit } from '../shipping/weight';
+} from '../shipping/settings.ts';
+import { defaultWeightUnit, isWeightUnit, type WeightUnit } from '../shipping/weight.ts';
 
 /**
  * Runtime settings — the small set of values the setup wizard persists to D1 so
@@ -38,6 +38,7 @@ export type SettingKey =
   | 'label_provider' // 'shippo' | 'tge' — which LabelProvider wins when both are configured
   | 'tge_environment' // 'live' | 'staging' — Transglobal Express API host
   | 'admin_password_hash' // PBKDF2 hash of the admin password (set at setup). NOT in StoreSettings — read only by the auth layer, never loaded into locals.
+  | 'admin_recovery_code_hash' // SHA-256 of the one-time admin recovery code; read only by the auth layer.
   // Integrations configured in the admin dashboard (non-secret halves; the keys
   // live encrypted in the vault — see features/secrets/store.ts).
   | 'email_enabled' // '0' = order/login email off; absent = on
