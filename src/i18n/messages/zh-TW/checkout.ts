@@ -35,6 +35,7 @@ export const checkout = {
   "checkout.address.errorCity": "請輸入縣市。",
   "checkout.address.errorPostal": "請輸入郵遞區號。",
   "checkout.address.errorCountry": "請使用兩碼國家代碼（例如 TW）。",
+  "checkout.address.errorRegion": "請為此收件地址填寫地區或州省。",
   "checkout.shipping.shipTo": "寄送至",
   "checkout.shipping.editAddress": "修改收件地址",
   "checkout.shipping.legend": "運送方式",

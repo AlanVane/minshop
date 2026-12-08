@@ -680,6 +680,62 @@ node -e '
 npx wrangler d1 execute DB --local --persist-to "$state_dir" \
   --command "DELETE FROM settings WHERE key = 'shipping_config'" >/dev/null
 
+# Regional zones: a country can have a regional zone plus a country-wide fallback.
+# The in-app checkout must require the region, price the matching one, and use the
+# fallback for another region. The JSON API is the no-interaction path, so this
+# exercises the same quote the browser uses.
+regional_config='{"schema":5,"revision":1,"enabled":true,"packageWeightGrams":0,"zones":[{"name":"California","countries":["US"],"regions":["California"],"rates":[{"label":"CA flat","pricing":{"type":"flat","amountCents":700}}],"freeOverCents":null},{"name":"US fallback","countries":["US"],"rates":[{"label":"US flat","pricing":{"type":"flat","amountCents":1200}}],"freeOverCents":null}]}'
+npx wrangler d1 execute DB --local --persist-to "$state_dir" \
+  --command "INSERT INTO settings (key, value) VALUES ('shipping_config', '$regional_config')" >/dev/null
+
+regional_body="$state_dir/regional-checkout.json"
+regional_status="$(curl --max-time 30 --silent --output "$regional_body" --write-out '%{http_code}' \
+  -H 'content-type: application/json' \
+  -H "origin: http://127.0.0.1:$test_port" \
+  --data '{"items":[{"slug":"sample-tee","quantity":1}],"method":"demo","ship_to":{"email":"integration@example.com","name":"Integration Test","line1":"1 Test St","city":"Testville","state":"California","postal":"12345","country":"US"}}' \
+  "http://127.0.0.1:$test_port/api/checkout")"
+if [[ "$regional_status" != "200" ]]; then
+  echo "D1 integration failed: regional checkout returned HTTP $regional_status: $(cat "$regional_body")" >&2
+  exit 1
+fi
+node -e '
+  const body = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+  if (body.shipping_cents !== 700) throw new Error(`expected California rate 700, got ${body.shipping_cents}`);
+' "$regional_body"
+
+regional_missing="$state_dir/regional-missing.json"
+regional_missing_status="$(curl --max-time 30 --silent --output "$regional_missing" --write-out '%{http_code}' \
+  -H 'content-type: application/json' \
+  -H "origin: http://127.0.0.1:$test_port" \
+  --data '{"items":[{"slug":"sample-tee","quantity":1}],"method":"demo","ship_to":{"email":"integration@example.com","name":"Integration Test","line1":"1 Test St","city":"Testville","postal":"12345","country":"US"}}' \
+  "http://127.0.0.1:$test_port/api/checkout")"
+if [[ "$regional_missing_status" != "422" ]]; then
+  echo "D1 integration failed: regional checkout without a state returned HTTP $regional_missing_status (expected 422)" >&2
+  exit 1
+fi
+node -e '
+  const body = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+  if (body.reason !== "region_required") throw new Error(`expected region_required, got ${body.reason}`);
+' "$regional_missing"
+
+regional_fallback="$state_dir/regional-fallback.json"
+regional_fallback_status="$(curl --max-time 30 --silent --output "$regional_fallback" --write-out '%{http_code}' \
+  -H 'content-type: application/json' \
+  -H "origin: http://127.0.0.1:$test_port" \
+  --data '{"items":[{"slug":"sample-tee","quantity":1}],"method":"demo","ship_to":{"email":"integration@example.com","name":"Integration Test","line1":"1 Test St","city":"Testville","state":"Texas","postal":"12345","country":"US"}}' \
+  "http://127.0.0.1:$test_port/api/checkout")"
+if [[ "$regional_fallback_status" != "200" ]]; then
+  echo "D1 integration failed: regional fallback checkout returned HTTP $regional_fallback_status: $(cat "$regional_fallback")" >&2
+  exit 1
+fi
+node -e '
+  const body = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+  if (body.shipping_cents !== 1200) throw new Error(`expected fallback rate 1200, got ${body.shipping_cents}`);
+' "$regional_fallback"
+
+npx wrangler d1 execute DB --local --persist-to "$state_dir" \
+  --command "DELETE FROM settings WHERE key = 'shipping_config'" >/dev/null
+
 # A shipped in-app order without a destination must be refused, not quietly
 # accepted with zero shipping (the pre-fix behaviour this test used to rely on).
 no_ship_status="$(curl --max-time 30 --silent --output /dev/null --write-out '%{http_code}' \

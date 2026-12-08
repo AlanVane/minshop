@@ -53,6 +53,8 @@ export const checkout = {
   'checkout.address.errorCity': 'City is required.',
   'checkout.address.errorPostal': 'Postal code is required.',
   'checkout.address.errorCountry': 'Use a 2-letter country code (e.g. US).',
+  'checkout.address.errorRegion':
+    'Enter a region or state for this delivery address.',
   'checkout.shipping.shipTo': 'Ship to',
   'checkout.shipping.editAddress': 'Edit address',
   'checkout.shipping.legend': 'Shipping',

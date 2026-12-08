@@ -5,13 +5,17 @@
  * BEFORE a payment provider is chosen — so every rail charges the same number.
  *
  * Model: destination ZONES of rates. A zone matches by country (ISO alpha-2), with
- * '*' as a catch-all. A rate is priced flat, by weight bands, continuously per
- * kilogram, or as local pickup. Pure + dependency-free (no `cloudflare:workers`),
- * so it's unit-testable. Swap `createConfigRatesCalculator` for a carrier-rates
- * adapter (EasyPost/Shippo) later without touching callers.
+ * '*' as a catch-all. An optional `regions` list narrows a zone to states/provinces
+ * within ONE country and takes precedence over that country's country-wide zone. A
+ * rate is priced flat, by weight bands, continuously per kilogram, or as local
+ * pickup; a zone may also cap free shipping by shipment weight. Pure +
+ * dependency-free (no `cloudflare:workers`), so it's unit-testable. Swap
+ * `createConfigRatesCalculator` for a carrier-rates adapter (EasyPost/Shippo) later
+ * without touching callers.
  */
 
 import { enI18n, type I18n } from '../../i18n/core.ts';
+import { normalizeRegion } from './regions.ts';
 
 /** The synthesized free-shipping option's label in `i18n`'s language: what a quote
  *  shows the shopper (and Stripe), so a configured rate must not collide with it. */
@@ -95,14 +99,24 @@ export interface ShippingRate {
  *  accepted at the boundary and is normalized to flat pricing on read. */
 export type ConfiguredRate = ShippingOption | ShippingRate;
 
+export interface FreeShippingPolicy {
+  /** Free shipping only up to this shipment weight (package included). null = no cap. */
+  maxWeightGrams: number | null;
+}
+
 export interface ShippingZone {
   /** Optional display name. Admin requires one; build-time config never had them. */
   name?: string;
   /** ISO 3166-1 alpha-2 codes this zone serves, or ['*'] as a catch-all. */
   countries: string[];
+  /** Optional region/state names WITHIN the single country above. Regional zones
+   *  take precedence over a country-wide zone for the same country. */
+  regions?: string[];
   rates: ConfiguredRate[];
   /** Add a $0 "Free shipping" option once the subtotal reaches this (null = never). */
   freeOverCents: number | null;
+  /** Extra free-shipping conditions; absent = subtotal threshold only. */
+  freeShippingPolicy?: FreeShippingPolicy;
 }
 
 export interface ShippingConfig {
@@ -146,6 +160,8 @@ export interface ShippingQuote {
 export interface ShippingQuoteInput {
   subtotalCents: number;
   country: string;
+  /** Region/state within the country, when a regional zone applies. */
+  region?: string | null;
   /** Resolved item weight (excluding the package allowance), or null if unknown. */
   itemWeightGrams: number | null;
   /** Records behind an unknown weight, for the "fix these products" message. */
@@ -158,13 +174,51 @@ export function normalizeRate(rate: ConfiguredRate): ShippingRate {
   return { label: rate.label, pricing: { type: 'flat', amountCents: rate.amountCents } };
 }
 
-/** First zone whose `countries` includes `country`; falls back to a '*' zone. */
-export function shippingZoneFor(country: string, zones: ShippingZone[]): ShippingZone | null {
+/**
+ * First zone whose `countries` includes `country`; falls back to a '*' zone.
+ *
+ * A region matches a regional zone first. Without a region, a country-wide zone
+ * is the fallback (Stripe cannot collect a state before it quotes); when the
+ * country only has regional zones the quote is refused and checkout must collect
+ * a region. `requiresShippingRegion` tells the caller when that field is needed.
+ */
+export function shippingZoneFor(
+  country: string,
+  zones: ShippingZone[],
+  region?: string | null,
+): ShippingZone | null {
   const cc = country.toUpperCase();
-  return (
-    zones.find((z) => z.countries.some((c) => c.toUpperCase() === cc)) ??
-    zones.find((z) => z.countries.includes('*')) ??
-    null
+  const countryZones = zones.filter((z) =>
+    z.countries.some((c) => c.toUpperCase() === cc),
+  );
+  if (countryZones.length === 0) {
+    return zones.find((z) => z.countries.includes('*')) ?? null;
+  }
+
+  const regionKey = normalizeRegion(region ?? '');
+  if (regionKey) {
+    return (
+      countryZones.find((z) =>
+        z.regions?.some((name) => normalizeRegion(name) === regionKey),
+      ) ??
+      countryZones.find((z) => !z.regions?.length) ??
+      null
+    );
+  }
+  return countryZones.find((z) => !z.regions?.length) ?? null;
+}
+
+/** True when the destination country has at least one regional zone, so an
+ *  address must name a region before it can be priced correctly. */
+export function requiresShippingRegion(
+  country: string,
+  zones: ShippingZone[],
+): boolean {
+  const cc = country.toUpperCase();
+  return zones.some(
+    (zone) =>
+      zone.regions?.length &&
+      zone.countries.some((code) => code.toUpperCase() === cc),
   );
 }
 
@@ -204,7 +258,7 @@ export function quoteShipping(
   i18n: I18n = enI18n,
 ): ShippingQuote {
   const missingWeight = input.missingWeight ?? [];
-  const zone = shippingZoneFor(input.country, cfg.zones);
+  const zone = shippingZoneFor(input.country, cfg.zones, input.region);
   if (!zone) return { shipmentWeightGrams: null, options: [], omitted: [], missingWeight };
 
   const packageWeightGrams = cfg.packageWeightGrams ?? 0;
@@ -256,7 +310,18 @@ export function quoteShipping(
   // an unknown weight, and a pickup-only zone must not conjure a delivery the
   // merchant never configured. The one legacy exception stands: a threshold-only
   // zone with NO configured rates has always synthesized it.
-  const qualifies = zone.freeOverCents != null && input.subtotalCents >= zone.freeOverCents;
+  //
+  // A weight cap is the merchant saying "free delivery, but not for heavy
+  // parcels". Unknown weight cannot prove the parcel is under the cap, so it
+  // suppresses the free option just like an overweight one.
+  const maxFreeWeight = zone.freeShippingPolicy?.maxWeightGrams ?? null;
+  const weightAllowsFree =
+    maxFreeWeight == null ||
+    (shipmentWeightGrams != null && shipmentWeightGrams <= maxFreeWeight);
+  const qualifies =
+    zone.freeOverCents != null &&
+    input.subtotalCents >= zone.freeOverCents &&
+    weightAllowsFree;
   if (qualifies && (rates.length === 0 || deliveryResolved)) {
     options.unshift({ label: freeShippingLabel(i18n), amountCents: 0 });
   }

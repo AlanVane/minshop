@@ -408,6 +408,149 @@ describe('validateShippingDocument', () => {
   });
 });
 
+describe('regional zones and free-shipping cap', () => {
+  const zone = (over = {}) => ({ ...doc().zones[0]!, ...over });
+  const regionalDoc = (over = {}) =>
+    doc({
+      zones: [
+        zone({
+          name: 'Greater Accra',
+          countries: ['GH'],
+          regions: ['Greater Accra'],
+          freeOverCents: 5000,
+          freeShippingPolicy: { maxWeightGrams: 2000 },
+        }),
+        zone({
+          name: 'Ghana fallback',
+          countries: ['GH'],
+          rates: [{ label: 'Ghana', pricing: { type: 'flat', amountCents: 3000 } }],
+        }),
+      ],
+      ...over,
+    });
+
+  it('accepts a regional zone beside its country-wide fallback', () => {
+    expect(validateShippingDocument(regionalDoc())).toEqual([]);
+  });
+
+  it('requires exactly one country per regional zone', () => {
+    const many = doc({
+      zones: [
+        zone({
+          countries: ['GH', 'NG'],
+          regions: ['Greater Accra'],
+        }),
+      ],
+    });
+    expect(messages(many)).toContain('A regional zone must target exactly one country.');
+  });
+
+  it('rejects the same region in two zones for one country', () => {
+    const dupe = doc({
+      zones: [
+        zone({ name: 'A', countries: ['GH'], regions: ['Greater Accra'] }),
+        zone({ name: 'B', countries: ['GH'], regions: ['greater  accra'] }),
+      ],
+    });
+    expect(messages(dupe)).toContain(
+      'greater  accra is already in another zone for this country.',
+    );
+  });
+
+  it('rejects an over-long region name', () => {
+    const long = doc({
+      zones: [
+        zone({ countries: ['GH'], regions: ['x'.repeat(81)] }),
+      ],
+    });
+    expect(messages(long).some((m) => /region name/.test(m))).toBe(true);
+  });
+
+  it('rejects a free-shipping weight cap without a free-over amount', () => {
+    const bad = doc({
+      zones: [
+        zone({
+          freeOverCents: null,
+          freeShippingPolicy: { maxWeightGrams: 2000 },
+        }),
+      ],
+    });
+    expect(messages(bad)).toContain(
+      'Set a free-shipping amount before adding a weight cap.',
+    );
+    const zero = regionalDoc({
+      zones: [
+        zone({
+          freeOverCents: 5000,
+          freeShippingPolicy: { maxWeightGrams: 0 },
+        }),
+      ],
+    });
+    expect(messages(zero)).toContain('Enter a free-shipping weight above zero.');
+  });
+
+  it('round-trips regions and the weight cap through the parser', () => {
+    const parsed = parseRuntimeShippingConfig(serializeRuntimeShippingConfig(regionalDoc()));
+    expect(parsed.status).toBe('valid');
+    if (parsed.status === 'valid') {
+      expect(parsed.config.schema).toBe(SHIPPING_SCHEMA_VERSION);
+      expect(parsed.config.zones[0]!.regions).toEqual(['Greater Accra']);
+      expect(parsed.config.zones[0]!.freeShippingPolicy).toEqual({ maxWeightGrams: 2000 });
+      expect(parsed.config.zones[1]!.regions).toEqual([]);
+    }
+  });
+
+  it('shows both fields in the editor model', () => {
+    const model = documentToForm(regionalDoc(), 'usd', 'g', formatWeightValue);
+    expect(model.zones[0]!.regions).toEqual(['Greater Accra']);
+    expect(model.zones[0]!.freeMaxWeightValue).toBe('2000');
+    expect(model.zones[1]!.regions).toEqual([]);
+    expect(model.zones[1]!.freeMaxWeightValue).toBe('');
+  });
+
+  it('parses the regions textarea and the weight cap from the form', () => {
+    const form = new TestForm()
+      .set('enabled', '1')
+      .set('revision', '1')
+      .set('zone_order', 'z_a')
+      .set('zone[z_a][name]', 'Greater Accra')
+      .set('zone[z_a][countries][]', 'GH')
+      .set('zone[z_a][regions]', 'Greater Accra\nNorthern, Ashanti')
+      .set('zone[z_a][free_over]', '50')
+      .set('zone[z_a][free_max_weight]', '2000')
+      .set('zone[z_a][rate_order]', 'r_1')
+      .set('zone[z_a][rate][r_1][label]', 'Accra')
+      .set('zone[z_a][rate][r_1][mode]', 'flat')
+      .set('zone[z_a][rate][r_1][amount]', '10');
+    const { document, errors } = parseShippingForm(form, { currency: 'usd', unit: 'g' });
+    expect(errors).toEqual([]);
+    expect(document.zones[0]!.regions).toEqual([
+      'Greater Accra',
+      'Northern',
+      'Ashanti',
+    ]);
+    expect(document.zones[0]!.freeShippingPolicy).toEqual({ maxWeightGrams: 2000 });
+  });
+
+  it('carries regional config into the migration candidate', () => {
+    const build: ShippingConfig = {
+      enabled: true,
+      zones: [
+        {
+          countries: ['GH'],
+          regions: ['Greater Accra'],
+          rates: [{ label: 'Accra', amountCents: 1000 }],
+          freeOverCents: 5000,
+          freeShippingPolicy: { maxWeightGrams: 2000 },
+        },
+      ],
+    };
+    const model = migrationCandidate(build, null, 'usd', 'g', formatWeightValue);
+    expect(model.zones[0]!.regions).toEqual(['Greater Accra']);
+    expect(model.zones[0]!.freeMaxWeightValue).toBe('2000');
+  });
+});
+
 describe('legacy migration', () => {
   it('names zones deterministically', () => {
     expect(legacyZoneName(['US'], 0)).toBe('United States');
@@ -415,7 +558,7 @@ describe('legacy migration', () => {
     expect(legacyZoneName(['US', 'CA'], 2)).toBe('Zone 3');
   });
   it('builds an editable candidate from raw build-time values', () => {
-    const model = migrationCandidate(buildTime, null, 'usd');
+    const model = migrationCandidate(buildTime, null, 'usd', 'g', formatWeightValue);
     expect(model.revision).toBe(0);
     expect(model.zones[0]!.name).toBe('United States');
     expect(model.zones[0]!.rates.map((r) => r.amountValue)).toEqual(['5', '15']);
@@ -428,7 +571,9 @@ describe('legacy migration', () => {
     };
     expect(effectiveShippingConfig(broken, { status: 'absent' }, null).config.zones).toEqual([]);
     // Admin still renders the bad code so the merchant can fix it.
-    expect(migrationCandidate(broken, null, 'usd').zones[0]!.countries).toEqual(['US', 'ZZ']);
+    expect(
+      migrationCandidate(broken, null, 'usd', 'g', formatWeightValue).zones[0]!.countries,
+    ).toEqual(['US', 'ZZ']);
   });
 });
 

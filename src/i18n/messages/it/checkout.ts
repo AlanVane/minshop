@@ -40,6 +40,7 @@ export const checkout = {
   'checkout.address.errorCity': 'La città è obbligatoria.',
   'checkout.address.errorPostal': 'Il codice postale è obbligatorio.',
   'checkout.address.errorCountry': 'Usa un codice paese di 2 lettere (es. IT).',
+  'checkout.address.errorRegion': 'Inserisci una regione o provincia per questo indirizzo.',
   'checkout.shipping.shipTo': 'Consegna a',
   'checkout.shipping.editAddress': 'Modifica indirizzo',
   'checkout.shipping.legend': 'Spedizione',

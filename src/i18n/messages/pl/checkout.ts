@@ -43,6 +43,7 @@ export const checkout = {
   'checkout.address.errorCity': 'Podaj miasto.',
   'checkout.address.errorPostal': 'Podaj kod pocztowy.',
   'checkout.address.errorCountry': 'Podaj dwuliterowy kod kraju (np. PL).',
+  'checkout.address.errorRegion': 'Podaj region lub województwo dla tego adresu.',
   'checkout.shipping.shipTo': 'Adres dostawy',
   'checkout.shipping.editAddress': 'Zmień adres',
   'checkout.shipping.legend': 'Dostawa',

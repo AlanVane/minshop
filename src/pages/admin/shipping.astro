@@ -4,7 +4,7 @@ import AdminLayout from '../../layouts/AdminLayout.astro';
 import { getConfig } from '../../config';
 import { zonesRequireWeight, type ShippingConfig } from '../../features/shipping/calculator';
 import { countProductsMissingWeight, sampleProductsMissingWeight } from '../../features/shipping/sellability';
-import { formatWeightValue, type WeightUnit } from '../../features/shipping/weight';
+import { formatWeightValue, toGrams, type WeightUnit } from '../../features/shipping/weight';
 import { countryOptions } from '../../features/shipping/countries';
 import {
   SHIPPING_LIMITS,
@@ -59,8 +59,10 @@ function blankZone(token: string) {
     token,
     name: '',
     countries: [] as string[],
+    regions: [] as string[],
     rates: [blankRate(`${token}_r1`)],
     freeOverValue: '',
+    freeMaxWeightValue: '',
   };
 }
 
@@ -75,7 +77,14 @@ function initialModel(): ShippingFormModel {
   if (parsed.status === 'valid') {
     return documentToForm(parsed.config, currency, unit, formatWeightValue);
   }
-  return migrationCandidate(config.shipping, settings?.shippingEnabled ?? null, currency, i18n);
+  return migrationCandidate(
+    config.shipping,
+    settings?.shippingEnabled ?? null,
+    currency,
+    unit,
+    formatWeightValue,
+    i18n,
+  );
 }
 
 let model: ShippingFormModel = initialModel();
@@ -212,8 +221,18 @@ function parseModelForPreview(m: ShippingFormModel): ShippingValidationError[] {
     zones: m.zones.map((z) => ({
       name: z.name,
       countries: z.countries,
+      regions: z.regions,
       freeOverCents:
         z.freeOverValue === '' ? null : toMinorUnits(Number(z.freeOverValue) || 0, currency),
+      freeShippingPolicy:
+        z.freeMaxWeightValue === ''
+          ? undefined
+          : {
+              maxWeightGrams: (() => {
+                const parsed = toGrams(z.freeMaxWeightValue, unit);
+                return parsed.status === 'ok' ? parsed.grams : Number.NaN;
+              })(),
+            },
       rates: z.rates.map((r) => {
         if (r.mode === 'weight') {
           return {
@@ -365,7 +384,7 @@ const label = (path: string) => `text-xs uppercase tracking-widest text-gray-500
           <p class="mt-2 text-sm text-red-700">{e.message}</p>
         ))}
 
-        <div class="mt-4 grid gap-4 sm:grid-cols-2">
+        <div class="mt-4 grid gap-4 sm:grid-cols-3">
           <label class="block">
             <span class={label('')}>{t('adminSettings.shipping.destinations')}</span>
             <select
@@ -389,16 +408,38 @@ const label = (path: string) => `text-xs uppercase tracking-widest text-gray-500
             ))}
           </label>
           <label class="block">
-            <span class={label('')}>{t('adminSettings.shipping.freeOver', { currency: currency.toUpperCase() })}</span>
-            <input
-              type="text"
-              name={`zone[${zone.token}][free_over]`}
-              value={zone.freeOverValue}
-              inputmode="decimal"
+            <span class={label('')}>{t('adminSettings.shipping.regions')}</span>
+            <textarea
+              name={`zone[${zone.token}][regions]`}
+              rows="6"
               class="mt-1 w-full rounded border border-line px-2 py-1 text-sm"
-            />
-            <span class="mt-1 block text-xs text-gray-500">{t('adminSettings.shipping.freeOverHelp')}</span>
+            >{zone.regions.join('\n')}</textarea>
+            <span class="mt-1 block text-xs text-gray-500">{t('adminSettings.shipping.regionsHelp')}</span>
           </label>
+          <div class="space-y-4">
+            <label class="block">
+              <span class={label('')}>{t('adminSettings.shipping.freeOver', { currency: currency.toUpperCase() })}</span>
+              <input
+                type="text"
+                name={`zone[${zone.token}][free_over]`}
+                value={zone.freeOverValue}
+                inputmode="decimal"
+                class="mt-1 w-full rounded border border-line px-2 py-1 text-sm"
+              />
+              <span class="mt-1 block text-xs text-gray-500">{t('adminSettings.shipping.freeOverHelp')}</span>
+            </label>
+            <label class="block">
+              <span class={label('')}>{t('adminSettings.shipping.freeMaxWeight', { unit })}</span>
+              <input
+                type="text"
+                name={`zone[${zone.token}][free_max_weight]`}
+                value={zone.freeMaxWeightValue}
+                inputmode="decimal"
+                class="mt-1 w-full rounded border border-line px-2 py-1 text-sm"
+              />
+              <span class="mt-1 block text-xs text-gray-500">{t('adminSettings.shipping.freeMaxWeightHelp')}</span>
+            </label>
+          </div>
         </div>
 
         <div class="mt-5 space-y-4">

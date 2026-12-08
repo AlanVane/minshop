@@ -345,10 +345,14 @@ export const adminSettings = {
   'adminSettings.shipping.moveDown': 'W dół',
   'adminSettings.shipping.removeZone': 'Usuń strefę',
   'adminSettings.shipping.destinations': 'Kraje docelowe',
+  'adminSettings.shipping.regions': 'Regiony (opcjonalne)',
+  'adminSettings.shipping.regionsHelp': 'Jeden region lub województwo w wierszu. Strefa regionalna musi dotyczyć dokładnie jednego kraju; pozostaw puste dla strefy ogólnokrajowej.',
   'adminSettings.shipping.restOfWorld': 'Reszta świata',
   'adminSettings.shipping.unknownCode': 'Nieznany kod: {code}',
   'adminSettings.shipping.freeOver': 'Darmowa dostawa od ({currency})',
   'adminSettings.shipping.freeOverHelp': 'Puste pole wyłącza tę opcję.',
+  'adminSettings.shipping.freeMaxWeight': 'Maks. waga darmowej dostawy ({unit})',
+  'adminSettings.shipping.freeMaxWeightHelp': 'Opcjonalne. Darmowa dostawa nie obowiązuje powyżej tej wagi. Puste = bez limitu.',
   'adminSettings.shipping.rateLabel': 'Nazwa stawki',
   'adminSettings.shipping.pricing': 'Wycena',
   'adminSettings.shipping.pricingFlat': 'Stała cena',
@@ -367,7 +371,7 @@ export const adminSettings = {
   'adminSettings.shipping.save': 'Zapisz ustawienia dostawy',
   'adminSettings.shipping.replace': 'Zastąp nieprawidłową konfigurację',
   'adminSettings.shipping.footer':
-    'Stripe pokazuje stawki dla kraju wybranego w koszyku; ostateczny adres jest potwierdzany na stronie płatności Stripe. Inne metody płatności zbierają adres przed płatnością.',
+    'Strefy regionalne są wyceniane na etapie adresu w kasie. Stripe używa strefy ogólnokrajowej, ponieważ nie zbiera regionu przed wyceną.',
 
   // Shipping validation (features/shipping/settings.ts). Shown beside the field,
   // and as the reason in the "could not be read" banners.
@@ -386,6 +390,14 @@ export const adminSettings = {
   'adminSettings.shippingErrors.nameZone': 'Nazwij tę strefę.',
   'adminSettings.shippingErrors.zoneNameLength': 'Nazwa musi być krótsza niż {count} znaków.',
   'adminSettings.shippingErrors.zoneNameTaken': 'Inna strefa ma już tę nazwę.',
+  'adminSettings.shippingErrors.regionsList': 'Regiony muszą być listą.',
+  'adminSettings.shippingErrors.maxRegions': 'Maksymalnie {count} regionów na strefę.',
+  'adminSettings.shippingErrors.regionName': 'Podaj nazwę regionu.',
+  'adminSettings.shippingErrors.regionNameLength': 'Nazwa regionu może mieć najwyżej {count} znaków.',
+  'adminSettings.shippingErrors.regionSingleCountry': 'Strefa regionalna musi dotyczyć dokładnie jednego kraju.',
+  'adminSettings.shippingErrors.regionTaken': '{region} występuje już w innej strefie tego kraju.',
+  'adminSettings.shippingErrors.freeMaxWeight': 'Podaj wagę większą od zera dla darmowej dostawy.',
+  'adminSettings.shippingErrors.freeMaxWeightNeedsFreeOver': 'Najpierw ustaw kwotę darmowej dostawy, potem dodaj limit wagi.',
   'adminSettings.shippingErrors.needDestination': 'Wybierz co najmniej jeden kraj docelowy.',
   'adminSettings.shippingErrors.maxCountries': 'Maksymalnie {count} krajów na strefę.',
   'adminSettings.shippingErrors.restOfWorldMixed':

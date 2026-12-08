@@ -74,13 +74,15 @@ export interface SiteConfig {
     randomStep: number;
   };
   /**
-   * Shipping. Provider-agnostic destination ZONES of flat rates (see
+   * Shipping. Provider-agnostic destination ZONES of rates (see
    * features/shipping/calculator) — the same engine feeds Stripe Checkout's
-   * options AND the own-checkout total used by Lightning, so every rail charges
-   * the same shipping. A zone matches by country ('*' = catch-all); `freeOverCents`
-   * adds a $0 option once the subtotal qualifies. Note: Stripe Checkout shows a
-   * STATIC option list (no address yet), so it uses the first zone's rates;
-   * zone-accurate shipping applies on the own-checkout (Lightning) path.
+   * options AND the own-checkout total used by in-app rails, so every rail charges
+   * the same shipping. A zone matches by country ('*' = catch-all); an optional
+   * `regions` list narrows it to states/provinces within ONE country and takes
+   * precedence over that country's country-wide zone. `freeOverCents` adds a $0
+   * option once the subtotal qualifies, and `freeShippingPolicy.maxWeightGrams`
+   * caps it by shipment weight. Stripe Checkout cannot collect a state before it
+   * quotes, so it uses the country-wide zone; in-app checkout collects the region.
    */
   shipping: ShippingConfig;
   /**
@@ -229,7 +231,11 @@ function defaultConfig(): SiteConfig {
           ],
           freeOverCents: 5000, // free shipping at $50+ (null to disable)
         },
-        // Add more zones as needed, e.g. an international catch-all (matched last):
+        // Add more zones as needed. A regional zone narrows ONE country; a
+        // country-wide zone for the same country is its fallback (used by Stripe,
+        // which cannot collect a state before quoting):
+        // { countries: ['US'], regions: ['California'], rates: [{ label: 'CA', amountCents: 700 }], freeOverCents: 5000, freeShippingPolicy: { maxWeightGrams: 5000 } },
+        // { countries: ['US'], rates: [{ label: 'US', amountCents: 1200 }], freeOverCents: null },
         // { countries: ['*'], rates: [{ label: 'International', amountCents: 3000 }], freeOverCents: null },
       ],
     },

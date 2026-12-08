@@ -45,7 +45,10 @@ import {
   memberCodeIsActive,
   memberSessionCodeId,
 } from "../../features/auth/member";
-import { createConfigRatesCalculator } from "../../features/shipping/calculator";
+import {
+  createConfigRatesCalculator,
+  requiresShippingRegion,
+} from "../../features/shipping/calculator";
 import { shippingFor } from "../../features/shipping/effective";
 import { shipmentWeightFor } from "../../features/shipping/lines";
 import {
@@ -439,6 +442,10 @@ export const POST: APIRoute = async ({
       ? shipCalc.quoteFor({
           subtotalCents,
           country: shipCountry,
+          // Stripe cannot collect a state before it quotes; the country-wide
+          // zone for this country is the fallback (regional zones stay on the
+          // in-app checkout, which collects the region).
+          region: null,
           itemWeightGrams: shipment.itemWeightGrams,
           missingWeight: shipment.missingWeight,
         })
@@ -861,10 +868,11 @@ async function handleJsonCheckout(
   // Weight comes from the D1 rows resolved above; a request body never supplies it.
   const shipment = shipmentWeightFor(lines);
   const shippingOn = effectiveShipping.enabled && shipment.shippingRequired;
-  const quoteFor = (country: string) =>
+  const quoteFor = (country: string, region: string | null = null) =>
     shipCalc.quoteFor({
       subtotalCents,
       country,
+      region,
       itemWeightGrams: shipment.itemWeightGrams,
       missingWeight: shipment.missingWeight,
     });
@@ -1017,7 +1025,20 @@ async function handleJsonCheckout(
         400,
       );
     }
-    inAppQuote = quoteFor(shipTo.country);
+    if (
+      requiresShippingRegion(shipTo.country, effectiveShipping.zones) &&
+      !shipTo.state
+    ) {
+      return cjson(
+        {
+          error: `A shipped ${method} order to ${shipTo.country} needs a region or state in "ship_to.state".`,
+          reason: "region_required",
+          available_methods: available,
+        },
+        422,
+      );
+    }
+    inAppQuote = quoteFor(shipTo.country, shipTo.state);
     const shipOptions = inAppQuote.options;
     if (shipOptions.length === 0)
       return shippingProblem(shipTo.country, inAppQuote);

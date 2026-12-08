@@ -5,6 +5,7 @@ import {
   computeShipping,
   quoteShipping,
   shippingZoneFor,
+  requiresShippingRegion,
   allowedCountries,
   hasCatchAllZone,
   normalizeRate,
@@ -478,6 +479,135 @@ describe('continuous per-kilogram pricing', () => {
         ],
       }),
     ).toBe(false);
+  });
+});
+
+describe('regional zones', () => {
+  const regional: ShippingConfig = {
+    enabled: true,
+    zones: [
+      {
+        name: 'Greater Accra',
+        countries: ['GH'],
+        regions: ['Greater Accra'],
+        rates: [{ label: 'Accra', pricing: { type: 'flat', amountCents: 1000 } }],
+        freeOverCents: null,
+      },
+      {
+        name: 'Northern',
+        countries: ['GH'],
+        regions: ['Northern'],
+        rates: [{ label: 'North', pricing: { type: 'flat', amountCents: 2000 } }],
+        freeOverCents: null,
+      },
+      {
+        name: 'Ghana fallback',
+        countries: ['GH'],
+        rates: [{ label: 'Ghana', pricing: { type: 'flat', amountCents: 3000 } }],
+        freeOverCents: null,
+      },
+      {
+        name: 'World',
+        countries: ['*'],
+        rates: [{ label: 'International', pricing: { type: 'flat', amountCents: 4000 } }],
+        freeOverCents: null,
+      },
+    ],
+  };
+
+  it('matches a region case- and whitespace-insensitively', () => {
+    const zone = shippingZoneFor('gh', regional.zones, '  greater   accra ');
+    expect(zone?.name).toBe('Greater Accra');
+    expect(normalizeRate(zone!.rates[0]!).pricing).toEqual({ type: 'flat', amountCents: 1000 });
+  });
+
+  it('falls back to the country-wide zone for an unmatched or missing region', () => {
+    expect(shippingZoneFor('GH', regional.zones, 'Ashanti')?.name).toBe('Ghana fallback');
+    expect(shippingZoneFor('GH', regional.zones, null)?.name).toBe('Ghana fallback');
+  });
+
+  it('refuses a region-required country when no fallback exists', () => {
+    const regionalOnly: ShippingConfig = {
+      ...regional,
+      zones: regional.zones.filter((zone) => zone.name !== 'Ghana fallback'),
+    };
+    expect(shippingZoneFor('GH', regionalOnly.zones, null)).toBeNull();
+    expect(quoteShipping(regionalOnly, {
+      subtotalCents: 1000,
+      country: 'GH',
+      itemWeightGrams: 100,
+    }).options).toEqual([]);
+  });
+
+  it('reports which countries need a region field', () => {
+    expect(requiresShippingRegion('GH', regional.zones)).toBe(true);
+    expect(requiresShippingRegion('US', regional.zones)).toBe(false);
+  });
+
+  it('prices the matching region, not another region or the fallback', () => {
+    const labelsFor = (region: string | null) =>
+      quoteShipping(regional, {
+        subtotalCents: 1000,
+        country: 'GH',
+        region,
+        itemWeightGrams: 100,
+      }).options.map((option) => option.label);
+    expect(labelsFor('Greater Accra')).toEqual(['Accra']);
+    expect(labelsFor('Northern')).toEqual(['North']);
+    expect(labelsFor('Ashanti')).toEqual(['Ghana']);
+    expect(labelsFor(null)).toEqual(['Ghana']);
+  });
+});
+
+describe('free-shipping weight cap', () => {
+  const capped: ShippingConfig = {
+    enabled: true,
+    zones: [
+      {
+        countries: ['GH'],
+        regions: ['Greater Accra'],
+        rates: [{ label: 'Accra', pricing: { type: 'flat', amountCents: 1000 } }],
+        freeOverCents: 5000,
+        freeShippingPolicy: { maxWeightGrams: 2000 },
+      },
+    ],
+  };
+
+  it('offers free shipping below the cap and not above it', () => {
+    const below = quoteShipping(capped, {
+      subtotalCents: 6000,
+      country: 'GH',
+      region: 'Greater Accra',
+      itemWeightGrams: 1500,
+    });
+    expect(below.options[0]).toEqual({ label: FREE_SHIPPING_LABEL, amountCents: 0 });
+    const above = quoteShipping(capped, {
+      subtotalCents: 6000,
+      country: 'GH',
+      region: 'Greater Accra',
+      itemWeightGrams: 2500,
+    });
+    expect(above.options.some((option) => option.amountCents === 0)).toBe(false);
+  });
+
+  it('does not offer free shipping when the weight is unknown', () => {
+    const quote = quoteShipping(capped, {
+      subtotalCents: 6000,
+      country: 'GH',
+      region: 'Greater Accra',
+      itemWeightGrams: null,
+    });
+    expect(quote.options.some((option) => option.amountCents === 0)).toBe(false);
+  });
+
+  it('still requires the subtotal threshold', () => {
+    const quote = quoteShipping(capped, {
+      subtotalCents: 4999,
+      country: 'GH',
+      region: 'Greater Accra',
+      itemWeightGrams: 100,
+    });
+    expect(quote.options.some((option) => option.amountCents === 0)).toBe(false);
   });
 });
 

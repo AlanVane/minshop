@@ -371,10 +371,16 @@ export const adminSettings = {
   "adminSettings.shipping.moveDown": "Down",
   "adminSettings.shipping.removeZone": "Remove zone",
   "adminSettings.shipping.destinations": "Destinations",
+  "adminSettings.shipping.regions": "Regions (optional)",
+  "adminSettings.shipping.regionsHelp":
+    "One region or state per line. A regional zone must target exactly one country; leave blank for a country-wide zone.",
   "adminSettings.shipping.restOfWorld": "Rest of world",
   "adminSettings.shipping.unknownCode": "Unknown code: {code}",
   "adminSettings.shipping.freeOver": "Free shipping over ({currency})",
   "adminSettings.shipping.freeOverHelp": "Blank disables it.",
+  "adminSettings.shipping.freeMaxWeight": "Free shipping max weight ({unit})",
+  "adminSettings.shipping.freeMaxWeightHelp":
+    "Optional. Free shipping stops above this shipment weight. Blank = no limit.",
   "adminSettings.shipping.rateLabel": "Rate label",
   "adminSettings.shipping.pricing": "Pricing",
   "adminSettings.shipping.pricingFlat": "Flat price",
@@ -398,7 +404,7 @@ export const adminSettings = {
   "adminSettings.shipping.save": "Save shipping",
   "adminSettings.shipping.replace": "Replace invalid configuration",
   "adminSettings.shipping.footer":
-    "Stripe shows the rates for the country chosen in the cart; the final address is confirmed on its hosted page. Other rails collect the address before payment.",
+    "Regional zones are priced at the in-app address step. Stripe uses the country-wide zone for that country because its hosted page cannot collect a state before quoting.",
 
   // Shipping validation (features/shipping/settings.ts). Shown beside the field,
   // and as the reason in the "could not be read" banners.
@@ -425,6 +431,19 @@ export const adminSettings = {
     "Another zone already uses this name.",
   "adminSettings.shippingErrors.needDestination":
     "Choose at least one destination.",
+  "adminSettings.shippingErrors.regionsList": "Regions must be a list.",
+  "adminSettings.shippingErrors.maxRegions": "At most {count} regions per zone.",
+  "adminSettings.shippingErrors.regionName": "Enter a region name.",
+  "adminSettings.shippingErrors.regionNameLength":
+    "Keep the region name under {count} characters.",
+  "adminSettings.shippingErrors.regionSingleCountry":
+    "A regional zone must target exactly one country.",
+  "adminSettings.shippingErrors.regionTaken":
+    "{region} is already in another zone for this country.",
+  "adminSettings.shippingErrors.freeMaxWeight":
+    "Enter a free-shipping weight above zero.",
+  "adminSettings.shippingErrors.freeMaxWeightNeedsFreeOver":
+    "Set a free-shipping amount before adding a weight cap.",
   "adminSettings.shippingErrors.maxCountries":
     "At most {count} countries per zone.",
   "adminSettings.shippingErrors.restOfWorldMixed":
