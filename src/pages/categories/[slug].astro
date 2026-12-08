@@ -27,11 +27,16 @@ import {
   hideMembersOnlyProducts,
   memberLoginRedirect,
 } from '../../features/auth/memberAccess';
+import { redirectedCategorySlug } from '../../features/categories/slug';
 
 const { slug } = Astro.params;
 const category = slug ? await getCategoryBySlug(env.DB, slug) : null;
 
 if (!category) {
+  const redirect = slug ? await redirectedCategorySlug(env.DB, slug) : undefined;
+  if (redirect) {
+    return Astro.redirect(`/categories/${encodeURIComponent(redirect)}${Astro.url.search}`, 301);
+  }
   return new Response('Not found', { status: 404 });
 }
 

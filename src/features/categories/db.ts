@@ -107,6 +107,7 @@ export async function deleteCategory(db: D1Database, id: number): Promise<void> 
   await db.batch([
     db.prepare('UPDATE categories SET parent_id = ? WHERE parent_id = ?').bind(cat.parent_id, id),
     db.prepare('DELETE FROM product_categories WHERE category_id = ?').bind(id),
+    db.prepare('DELETE FROM category_slug_redirects WHERE category_id = ?').bind(id),
     db.prepare('DELETE FROM categories WHERE id = ?').bind(id),
   ]);
 }
