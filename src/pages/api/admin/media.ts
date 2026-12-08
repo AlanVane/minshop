@@ -52,8 +52,8 @@ export interface MediaListItem {
  * `paginate()` can clamp an out-of-range `?page=` to the last real page rather
  * than rendering an empty grid.
  */
-export async function loadMediaPage(limit: number, offset: number) {
-  const items = await listMedia(env.DB, limit, offset);
+export async function loadMediaPage(limit: number, offset: number, trashed = false) {
+  const items = await listMedia(env.DB, limit, offset, { trashed });
   // One bulk resolve for the whole page — never one usage query per row.
   const usage = await mediaUsageForIds(
     env.DB,

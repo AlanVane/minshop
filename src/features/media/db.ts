@@ -12,6 +12,8 @@ export interface Media {
    *  before migration 0029, and for anything whose header could not be read. */
   width: number | null;
   height: number | null;
+  /** NULL = active; a timestamp = in the trash (hidden from the picker). */
+  trashed_at: string | null;
   created_at: string;
 }
 
@@ -36,17 +38,45 @@ export async function listMedia(
   db: D1Database,
   limit: number,
   offset: number,
+  opts: { trashed?: boolean } = {},
 ): Promise<Media[]> {
+  const state = opts.trashed ? 'trashed_at IS NOT NULL' : 'trashed_at IS NULL';
   const { results } = await db
-    .prepare('SELECT * FROM media ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?')
+    .prepare(
+      `SELECT * FROM media WHERE ${state} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+    )
     .bind(limit, offset)
     .all<Media>();
   return results ?? [];
 }
 
-export async function countMedia(db: D1Database): Promise<number> {
-  const row = await db.prepare('SELECT COUNT(*) AS c FROM media').first<{ c: number }>();
+export async function countMedia(
+  db: D1Database,
+  opts: { trashed?: boolean } = {},
+): Promise<number> {
+  const state = opts.trashed ? 'trashed_at IS NOT NULL' : 'trashed_at IS NULL';
+  const row = await db
+    .prepare(`SELECT COUNT(*) AS c FROM media WHERE ${state}`)
+    .first<{ c: number }>();
   return row?.c ?? 0;
+}
+
+/** Move a media row to the trash. Idempotent-ish: false when it was not active. */
+export async function trashMedia(db: D1Database, id: number): Promise<boolean> {
+  const result = await db
+    .prepare("UPDATE media SET trashed_at = datetime('now') WHERE id = ? AND trashed_at IS NULL")
+    .bind(id)
+    .run();
+  return (result.meta?.changes ?? 0) > 0;
+}
+
+/** Restore a trashed media row. False when it was not in the trash. */
+export async function restoreMedia(db: D1Database, id: number): Promise<boolean> {
+  const result = await db
+    .prepare('UPDATE media SET trashed_at = NULL WHERE id = ? AND trashed_at IS NOT NULL')
+    .bind(id)
+    .run();
+  return (result.meta?.changes ?? 0) > 0;
 }
 
 /**
@@ -106,7 +136,7 @@ export async function createMediaRecord(
 }
 
 /**
- * Delete a media row ONLY while nothing references it, in one statement.
+ * Delete a media row ONLY while it is trashed and nothing references it, in one statement.
  *
  * Every usage condition is repeated inside the DELETE rather than checked first,
  * because a check-then-delete leaves a window where an association is created
@@ -125,6 +155,7 @@ export async function deleteMediaRecord(
     .prepare(
       `DELETE FROM media
         WHERE id = ?1
+          AND trashed_at IS NOT NULL
           AND NOT EXISTS (
             SELECT 1 FROM product_images WHERE product_images.image_key = media.image_key
           )
