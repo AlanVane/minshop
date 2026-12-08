@@ -20,7 +20,8 @@ type Section =
   | 'navigation'
   | 'shipping'
   | 'settings'
-  | 'members';
+  | 'members'
+  | 'password';
 
 interface Props {
   title?: string;
@@ -57,6 +58,7 @@ const nav: { key: Section; label: string; href: string }[] = [
   { key: 'members', label: 'Member access', href: '/admin/member-access' },
   { key: 'media', label: 'Media', href: '/admin/media' },
   { key: 'settings', label: 'Settings', href: '/admin/settings' },
+  { key: 'password', label: 'Password', href: '/admin/password' },
 ];
 // Label of the section we're on — shown in the collapsed mobile disclosure.
 const currentLabel = nav.find((n) => n.key === active)?.label ?? 'Menu';
