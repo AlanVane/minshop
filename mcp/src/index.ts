@@ -16,6 +16,7 @@ import {
   type Product,
   type AdminProduct,
   type ProductInput,
+  type ProductUpdate,
 } from '../../src/features/products/db';
 import { slugify, uniqueSlug } from '../../src/features/products/slug';
 import {
@@ -438,6 +439,8 @@ export class StoreMcp extends McpAgent<Env, Record<string, never>, SessionProps>
           hs_code: null,
           country_of_origin: null,
           customs_description: null,
+          // New products are public; member-only is an Admin decision.
+          members_only: 0,
         };
         const rowId = await createProduct(db, input);
         const created = await getProduct(db, rowId);
@@ -465,24 +468,14 @@ export class StoreMcp extends McpAgent<Env, Record<string, never>, SessionProps>
         const cur = await resolveProduct(db, id);
         if (cur === 'numeric') return result(NUMERIC_PRODUCT_ERROR);
         if (!cur) return result(`No product with id ${id}.`);
-        const input: ProductInput = {
-          name: name ?? cur.name,
-          slug: cur.slug,
-          description: description !== undefined ? description : cur.description,
-          price_cents: price_cents ?? cur.price_cents,
-          currency: currency ?? cur.currency,
-          image_key: cur.image_key,
-          stock: stock ?? cur.stock,
-          active: active !== undefined ? (active ? 1 : 0) : cur.active,
-          // Not editable here, but must be carried: updateProduct writes every
-          // column, so omitting these would silently clear them.
-          weight_grams: cur.weight_grams,
-          requires_shipping: cur.requires_shipping,
-          hs_code: cur.hs_code,
-          country_of_origin: cur.country_of_origin,
-          customs_description: cur.customs_description,
-        };
-        await updateProduct(db, cur.id, input);
+        const patch: ProductUpdate = {};
+        if (name !== undefined) patch.name = name;
+        if (description !== undefined) patch.description = description;
+        if (price_cents !== undefined) patch.price_cents = price_cents;
+        if (stock !== undefined) patch.stock = stock;
+        if (currency !== undefined) patch.currency = currency;
+        if (active !== undefined) patch.active = active ? 1 : 0;
+        await updateProduct(db, cur.id, patch);
         return result({ id: requirePublicId(cur.public_id, cur.id, 'product'), slug: cur.slug });
       },
     );
