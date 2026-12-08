@@ -3,15 +3,19 @@ import { env } from 'cloudflare:workers';
 import { getPaymentProvider, defaultMethod } from '../../features/payments';
 import { getStoreSettings } from '../../features/settings/db';
 import { recordPaidWebhookOrder } from '../../features/orders/recordWebhook';
+import { readBoundedText } from '../../features/http/requestBody';
 
 export const prerender = false;
+
+const MAX_WEBHOOK_BYTES = 1024 * 1024;
 
 // Default-provider payment webhook (the store's primary rail — e.g. Stripe's
 // dashboard points here). Additional rails running alongside it post to their own
 // path, /api/webhook/<method>, since one endpoint can only verify one signature.
 // Provider-agnostic: the provider verifies + normalizes; the helper persists + emails.
 export const POST: APIRoute = async ({ request }) => {
-  const payload = await request.text();
+  const payload = await readBoundedText(request, MAX_WEBHOOK_BYTES);
+  if (payload === null) return new Response('Webhook body is too large', { status: 413 });
   const origin = new URL(request.url).origin;
   const settings = await getStoreSettings(env.DB);
   const method = defaultMethod(settings);

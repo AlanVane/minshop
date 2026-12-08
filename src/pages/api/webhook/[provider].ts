@@ -7,10 +7,13 @@ import {
 } from '../../../features/payments';
 import { getStoreSettings } from '../../../features/settings/db';
 import { recordPaidWebhookOrder } from '../../../features/orders/recordWebhook';
+import { readBoundedText } from '../../../features/http/requestBody';
 
 export const prerender = false;
 
 const METHODS: PaymentMethod[] = ['stripe', 'lightning', 'opennode', 'sumup'];
+
+const MAX_WEBHOOK_BYTES = 1024 * 1024;
 
 // Per-provider webhook: POST /api/webhook/<method>. Lets multiple rails run at
 // once — each posts to its OWN path, because a single endpoint can only verify
@@ -23,7 +26,8 @@ export const POST: APIRoute = async ({ request, params }) => {
     return new Response('Unknown or unconfigured payment method', { status: 404 });
   }
 
-  const payload = await request.text();
+  const payload = await readBoundedText(request, MAX_WEBHOOK_BYTES);
+  if (payload === null) return new Response('Webhook body is too large', { status: 413 });
   const origin = new URL(request.url).origin;
 
   let result;
