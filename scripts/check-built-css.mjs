@@ -27,6 +27,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { THEMES_DIR, discoverThemeIds, resolveTheme } from './themes.mjs';
+import { hasClassSelector } from './css-selector.mjs';
 
 const root = process.cwd();
 
@@ -87,11 +88,6 @@ function rawContentUnder(dir, { skipDirs = [] } = {}) {
   };
   if (existsSync(dir)) walk(dir);
   return out;
-}
-
-/** The compiled form of a class name inside a CSS selector. */
-function cssEscaped(name) {
-  return name.replace(/[^a-zA-Z0-9-]/g, (ch) => `\\${ch}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -173,7 +169,7 @@ if (storefrontFiles.length === 0) {
 // 1a. The active theme is actually in the storefront output.
 const activeCandidates = uniqueTo(active.id);
 const activeHits = activeCandidates.filter((c) =>
-  storefrontFiles.some((f) => css.get(f).includes(cssEscaped(c))),
+  storefrontFiles.some((f) => hasClassSelector(css.get(f), c)),
 );
 if (activeCandidates.length === 0) {
   // No silent caps: a theme whose every class overlaps its siblings cannot be
@@ -193,7 +189,7 @@ for (const id of ids) {
   if (id === active.id) continue;
   for (const c of uniqueTo(id)) {
     for (const f of cssFiles) {
-      if (css.get(f).includes(cssEscaped(c))) {
+      if (hasClassSelector(css.get(f), c)) {
         failures.push(
           `inactive theme "${id}": utility "${c}" leaked into ${relative(root, f)} — its exclusion is broken.`,
         );
@@ -206,7 +202,7 @@ for (const id of ids) {
 //     markers exist for. The Admin entry excludes every theme, active included.
 for (const c of activeCandidates) {
   for (const f of adminFiles) {
-    if (css.get(f).includes(cssEscaped(c))) {
+    if (hasClassSelector(css.get(f), c)) {
       failures.push(
         `active theme "${active.id}": utility "${c}" leaked into the Admin stylesheet ${relative(root, f)}.`,
       );
