@@ -1757,8 +1757,12 @@ const sections = [
   // in one step. "Remove logo" clears the field first, and setSetting treats an
   // empty value as a delete — restoring the text store name.
   document.addEventListener('media:selected', (event) => {
+    // `detail.id` is the media row, not the picker. Identify the picker from
+    // the event source so a second picker on this page cannot overwrite the logo.
+    const picker = (event.target as HTMLElement | null)?.closest?.('[data-media-picker]');
+    if (picker?.getAttribute('data-media-picker') !== 'logo') return;
     const field = document.querySelector<HTMLInputElement>('[data-logo-key]');
-    if (!field) return; // another picker on the page (none today) — ignore
+    if (!field) return;
     field.value = (event as CustomEvent).detail.imageKey;
     field.form?.submit();
   });
