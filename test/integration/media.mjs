@@ -3,6 +3,8 @@ import { Miniflare } from 'miniflare';
 import {
   createMediaRecord,
   deleteMediaRecord,
+  trashMedia,
+  restoreMedia,
   attachMediaToProduct,
   syncPageMedia,
   listMedia,
@@ -93,6 +95,7 @@ try {
        size_bytes INTEGER,
        width INTEGER,
        height INTEGER,
+       trashed_at TEXT,
        created_at TEXT NOT NULL DEFAULT (datetime('now')))`,
     `CREATE TABLE products (
        id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -185,6 +188,7 @@ try {
 
   await check('a backfilled image is protected by the delete guard', async () => {
     const m = (await findMediaByKeys(db, ['products/only-primary.jpg']))[0];
+    await trashMedia(db, m.id);
     assert.equal(await deleteMediaRecord(db, m.id), null, 'backfilled primary was deletable');
   });
 
@@ -243,8 +247,27 @@ try {
 
   console.log('\nguarded deletion');
 
+  await check('active media must be trashed before permanent deletion', async () => {
+    const m = await newMedia('media/active.png');
+    assert.equal(await deleteMediaRecord(db, m.id), null, 'active media was deleted');
+    assert.equal(await trashMedia(db, m.id), true);
+    assert.equal(await deleteMediaRecord(db, m.id), 'media/active.png');
+  });
+
+  await check('trashing hides media from the active list and count', async () => {
+    const m = await newMedia('media/hidden.png');
+    const before = await countMedia(db);
+    assert.equal(await trashMedia(db, m.id), true);
+    assert.equal(await countMedia(db), before - 1);
+    assert.ok((await countMedia(db, { trashed: true })) > 0);
+    assert.equal(await restoreMedia(db, m.id), true);
+    assert.equal(await countMedia(db), before);
+    assert.equal(await restoreMedia(db, m.id), false);
+  });
+
   await check('unreferenced media deletes and returns its key', async () => {
     const m = await newMedia('media/free.png');
+    await trashMedia(db, m.id);
     assert.equal(await deleteMediaRecord(db, m.id), 'media/free.png');
     assert.equal((await findMediaByKeys(db, ['media/free.png'])).length, 0, 'row survived');
   });
@@ -253,6 +276,7 @@ try {
     const m = await newMedia('media/gallery.png');
     await db.prepare("INSERT INTO products (id, name) VALUES (901, 'Tee')").run();
     await attachMediaToProduct(db, 901, m.id);
+    await trashMedia(db, m.id);
     assert.equal(await deleteMediaRecord(db, m.id), null);
   });
 
@@ -262,6 +286,7 @@ try {
       .prepare("INSERT INTO products (id, name, image_key) VALUES (902, 'Mug', ?)")
       .bind(m.image_key)
       .run();
+    await trashMedia(db, m.id);
     assert.equal(await deleteMediaRecord(db, m.id), null, 'primary-only reference was ignored');
   });
 
@@ -269,6 +294,7 @@ try {
     const m = await newMedia('media/page.png');
     await db.prepare("INSERT INTO pages (id, title, slug) VALUES (1, 'About', 'about')").run();
     await syncPageMedia(db, 1, [m.id]);
+    await trashMedia(db, m.id);
     assert.equal(await deleteMediaRecord(db, m.id), null);
   });
 
@@ -278,6 +304,7 @@ try {
       .prepare("INSERT INTO settings (key, value) VALUES ('logo_image_key', ?)")
       .bind(m.image_key)
       .run();
+    await trashMedia(db, m.id);
     assert.equal(await deleteMediaRecord(db, m.id), null);
     await db.prepare("DELETE FROM settings WHERE key = 'logo_image_key'").run();
     assert.equal(await deleteMediaRecord(db, m.id), m.image_key, 'freed media still refused');
@@ -288,6 +315,7 @@ try {
   await check('a stale selection cannot attach media that was already deleted', async () => {
     const m = await newMedia('media/vanishing.png');
     await db.prepare("INSERT INTO products (id, name) VALUES (903, 'Cap')").run();
+    await trashMedia(db, m.id);
     assert.equal(await deleteMediaRecord(db, m.id), 'media/vanishing.png');
     const result = await attachMediaToProduct(db, 903, m.id);
     assert.equal(result.ok, false);
@@ -338,6 +366,7 @@ try {
   await check('page media sync skips media deleted concurrently', async () => {
     const gone = await newMedia('media/gone.png');
     await db.prepare("INSERT INTO pages (id, title, slug) VALUES (3, 'Ship', 'ship')").run();
+    await trashMedia(db, gone.id);
     await deleteMediaRecord(db, gone.id);
     await syncPageMedia(db, 3, [gone.id]);
     const rows = await db.prepare('SELECT COUNT(*) c FROM page_media WHERE page_id = 3').first();
@@ -375,6 +404,7 @@ try {
 
     // Media deleted before the replacement lands: refuse, leave the gallery alone.
     const doomed = await newMedia('media/replace-doomed.png');
+    await trashMedia(db, doomed.id);
     await deleteMediaRecord(db, doomed.id);
     assert.equal(
       await replaceProductImageFromMedia(db, 910, replacement.image_key, doomed.id),
@@ -573,6 +603,7 @@ try {
     );
     assert.equal(isUnused(usage), false);
     // The usage view and the delete guard must agree.
+    await trashMedia(db, m.id);
     assert.equal(await deleteMediaRecord(db, m.id), null);
   });
 

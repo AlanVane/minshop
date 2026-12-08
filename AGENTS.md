@@ -167,9 +167,9 @@ To swap/add a provider, write one adapter file + wire the factory:
 10. **Media is the only owner of stored files.** Products, pages, and the logo
     record USAGE by `image_key`; removing an image from any of them deletes the
     association only. Only `/api/admin/media/:id` deletes an R2 object, and it
-    refuses while anything still references the row. Deletion and every
-    association write are guarded in a single SQL statement so the two cannot
-    race; never re-introduce a check-then-write.
+    refuses unless the row is already trashed and nothing still references it.
+    Deletion and every association write are guarded in a single SQL statement
+    so the two cannot race; never re-introduce a check-then-write.
 11. **Page bodies are Markdown with `html: false`.** Raw HTML is escaped, not
     parsed, so a page body can never inject script — including from a
     compromised admin session. The storefront and the admin preview call the
