@@ -6,6 +6,7 @@ import { getConfig } from '../../config';
 import { setSetting, getSetting, getStoreSettings } from '../../features/settings/db';
 import { normalizeTimeZone, allTimeZones } from '../../features/settings/timeZone';
 import { setAdminPassword, adminPasswordHash } from '../../features/auth/admin';
+import { MIN_ADMIN_PASSWORD } from '../../features/auth/passwordChange';
 import { signSession } from '../../features/auth/session';
 import { catalogIsEmpty, seedDemoCatalog } from '../../features/seed/demo';
 import { CACHE_TAG } from '../../features/cache/tags';
@@ -18,7 +19,7 @@ import { purgeCacheTags } from '../../features/cache/purge';
 // methods are configured later in Settings — not required to get running.
 const cfg = getConfig();
 const SESSION_TTL = 7 * 24 * 3600; // 7 days (matches /admin/login)
-const MIN_PW = 8;
+const MIN_PW = MIN_ADMIN_PASSWORD;
 
 let timeZoneError = '';
 let passwordError = '';
