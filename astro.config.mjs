@@ -1,6 +1,7 @@
 import { defineConfig } from 'astro/config';
 import cloudflare from '@astrojs/cloudflare';
 import tailwindcss from '@tailwindcss/vite';
+import { fileURLToPath } from 'node:url';
 import { resolveTheme } from './scripts/themes.mjs';
 import { themeCssPath, writeThemeArtifacts } from './scripts/theme-css.mjs';
 
@@ -28,9 +29,12 @@ const themeStamp = {
   hooks: {
     'astro:build:done': async () => {
       const { writeFileSync, mkdirSync } = await import('node:fs');
-      mkdirSync(new URL('./dist', import.meta.url).pathname, { recursive: true });
+      // fileURLToPath, not URL.pathname: on Windows the pathname is
+      // '/C:/…', which resolves to the wrong location entirely.
+      const distDir = fileURLToPath(new URL('./dist', import.meta.url));
+      mkdirSync(distDir, { recursive: true });
       writeFileSync(
-        new URL('./dist/theme.json', import.meta.url).pathname,
+        fileURLToPath(new URL('./dist/theme.json', import.meta.url)),
         `${JSON.stringify({ theme: theme.id }, null, 2)}\n`,
       );
     },
