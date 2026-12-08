@@ -19,6 +19,7 @@ export function rateLimitBucket(
   if (
     pathname === '/admin/login' ||
     pathname === '/admin/password' ||
+    pathname === '/admin/reset-password' ||
     pathname === '/account/login' ||
     pathname === '/api/member-login'
   )

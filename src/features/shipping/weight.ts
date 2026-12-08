@@ -9,7 +9,7 @@
  * Pure and D1-free so both the Admin forms and the checkout resolver can use it.
  */
 
-import type { MissingWeightRecord } from './calculator';
+import type { MissingWeightRecord } from './calculator.ts';
 
 export type WeightUnit = 'g' | 'kg' | 'oz' | 'lb';
 
