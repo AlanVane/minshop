@@ -38,6 +38,16 @@ describe('sitemapLocs', () => {
       expect(new Set(locs).size).toBe(locs.length);
     }
   });
+
+  it('omits categories that opt out of indexing', () => {
+    const locs = sitemapLocs(origin, null, {
+      categories: [{ slug: 'hats' }, { slug: 'hidden', robots_index: 0 }],
+      products: [],
+      pages: [],
+    });
+    expect(locs).toContain(`${origin}/categories/hats`);
+    expect(locs).not.toContain(`${origin}/categories/hidden`);
+  });
 });
 
 describe('sitemapEntries', () => {

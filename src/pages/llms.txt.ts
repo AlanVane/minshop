@@ -32,7 +32,7 @@ export const GET: APIRoute = async ({ url }) => {
   const total = await countProducts(env.DB, { publicOnly });
   const products = total > 0 ? await listProducts(env.DB, total, 0, 'created_at DESC', { publicOnly }) : [];
   const categories = (await listCategories(env.DB)).filter(
-    (c) => !publicOnly || c.members_only !== 1,
+    (c) => (!publicOnly || c.members_only !== 1) && c.robots_index !== 0,
   );
   const pages = await listPublishedPages(env.DB);
 
