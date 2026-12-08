@@ -21,7 +21,9 @@ interface Props {
   heading?: string;
 }
 
-const { eyebrow = 'Shop', heading = 'All products' } = Astro.props;
+const { i18n } = Astro.locals;
+const { t } = i18n;
+const { eyebrow = t('catalog.list.eyebrow'), heading = t('catalog.list.heading') } = Astro.props;
 const publicOnly = hideMembersOnlyProducts(
   Astro.locals.settings,
   Astro.locals.memberAuthenticated,
@@ -37,7 +39,8 @@ const model = await loadCatalogPage(env.DB, {
   eyebrow,
   heading,
   publicOnly,
+  i18n,
 });
 ---
 
-<Catalog model={model} />
+<Catalog model={model} i18n={i18n} />

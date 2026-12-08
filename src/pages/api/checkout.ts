@@ -1,20 +1,24 @@
-import type { APIRoute, AstroCookies } from 'astro';
-import { env } from 'cloudflare:workers';
-import { getProductByPublicId, getProductBySlug, type Product } from '../../features/products/db';
+import type { APIRoute, AstroCookies } from "astro";
+import { env } from "cloudflare:workers";
+import {
+  getProductByPublicId,
+  getProductBySlug,
+  type Product,
+} from "../../features/products/db";
 import {
   listVariants,
   getExtrasByPublicIds,
   type ProductVariant,
   type ProductExtra,
-} from '../../features/products/variants';
-import { parsePublicId } from '../../features/ids/publicId.ts';
+} from "../../features/products/variants";
+import { parsePublicId } from "../../features/ids/publicId.ts";
 import {
   claimOrderIdentity,
   deleteGuestAccessIfUnsettled,
-} from '../../features/orders/guestAccess.ts';
-import { lineUnitPriceCents } from '../../features/cart/key';
-import { productImageUrl } from '../../features/products/image';
-import { readCart, resolveCart } from '../../features/cart/cart';
+} from "../../features/orders/guestAccess.ts";
+import { lineUnitPriceCents } from "../../features/cart/key";
+import { productImageUrl } from "../../features/products/image";
+import { readCart, resolveCart } from "../../features/cart/cart";
 import {
   getPaymentProvider,
   enabledMethods,
@@ -28,28 +32,38 @@ import {
   RESERVATION_EXPIRY_GRACE_SECONDS,
   DEMO_CHECKOUT_TTL_SECONDS,
   methodBlockedByTax,
-} from '../../features/payments';
-import { getStoreSettings } from '../../features/settings/db';
+} from "../../features/payments";
+import { getStoreSettings } from "../../features/settings/db";
 import {
   hideMembersOnlyProducts,
   memberLoginRedirect,
   productRequiresMemberAccess,
-} from '../../features/auth/memberAccess';
-import { memberCodeIsActive, memberSessionCodeId } from '../../features/auth/member';
-import { createConfigRatesCalculator } from '../../features/shipping/calculator';
-import { shippingFor } from '../../features/shipping/effective';
-import { shipmentWeightFor } from '../../features/shipping/lines';
-import { stripeAllowedCountries, stripeSessionDestination } from '../../features/payments/stripeCountries.ts';
-import { getConfig } from '../../config';
+} from "../../features/auth/memberAccess";
+import {
+  memberCodeIsActive,
+  memberSessionCodeId,
+} from "../../features/auth/member";
+import { createConfigRatesCalculator } from "../../features/shipping/calculator";
+import { shippingFor } from "../../features/shipping/effective";
+import { shipmentWeightFor } from "../../features/shipping/lines";
+import {
+  stripeAllowedCountries,
+  stripeSessionDestination,
+} from "../../features/payments/stripeCountries.ts";
+import { getConfig } from "../../config";
 import {
   reserveInventory,
   releaseInventoryReservation,
-} from '../../features/orders/reservations';
-import { reservationItems, type LineDraft } from '../../features/orders/reservationItems.ts';
-import { purgeStockProductCache } from '../../features/cache/purge';
-import { lifecycleActive } from '../../features/digitalDelivery/rollout.ts';
-import { mintLightningOrder } from '../../features/payments/lightning-provider';
-import { getLightningBackend } from '../../features/payments/lightning';
+} from "../../features/orders/reservations";
+import {
+  reservationItems,
+  type LineDraft,
+} from "../../features/orders/reservationItems.ts";
+import { purgeStockProductCache } from "../../features/cache/purge";
+import { lifecycleActive } from "../../features/digitalDelivery/rollout.ts";
+import { mintLightningOrder } from "../../features/payments/lightning-provider";
+import { getLightningBackend } from "../../features/payments/lightning";
+import type { I18n } from "../../i18n/index.ts";
 
 export const prerender = false;
 
@@ -66,53 +80,77 @@ interface ShipTo {
 
 /** Validate an agent-supplied `ship_to` object; null if incomplete/invalid. */
 function parseShipTo(raw: unknown): ShipTo | null {
-  if (!raw || typeof raw !== 'object') return null;
+  if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
-  const s = (k: string) => (typeof r[k] === 'string' ? (r[k] as string).trim() : '');
-  const email = s('email');
-  const name = s('name');
-  const line1 = s('line1');
-  const city = s('city');
-  const postal = s('postal');
-  const country = s('country').toUpperCase();
-  if (!/.+@.+\..+/.test(email) || !name || !line1 || !city || !postal || country.length !== 2) {
+  const s = (k: string) =>
+    typeof r[k] === "string" ? (r[k] as string).trim() : "";
+  const email = s("email");
+  const name = s("name");
+  const line1 = s("line1");
+  const city = s("city");
+  const postal = s("postal");
+  const country = s("country").toUpperCase();
+  if (
+    !/.+@.+\..+/.test(email) ||
+    !name ||
+    !line1 ||
+    !city ||
+    !postal ||
+    country.length !== 2
+  ) {
     return null;
   }
-  return { email, name, line1, line2: s('line2') || null, city, state: s('state') || null, postal, country };
+  return {
+    email,
+    name,
+    line1,
+    line2: s("line2") || null,
+    city,
+    state: s("state") || null,
+    postal,
+    country,
+  };
 }
 
 const MAX_CHECKOUT_LINES = 50;
 const MAX_JSON_BYTES = 64 * 1024;
 
 function reservationTtlSeconds(method: PaymentMethod): number {
-  if (method === 'demo') return DEMO_CHECKOUT_TTL_SECONDS;
-  if (method === 'lightning') {
+  if (method === "demo") return DEMO_CHECKOUT_TTL_SECONDS;
+  if (method === "lightning") {
     return (
       getConfig().payments.lightning.invoiceExpiryMinutes * 60 +
       RESERVATION_EXPIRY_GRACE_SECONDS
     );
   }
   const providerTtl =
-    method === 'opennode' ? OPENNODE_CHECKOUT_TTL_SECONDS
-    : method === 'paypal' ? PAYPAL_CHECKOUT_TTL_SECONDS
-    : method === 'sumup' ? SUMUP_CHECKOUT_TTL_SECONDS
-    : STRIPE_CHECKOUT_TTL_SECONDS;
+    method === "opennode"
+      ? OPENNODE_CHECKOUT_TTL_SECONDS
+      : method === "paypal"
+        ? PAYPAL_CHECKOUT_TTL_SECONDS
+        : method === "sumup"
+          ? SUMUP_CHECKOUT_TTL_SECONDS
+          : STRIPE_CHECKOUT_TTL_SECONDS;
   return providerTtl + RESERVATION_EXPIRY_GRACE_SECONDS;
 }
 
 // Open CORS so browser-based agents/tools can POST cross-origin.
 const CHECKOUT_CORS = {
-  'access-control-allow-origin': '*',
-  'access-control-allow-methods': 'POST, OPTIONS',
-  'access-control-allow-headers': 'content-type',
+  "access-control-allow-origin": "*",
+  "access-control-allow-methods": "POST, OPTIONS",
+  "access-control-allow-headers": "content-type",
 };
 const cjson = (data: unknown, status = 200): Response =>
   new Response(JSON.stringify(data, null, 2), {
     status,
-    headers: { 'content-type': 'application/json; charset=utf-8', ...CHECKOUT_CORS },
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      ...CHECKOUT_CORS,
+    },
   });
 
-export const OPTIONS: APIRoute = () => new Response(null, { status: 204, headers: CHECKOUT_CORS });
+export const OPTIONS: APIRoute = () =>
+  new Response(null, { status: 204, headers: CHECKOUT_CORS });
 
 // GET /api/checkout — discovery: which payment methods this store offers, so an
 // agent can choose one to pass as { method } below.
@@ -126,10 +164,22 @@ export const GET: APIRoute = async () => {
 // product_id is posted) or the whole cart. Pricing + stock come from D1.
 // JSON Content-Type → the programmatic (agent) path: returns { checkout_url }
 // instead of a redirect. Form posts keep the existing browser flow below.
-export const POST: APIRoute = async ({ request, cookies, url, redirect }) => {
-  if ((request.headers.get('content-type') ?? '').includes('application/json')) {
-    return handleJsonCheckout(request, url, cookies);
+export const POST: APIRoute = async ({
+  request,
+  cookies,
+  url,
+  redirect,
+  locals,
+}) => {
+  if (
+    (request.headers.get("content-type") ?? "").includes("application/json")
+  ) {
+    return handleJsonCheckout(request, url, cookies, locals.i18n);
   }
+  // The browser flow: every refusal below is read by the shopper, on /cart or the
+  // product page (both show `?error=` as-is), so it is rendered in their language.
+  const i18n = locals.i18n;
+  const { t } = i18n;
 
   const form = await request.formData();
   const origin = url.origin;
@@ -137,37 +187,46 @@ export const POST: APIRoute = async ({ request, cookies, url, redirect }) => {
   let lines: LineDraft[] = [];
   let cancelUrl = `${origin}/`;
   // Where to send the shopper if a stock check fails (cart, or the product).
-  let errorPath = '/cart';
+  let errorPath = "/cart";
 
   // Forms submit prefixed public IDs only; numeric row IDs are never accepted.
-  const productIdRaw = form.get('product_id');
-  const productPublicId = parsePublicId(productIdRaw, 'product');
-  if (productIdRaw != null && String(productIdRaw).trim() !== '' && !productPublicId) {
-    return new Response('Invalid product id (expected a prod_… public ID).', { status: 400 });
+  const productIdRaw = form.get("product_id");
+  const productPublicId = parsePublicId(productIdRaw, "product");
+  if (
+    productIdRaw != null &&
+    String(productIdRaw).trim() !== "" &&
+    !productPublicId
+  ) {
+    return new Response(t("checkout.error.invalidProductId"), { status: 400 });
   }
   if (productPublicId) {
     const product = await getProductByPublicId(env.DB, productPublicId);
     if (!product || !product.active) {
-      return new Response('Product unavailable', { status: 404 });
+      return new Response(t("checkout.error.productUnavailable"), {
+        status: 404,
+      });
     }
     // Express "Buy now" — resolve variant + extras right here so it checks out
     // WITHOUT the cart (works even when the cart is switched off).
     const variants = await listVariants(env.DB, product.id);
     let variant: ProductVariant | null = null;
     if (variants.length > 0) {
-      const wantedVariant = parsePublicId(form.get('variant_id'), 'variant');
-      variant = wantedVariant ? (variants.find((v) => v.public_id === wantedVariant) ?? null) : null;
+      const wantedVariant = parsePublicId(form.get("variant_id"), "variant");
+      variant = wantedVariant
+        ? (variants.find((v) => v.public_id === wantedVariant) ?? null)
+        : null;
       if (!variant) {
-        const label = product.variant_label || 'option';
+        const label =
+          product.variant_label || t("checkout.error.variantFallback");
         return redirect(
-          `/products/${product.slug}?error=${encodeURIComponent(`Please choose a ${label}.`)}`,
+          `/products/${product.slug}?error=${encodeURIComponent(t("checkout.error.chooseVariant", { label }))}`,
           303,
         );
       }
     }
     const extraPublicIds = form
-      .getAll('extra')
-      .map((v) => parsePublicId(v, 'extra'))
+      .getAll("extra")
+      .map((v) => parsePublicId(v, "extra"))
       .filter((v): v is string => v !== null);
     const extras = extraPublicIds.length
       ? await getExtrasByPublicIds(env.DB, product.id, extraPublicIds)
@@ -178,9 +237,13 @@ export const POST: APIRoute = async ({ request, cookies, url, redirect }) => {
         qty: 1,
         name:
           product.name +
-          (variant ? ` — ${variant.label}` : '') +
-          (extras.length ? ` (${extras.map((e) => e.label).join(', ')})` : ''),
-        unitPriceCents: lineUnitPriceCents(product.price_cents, variant, extras),
+          (variant ? ` — ${variant.label}` : "") +
+          (extras.length ? ` (${extras.map((e) => e.label).join(", ")})` : ""),
+        unitPriceCents: lineUnitPriceCents(
+          product.price_cents,
+          variant,
+          extras,
+        ),
         availableStock: variant ? variant.stock : product.stock,
         variantId: variant?.id ?? null,
       },
@@ -195,8 +258,10 @@ export const POST: APIRoute = async ({ request, cookies, url, redirect }) => {
       // Compose a descriptive name: "Tee — Large (Gift wrap)".
       name:
         l.product.name +
-        (l.variant ? ` — ${l.variant.label}` : '') +
-        (l.extras.length ? ` (${l.extras.map((e) => e.label).join(', ')})` : ''),
+        (l.variant ? ` — ${l.variant.label}` : "") +
+        (l.extras.length
+          ? ` (${l.extras.map((e) => e.label).join(", ")})`
+          : ""),
       unitPriceCents: l.unitPriceCents,
       availableStock: l.availableStock,
       variantId: l.variant?.id ?? null,
@@ -204,29 +269,32 @@ export const POST: APIRoute = async ({ request, cookies, url, redirect }) => {
     cancelUrl = `${origin}/cart?canceled=1`;
   }
 
-  if (lines.length === 0) return redirect('/cart', 303);
+  if (lines.length === 0) return redirect("/cart", 303);
 
   // Don't oversell — check the variant's stock (or the product's), not the base.
   const short = lines.find((l) => l.availableStock < l.qty);
   if (short) {
     const msg =
       short.availableStock <= 0
-        ? `${short.name} is sold out.`
-        : `Only ${short.availableStock} of ${short.name} left — please adjust your cart.`;
+        ? t("checkout.error.lineSoldOut", { name: short.name })
+        : t("checkout.error.lineShort", {
+            count: short.availableStock,
+            name: short.name,
+          });
     return redirect(`${errorPath}?error=${encodeURIComponent(msg)}`, 303);
   }
 
   // The buyer picks a rail on the cart page (method buttons). An explicitly-chosen
   // real rail that isn't configured → setup instructions (the cart links there too,
   // this guards a crafted POST). Otherwise resolve to a usable method (demo always).
-  const requestedRaw = String(form.get('method') ?? '').trim();
+  const requestedRaw = String(form.get("method") ?? "").trim();
   const requested = requestedRaw as PaymentMethod;
   const settings = await getStoreSettings(env.DB);
   if (
-    (requestedRaw === 'sumup' || requestedRaw === 'paypal') &&
+    (requestedRaw === "sumup" || requestedRaw === "paypal") &&
     methodBlockedByTax(requested, settings)
   ) {
-    const label = requestedRaw === 'sumup' ? 'SumUp' : 'PayPal';
+    const label = requestedRaw === "sumup" ? "SumUp" : "PayPal";
     return redirect(
       `/cart?error=${encodeURIComponent(`${label} is unavailable while automatic tax is enabled.`)}`,
       303,
@@ -236,35 +304,43 @@ export const POST: APIRoute = async ({ request, cookies, url, redirect }) => {
   let memberAuthenticated = false;
   if (env.AUTH_SECRET) {
     const codeId = await memberSessionCodeId(
-      cookies.get('member_session')?.value,
+      cookies.get("member_session")?.value,
       env.AUTH_SECRET,
       Date.now() / 1000,
     );
-    memberAuthenticated = !!(codeId && (await memberCodeIsActive(env.DB, codeId)));
+    memberAuthenticated = !!(
+      codeId && (await memberCodeIsActive(env.DB, codeId))
+    );
   }
   if (hideMembersOnlyProducts(settings, memberAuthenticated)) {
     for (const line of lines) {
       if (await productRequiresMemberAccess(env.DB, line.product.id)) {
-        return redirect(memberLoginRedirect(url, '/cart'), 303);
+        return redirect(memberLoginRedirect(url, "/cart"), 303);
       }
     }
   }
 
   if (
     requestedRaw &&
-    requestedRaw !== 'demo' &&
-    (['stripe', 'lightning', 'opennode', 'paypal', 'sumup'] as string[]).includes(requestedRaw) &&
+    requestedRaw !== "demo" &&
+    (
+      ["stripe", "lightning", "opennode", "paypal", "sumup"] as string[]
+    ).includes(requestedRaw) &&
     !isMethodAvailable(requested, settings)
   ) {
-    return redirect(`/payment-setup?method=${encodeURIComponent(requestedRaw)}`, 303);
+    return redirect(
+      `/payment-setup?method=${encodeURIComponent(requestedRaw)}`,
+      303,
+    );
   }
   const available = enabledMethods(settings);
   // No method enabled → no checkout. Bounce back to the cart (which says so).
-  if (available.length === 0) return redirect('/cart', 303);
+  if (available.length === 0) return redirect("/cart", 303);
   // Cart checkout passes an explicit method (the picker buttons). Express buy-now
   // passes none → use the store's default (available[0] — the default rail first).
   const selected: PaymentMethod =
-    (available.includes(requested) ? requested : available[0]) ?? defaultMethod(settings);
+    (available.includes(requested) ? requested : available[0]) ??
+    defaultMethod(settings);
 
   const cfg = getConfig();
 
@@ -276,23 +352,30 @@ export const POST: APIRoute = async ({ request, cookies, url, redirect }) => {
   // Digital-only baskets never collect an address or pay for delivery, whatever
   // the store's shipping setting says.
   const shipment = shipmentWeightFor(lines);
-  const shippingApplies = effectiveShipping.enabled && shipment.shippingRequired;
+  const shippingApplies =
+    effectiveShipping.enabled && shipment.shippingRequired;
 
   // Rails that cannot collect a destination on their own hosted page go through the
   // in-app step first: Lightning has no hosted page, OpenNode's ignores addresses,
   // and Demo has none. Without this, OpenNode charged no shipping at all and Demo
   // billed whichever rate sorted first — both silently wrong once a merchant can
   // edit rates. Stripe collects the address itself and continues below.
-  const IN_APP_SHIPPING_RAILS = ['paypal', 'lightning', 'opennode', 'sumup', 'demo'];
+  const IN_APP_SHIPPING_RAILS = [
+    "paypal",
+    "lightning",
+    "opennode",
+    "sumup",
+    "demo",
+  ];
   if (IN_APP_SHIPPING_RAILS.includes(selected) && shippingApplies) {
     const params = new URLSearchParams({ method: selected });
     if (productPublicId) {
-      params.set('product_id', productPublicId);
-      const vid = parsePublicId(form.get('variant_id'), 'variant');
-      if (vid) params.set('variant_id', vid);
-      for (const ex of form.getAll('extra')) {
-        const xid = parsePublicId(ex, 'extra');
-        if (xid) params.append('extra', xid);
+      params.set("product_id", productPublicId);
+      const vid = parsePublicId(form.get("variant_id"), "variant");
+      if (vid) params.set("variant_id", vid);
+      for (const ex of form.getAll("extra")) {
+        const xid = parsePublicId(ex, "extra");
+        if (xid) params.append("extra", xid);
       }
     }
     return redirect(`/checkout?${params}`, 303);
@@ -308,19 +391,23 @@ export const POST: APIRoute = async ({ request, cookies, url, redirect }) => {
   // it gets the primary zone's options; zone-accurate per-address shipping is the
   // own-checkout (Lightning) path's job — Stripe can't recompute mid-session.
   const subtotalCents = lines.reduce((s, l) => s + l.unitPriceCents * l.qty, 0);
-  const shipCalc = createConfigRatesCalculator(effectiveShipping);
+  const shipCalc = createConfigRatesCalculator(effectiveShipping, i18n);
   // The shopper pre-selects a destination on the cart (defaulted, editable), so
   // Stripe gets that zone's rates instead of always the first zone's. Stripe still
   // collects + confirms the full address on its page; this just sets which rates
   // it shows. Falls back to the first zone's country (e.g. buy-now, no selector).
-  const countryField = form.get('country');
-  const selectedCountry = countryField == null ? null : String(countryField).trim().toUpperCase();
+  const countryField = form.get("country");
+  const selectedCountry =
+    countryField == null ? null : String(countryField).trim().toUpperCase();
   // Nullable on purpose: an invented fallback (say 'US' for a CU-only store)
   // would fail later as "we don't ship to US" — true but useless. The absence of
   // ANY Stripe-supported configured country is its own, configuration-level
   // problem and gets named as such before quoting or reserving.
   const stripeFallbackCountry =
-    stripeAllowedCountries(shipCalc.allowedCountries(), shipCalc.hasCatchAll())[0] ?? null;
+    stripeAllowedCountries(
+      shipCalc.allowedCountries(),
+      shipCalc.hasCatchAll(),
+    )[0] ?? null;
   // Absent → the supported fallback. PRESENT → taken as supplied, even when
   // malformed: stripeSessionDestination rejects anything that is not a real
   // alpha-2 code, so 'USA' becomes a refusal, not a silent quote for a
@@ -329,32 +416,33 @@ export const POST: APIRoute = async ({ request, cookies, url, redirect }) => {
   const shipCountry = selectedCountry ? selectedCountry : stripeFallbackCountry;
   if (shippingApplies && shipCountry == null) {
     return redirect(
-      `${errorPath}?error=${encodeURIComponent(
-        'The configured shipping destinations are not supported by card checkout. Please contact us to complete this order.',
-      )}`,
+      `${errorPath}?error=${encodeURIComponent(t("checkout.shipping.errorCardDestinations"))}`,
       303,
     );
   }
-  const quote = shippingApplies && shipCountry != null
-    ? shipCalc.quoteFor({
-        subtotalCents,
-        country: shipCountry,
-        itemWeightGrams: shipment.itemWeightGrams,
-        missingWeight: shipment.missingWeight,
-      })
-    : null;
+  const quote =
+    shippingApplies && shipCountry != null
+      ? shipCalc.quoteFor({
+          subtotalCents,
+          country: shipCountry,
+          itemWeightGrams: shipment.itemWeightGrams,
+          missingWeight: shipment.missingWeight,
+        })
+      : null;
   // No options for a REQUIRED shipment blocks the order — sending Stripe an empty
   // option list (or an empty allowed_countries) is an API error, not "no shipping".
   if (quote && quote.options.length === 0) {
-    const missing = quote.omitted.some((o) => o.reason === 'missing_weight');
+    const missing = quote.omitted.some((o) => o.reason === "missing_weight");
     if (missing) {
       console.error(
         JSON.stringify({
-          event: 'shipping_quote_blocked',
-          reason: 'missing_weight',
+          event: "shipping_quote_blocked",
+          reason: "missing_weight",
           country: shipCountry,
           products: quote.missingWeight.map(
-            (m) => lines.find((l) => l.product.id === m.productId)?.product.public_id ?? m.name,
+            (m) =>
+              lines.find((l) => l.product.id === m.productId)?.product
+                .public_id ?? m.name,
           ),
         }),
       );
@@ -362,10 +450,12 @@ export const POST: APIRoute = async ({ request, cookies, url, redirect }) => {
     return redirect(
       `${errorPath}?error=${encodeURIComponent(
         missing
-          ? "We can't calculate shipping for one of these items right now. Please contact us to complete this order."
-          : quote.omitted.some((o) => o.reason === 'overweight')
-            ? 'This order is too heavy for the available shipping services.'
-            : `Sorry, we don't ship to ${shipCountry} yet.`,
+          ? t("checkout.shipping.errorMissingWeight")
+          : quote.omitted.some((o) => o.reason === "overweight")
+            ? t("checkout.shipping.errorOverweight")
+            : t("checkout.shipping.errorNoShip", {
+                country: shipCountry ?? "",
+              }),
       )}`,
       303,
     );
@@ -376,12 +466,16 @@ export const POST: APIRoute = async ({ request, cookies, url, redirect }) => {
   // refused here, before inventory is reserved.
   const sessionCountries =
     quote && shipCountry
-      ? stripeSessionDestination(shipCountry, shipCalc.allowedCountries(), shipCalc.hasCatchAll())
+      ? stripeSessionDestination(
+          shipCountry,
+          shipCalc.allowedCountries(),
+          shipCalc.hasCatchAll(),
+        )
       : null;
   if (quote && !sessionCountries) {
     return redirect(
       `${errorPath}?error=${encodeURIComponent(
-        `Sorry, card checkout can't ship to ${shipCountry}.`,
+        t("checkout.shipping.errorCardNoShip", { country: shipCountry ?? "" }),
       )}`,
       303,
     );
@@ -413,7 +507,7 @@ export const POST: APIRoute = async ({ request, cookies, url, redirect }) => {
   if (!reserved) {
     await deleteGuestAccessIfUnsettled(env.DB, publicId);
     return redirect(
-      `${errorPath}?error=${encodeURIComponent('Some inventory just sold out — please review your cart.')}`,
+      `${errorPath}?error=${encodeURIComponent(t("checkout.error.reservationFailed"))}`,
       303,
     );
   }
@@ -428,7 +522,10 @@ export const POST: APIRoute = async ({ request, cookies, url, redirect }) => {
         quantity: l.qty,
         // Same image/placeholder resolution as the storefront, made absolute so
         // Stripe can fetch it (won't render from localhost).
-        imageUrl: new URL(productImageUrl(l.product.image_key, cfg.images.baseUrl), origin).href,
+        imageUrl: new URL(
+          productImageUrl(l.product.image_key, cfg.images.baseUrl),
+          origin,
+        ).href,
       })),
       successUrl: `${origin}/order/${accessToken}`,
       // Returning from a hosted checkout does not make that session unpayable,
@@ -438,7 +535,13 @@ export const POST: APIRoute = async ({ request, cookies, url, redirect }) => {
       allowPromotionCodes: settings.discountsEnabled ?? cfg.discounts.enabled,
       automaticTax: settings.taxEnabled ?? cfg.tax.enabled,
       orderItemsJson: JSON.stringify(
-        lines.map((l) => ({ id: l.product.id, q: l.qty, n: l.name, p: l.unitPriceCents, v: l.variantId })),
+        lines.map((l) => ({
+          id: l.product.id,
+          q: l.qty,
+          n: l.name,
+          p: l.unitPriceCents,
+          v: l.variantId,
+        })),
       ),
       // Provider metadata stays bounded (and NEVER carries the access token);
       // the cart snapshot is held in D1.
@@ -472,43 +575,57 @@ export const POST: APIRoute = async ({ request, cookies, url, redirect }) => {
  * agent hands that URL to the human to pay (honest given agentic-payment
  * standards aren't settled). Reuses the same createCheckout() as the browser
  * flow, so shipping/tax/discounts behave the same.
+ *
+ * Its `error`/`note` strings are part of the machine-readable agent contract and
+ * stay English; `i18n` only names the synthesized free-shipping rate, so its label
+ * matches the browser flow's (agents echo labels back as `shipping_label`).
  */
 async function handleJsonCheckout(
   request: Request,
   url: URL,
   cookies: AstroCookies,
+  i18n: I18n,
 ): Promise<Response> {
   const origin = url.origin;
 
   // Early reject on the declared size, then enforce the cap on the bytes we
   // actually read — a missing/lying content-length header can't slip past.
-  const declaredLength = Number(request.headers.get('content-length') ?? 0);
+  const declaredLength = Number(request.headers.get("content-length") ?? 0);
   if (Number.isFinite(declaredLength) && declaredLength > MAX_JSON_BYTES) {
-    return cjson({ error: 'Checkout body is too large.' }, 413);
+    return cjson({ error: "Checkout body is too large." }, 413);
   }
 
   let raw: string;
   try {
     raw = await request.text();
   } catch {
-    return cjson({ error: 'Invalid request body.' }, 400);
+    return cjson({ error: "Invalid request body." }, 400);
   }
   if (new TextEncoder().encode(raw).length > MAX_JSON_BYTES) {
-    return cjson({ error: 'Checkout body is too large.' }, 413);
+    return cjson({ error: "Checkout body is too large." }, 413);
   }
 
   let body: unknown;
   try {
     body = JSON.parse(raw);
   } catch {
-    return cjson({ error: 'Invalid JSON body.' }, 400);
+    return cjson({ error: "Invalid JSON body." }, 400);
   }
   const rawItems = (body as { items?: unknown })?.items;
   if (!Array.isArray(rawItems) || rawItems.length === 0) {
-    return cjson({ error: 'Body must be { "items": [{ "product_id": "prod_…", "quantity": number }] }.' }, 400);
+    return cjson(
+      {
+        error:
+          'Body must be { "items": [{ "product_id": "prod_…", "quantity": number }] }.',
+      },
+      400,
+    );
   }
   if (rawItems.length > MAX_CHECKOUT_LINES) {
-    return cjson({ error: `A checkout can contain at most ${MAX_CHECKOUT_LINES} lines.` }, 400);
+    return cjson(
+      { error: `A checkout can contain at most ${MAX_CHECKOUT_LINES} lines.` },
+      400,
+    );
   }
 
   // Optional { method } selects the rail; default = the store's default (first
@@ -517,24 +634,36 @@ async function handleJsonCheckout(
   let memberAuthenticated = false;
   if (env.AUTH_SECRET) {
     const codeId = await memberSessionCodeId(
-      cookies.get('member_session')?.value,
+      cookies.get("member_session")?.value,
       env.AUTH_SECRET,
       Date.now() / 1000,
     );
-    memberAuthenticated = !!(codeId && (await memberCodeIsActive(env.DB, codeId)));
+    memberAuthenticated = !!(
+      codeId && (await memberCodeIsActive(env.DB, codeId))
+    );
   }
   const available = enabledMethods(jsonSettings);
   if (available.length === 0) {
-    return cjson({ error: 'This store is not accepting payments right now.' }, 503);
+    return cjson(
+      { error: "This store is not accepting payments right now." },
+      503,
+    );
   }
   const requested =
-    typeof (body as { method?: unknown }).method === 'string'
+    typeof (body as { method?: unknown }).method === "string"
       ? ((body as { method: string }).method.trim() as PaymentMethod)
       : undefined;
   if (requested && !available.includes(requested)) {
-    return cjson({ error: `Unsupported payment method "${requested}".`, available_methods: available }, 400);
+    return cjson(
+      {
+        error: `Unsupported payment method "${requested}".`,
+        available_methods: available,
+      },
+      400,
+    );
   }
-  const method: PaymentMethod = requested ?? available[0] ?? defaultMethod(jsonSettings);
+  const method: PaymentMethod =
+    requested ?? available[0] ?? defaultMethod(jsonSettings);
 
   const cfg = getConfig();
   const effectiveShipping = shippingFor(jsonSettings).config;
@@ -560,7 +689,10 @@ async function handleJsonCheckout(
     // The legacy numeric `extras` array is rejected outright, not silently read.
     if (r.extras !== undefined) {
       return cjson(
-        { error: 'The numeric "extras" array is no longer accepted; pass "extra_ids": ["xtra_…"].' },
+        {
+          error:
+            'The numeric "extras" array is no longer accepted; pass "extra_ids": ["xtra_…"].',
+        },
         400,
       );
     }
@@ -568,46 +700,63 @@ async function handleJsonCheckout(
 
     // Product selector: prefixed public ID (canonical) or slug (convenience).
     let product: Product | null = null;
-    let selector = '';
+    let selector = "";
     if (r.product_id !== undefined) {
-      const pid = parsePublicId(r.product_id, 'product');
+      const pid = parsePublicId(r.product_id, "product");
       if (!pid) {
         return cjson(
-          { error: 'Each "product_id" must be a prefixed public ID ("prod_…") — numeric IDs are not accepted.' },
+          {
+            error:
+              'Each "product_id" must be a prefixed public ID ("prod_…") — numeric IDs are not accepted.',
+          },
           400,
         );
       }
       selector = pid;
       product = await getProductByPublicId(env.DB, pid);
     } else {
-      const slug = typeof r.slug === 'string' ? r.slug.trim() : '';
-      if (!slug) return cjson({ error: 'Each item needs a "product_id" (or "slug").' }, 400);
+      const slug = typeof r.slug === "string" ? r.slug.trim() : "";
+      if (!slug)
+        return cjson(
+          { error: 'Each item needs a "product_id" (or "slug").' },
+          400,
+        );
       selector = slug;
       product = await getProductBySlug(env.DB, slug);
     }
-    if (!Number.isInteger(qty) || qty < 1) return cjson({ error: `Invalid quantity for "${selector}".` }, 400);
-    if (!product || !product.active) return cjson({ error: `Product not found: ${selector}` }, 404);
+    if (!Number.isInteger(qty) || qty < 1)
+      return cjson({ error: `Invalid quantity for "${selector}".` }, 400);
+    if (!product || !product.active)
+      return cjson({ error: `Product not found: ${selector}` }, 404);
     const slug = product.slug;
 
     // Variant: required when the product has any. Validate it belongs + is active.
     const variants = await listVariants(env.DB, product.id);
     let variant: ProductVariant | null = null;
     if (variants.length > 0) {
-      if (r.variant_id !== undefined && typeof r.variant_id !== 'string') {
+      if (r.variant_id !== undefined && typeof r.variant_id !== "string") {
         return cjson(
-          { error: `"variant_id" must be a prefixed public ID ("var_…") — numeric IDs are not accepted.` },
+          {
+            error: `"variant_id" must be a prefixed public ID ("var_…") — numeric IDs are not accepted.`,
+          },
           400,
         );
       }
-      const wanted = parsePublicId(r.variant_id, 'variant');
-      variant = wanted ? (variants.find((v) => v.public_id === wanted) ?? null) : null;
+      const wanted = parsePublicId(r.variant_id, "variant");
+      variant = wanted
+        ? (variants.find((v) => v.public_id === wanted) ?? null)
+        : null;
       if (!variant) {
         return cjson(
           {
-            error: `"${slug}" requires a valid "variant_id" (${product.variant_label || 'option'}).`,
+            error: `"${slug}" requires a valid "variant_id" (${product.variant_label || "option"}).`,
             product_id: product.public_id,
             slug,
-            variants: variants.map((v) => ({ id: v.public_id, label: v.label, in_stock: v.stock > 0 })),
+            variants: variants.map((v) => ({
+              id: v.public_id,
+              label: v.label,
+              in_stock: v.stock > 0,
+            })),
           },
           400,
         );
@@ -618,28 +767,41 @@ async function handleJsonCheckout(
     let extras: ProductExtra[] = [];
     if (r.extra_ids !== undefined) {
       if (!Array.isArray(r.extra_ids)) {
-        return cjson({ error: '"extra_ids" must be an array of "xtra_…" public IDs.' }, 400);
+        return cjson(
+          { error: '"extra_ids" must be an array of "xtra_…" public IDs.' },
+          400,
+        );
       }
       const wantExtras: string[] = [];
       for (const x of r.extra_ids) {
-        const xid = parsePublicId(x, 'extra');
+        const xid = parsePublicId(x, "extra");
         if (!xid) {
           return cjson(
-            { error: 'Every "extra_ids" entry must be a prefixed public ID ("xtra_…") — numeric IDs are not accepted.' },
+            {
+              error:
+                'Every "extra_ids" entry must be a prefixed public ID ("xtra_…") — numeric IDs are not accepted.',
+            },
             400,
           );
         }
         wantExtras.push(xid);
       }
-      extras = wantExtras.length ? await getExtrasByPublicIds(env.DB, product.id, wantExtras) : [];
+      extras = wantExtras.length
+        ? await getExtrasByPublicIds(env.DB, product.id, wantExtras)
+        : [];
     }
 
     const availableStock = variant ? variant.stock : product.stock;
     if (availableStock < qty) {
-      const label = variant ? `${product.name} — ${variant.label}` : product.name;
+      const label = variant
+        ? `${product.name} — ${variant.label}`
+        : product.name;
       return cjson(
         {
-          error: availableStock <= 0 ? `${label} is sold out.` : `Only ${availableStock} of ${label} in stock.`,
+          error:
+            availableStock <= 0
+              ? `${label} is sold out.`
+              : `Only ${availableStock} of ${label} in stock.`,
           product_id: product.public_id,
           slug,
           available: availableStock,
@@ -653,8 +815,8 @@ async function handleJsonCheckout(
       qty,
       name:
         product.name +
-        (variant ? ` — ${variant.label}` : '') +
-        (extras.length ? ` (${extras.map((e) => e.label).join(', ')})` : ''),
+        (variant ? ` — ${variant.label}` : "") +
+        (extras.length ? ` (${extras.map((e) => e.label).join(", ")})` : ""),
       unitPriceCents: lineUnitPriceCents(product.price_cents, variant, extras),
       availableStock,
       variantId: variant?.id ?? null,
@@ -666,16 +828,22 @@ async function handleJsonCheckout(
   if (hideMembersOnlyProducts(jsonSettings, memberAuthenticated)) {
     for (const line of lines) {
       if (await productRequiresMemberAccess(env.DB, line.product.id)) {
-        return cjson({ error: 'Member access required.', login_url: '/login' }, 401);
+        return cjson(
+          { error: "Member access required.", login_url: "/login" },
+          401,
+        );
       }
     }
   }
 
   const storeCurrency = cfg.currency;
   const subtotalCents = lines.reduce((s, l) => s + l.unitPriceCents * l.qty, 0);
-  const shipCalc = createConfigRatesCalculator(effectiveShipping);
+  const shipCalc = createConfigRatesCalculator(effectiveShipping, i18n);
   const stripeFallbackCountry =
-    stripeAllowedCountries(shipCalc.allowedCountries(), shipCalc.hasCatchAll())[0] ?? null;
+    stripeAllowedCountries(
+      shipCalc.allowedCountries(),
+      shipCalc.hasCatchAll(),
+    )[0] ?? null;
   // Weight comes from the D1 rows resolved above; a request body never supplies it.
   const shipment = shipmentWeightFor(lines);
   const shippingOn = effectiveShipping.enabled && shipment.shippingRequired;
@@ -688,12 +856,15 @@ async function handleJsonCheckout(
     });
   /** 422 with a reason an agent can act on, from the same quote the browser uses. */
   const productByRowId = new Map(lines.map((l) => [l.product.id, l.product]));
-  const shippingProblem = (country: string, quote: ReturnType<typeof quoteFor>) => {
-    if (quote.omitted.some((o) => o.reason === 'missing_weight')) {
+  const shippingProblem = (
+    country: string,
+    quote: ReturnType<typeof quoteFor>,
+  ) => {
+    if (quote.omitted.some((o) => o.reason === "missing_weight")) {
       console.error(
         JSON.stringify({
-          event: 'shipping_quote_blocked',
-          reason: 'missing_weight',
+          event: "shipping_quote_blocked",
+          reason: "missing_weight",
           country: country.toUpperCase(),
           products: quote.missingWeight.map(
             (m) => productByRowId.get(m.productId)?.public_id ?? m.name,
@@ -702,8 +873,9 @@ async function handleJsonCheckout(
       );
       return cjson(
         {
-          error: 'Shipping cannot be calculated: some items have no shipping weight recorded.',
-          reason: 'missing_weight',
+          error:
+            "Shipping cannot be calculated: some items have no shipping weight recorded.",
+          reason: "missing_weight",
           items: quote.missingWeight.map((m) => ({
             product_id: productByRowId.get(m.productId)?.public_id ?? null,
             slug: productByRowId.get(m.productId)?.slug ?? null,
@@ -713,18 +885,21 @@ async function handleJsonCheckout(
         422,
       );
     }
-    if (quote.omitted.some((o) => o.reason === 'overweight')) {
+    if (quote.omitted.some((o) => o.reason === "overweight")) {
       return cjson(
         {
-          error: 'This order is too heavy for the available shipping services.',
-          reason: 'overweight',
+          error: "This order is too heavy for the available shipping services.",
+          reason: "overweight",
           shipment_weight_grams: quote.shipmentWeightGrams,
         },
         422,
       );
     }
     return cjson(
-      { error: `This store does not ship to ${country.toUpperCase()}.`, reason: 'destination' },
+      {
+        error: `This store does not ship to ${country.toUpperCase()}.`,
+        reason: "destination",
+      },
       422,
     );
   };
@@ -738,40 +913,51 @@ async function handleJsonCheckout(
   // string of the wrong shape, a number, null — is a claim about the destination
   // and must be judged, not silently replaced with a different country.
   const shipCountryRaw = (body as { ship_country?: unknown }).ship_country;
-  if (shipCountryRaw !== undefined && typeof shipCountryRaw !== 'string') {
+  if (shipCountryRaw !== undefined && typeof shipCountryRaw !== "string") {
     return cjson(
-      { error: '"ship_country" must be an ISO 3166-1 alpha-2 string.', reason: 'destination' },
+      {
+        error: '"ship_country" must be an ISO 3166-1 alpha-2 string.',
+        reason: "destination",
+      },
       422,
     );
   }
   const stripeCountry =
-    shipCountryRaw === undefined ? stripeFallbackCountry : shipCountryRaw.trim().toUpperCase();
-  if (shippingOn && method === 'stripe' && stripeCountry == null) {
+    shipCountryRaw === undefined
+      ? stripeFallbackCountry
+      : shipCountryRaw.trim().toUpperCase();
+  if (shippingOn && method === "stripe" && stripeCountry == null) {
     return cjson(
       {
         error:
           'None of the configured shipping destinations are supported by Stripe checkout. Pass "ship_country" or use another payment method.',
-        reason: 'destination',
+        reason: "destination",
       },
       422,
     );
   }
   const hostedQuote =
-    shippingOn && method === 'stripe' && stripeCountry != null ? quoteFor(stripeCountry) : null;
+    shippingOn && method === "stripe" && stripeCountry != null
+      ? quoteFor(stripeCountry)
+      : null;
   if (hostedQuote && hostedQuote.options.length === 0) {
-    return shippingProblem(stripeCountry ?? '', hostedQuote);
+    return shippingProblem(stripeCountry ?? "", hostedQuote);
   }
   // Narrow the session to the quoted country (see the form path): a wider list
   // would let the payer keep this zone's rate while shipping to another.
   const sessionCountries =
     hostedQuote && stripeCountry
-      ? stripeSessionDestination(stripeCountry, shipCalc.allowedCountries(), shipCalc.hasCatchAll())
+      ? stripeSessionDestination(
+          stripeCountry,
+          shipCalc.allowedCountries(),
+          shipCalc.hasCatchAll(),
+        )
       : null;
   if (hostedQuote && !sessionCountries) {
     return cjson(
       {
         error: `Stripe checkout cannot collect an address in ${stripeCountry}.`,
-        reason: 'destination',
+        reason: "destination",
       },
       422,
     );
@@ -791,10 +977,17 @@ async function handleJsonCheckout(
   // address, we price THAT country, and the chosen rate travels with the charge.
   // Without this, OpenNode and Demo reached their adapters with an unselected list
   // and charged nothing for shipping.
-  const IN_APP_JSON_RAILS = ['paypal', 'lightning', 'opennode', 'sumup', 'demo'];
+  const IN_APP_JSON_RAILS = [
+    "paypal",
+    "lightning",
+    "opennode",
+    "sumup",
+    "demo",
+  ];
   const needsShipTo = shippingOn && IN_APP_JSON_RAILS.includes(method);
   let shipTo: ReturnType<typeof parseShipTo> = null;
-  let chosen: { label: string; amountCents: number; pickup?: boolean } | undefined;
+  let chosen:
+    { label: string; amountCents: number; pickup?: boolean } | undefined;
   let inAppQuote: ReturnType<typeof quoteFor> | null = null;
 
   if (needsShipTo) {
@@ -810,71 +1003,91 @@ async function handleJsonCheckout(
     }
     inAppQuote = quoteFor(shipTo.country);
     const shipOptions = inAppQuote.options;
-    if (shipOptions.length === 0) return shippingProblem(shipTo.country, inAppQuote);
+    if (shipOptions.length === 0)
+      return shippingProblem(shipTo.country, inAppQuote);
     const wantLabel =
-      typeof (body as { shipping_label?: unknown }).shipping_label === 'string'
+      typeof (body as { shipping_label?: unknown }).shipping_label === "string"
         ? (body as { shipping_label: string }).shipping_label
         : null;
-    chosen = wantLabel ? shipOptions.find((o) => o.label === wantLabel) : shipOptions[0];
+    chosen = wantLabel
+      ? shipOptions.find((o) => o.label === wantLabel)
+      : shipOptions[0];
     if (!chosen) {
       return cjson(
         {
           error: `Unknown shipping_label "${wantLabel}".`,
-          shipping_options: shipOptions.map((o) => ({ label: o.label, amount_cents: o.amountCents })),
+          shipping_options: shipOptions.map((o) => ({
+            label: o.label,
+            amount_cents: o.amountCents,
+          })),
         },
         400,
       );
     }
   }
 
-  if (method === 'lightning' && shippingOn && shipTo && chosen && inAppQuote) {
-    const { publicId: lnPublicId, accessToken: lnAccessToken } = await claimOrderIdentity(env.DB);
+  if (method === "lightning" && shippingOn && shipTo && chosen && inAppQuote) {
+    const { publicId: lnPublicId, accessToken: lnAccessToken } =
+      await claimOrderIdentity(env.DB);
     const lnReserved = await reserveInventory(
       env.DB,
       lnPublicId,
       reservationItems(lines),
-      reservationTtlSeconds('lightning'),
-      'lightning',
+      reservationTtlSeconds("lightning"),
+      "lightning",
       purgeStockProductCache,
     );
     if (!lnReserved) {
       await deleteGuestAccessIfUnsettled(env.DB, lnPublicId);
-      return cjson({ error: 'Some inventory just sold out. Refresh the catalog and retry.' }, 409);
+      return cjson(
+        {
+          error: "Some inventory just sold out. Refresh the catalog and retry.",
+        },
+        409,
+      );
     }
     try {
-      const minted = await mintLightningOrder(env.DB, await getLightningBackend(), {
-        origin,
-        publicId: lnPublicId,
-        accessToken: lnAccessToken,
-        currency: storeCurrency,
-        subtotalCents,
-        shippingCents: chosen.amountCents,
-        shippingLabel: chosen.label,
-        shippingWeightGrams: inAppQuote.shipmentWeightGrams,
-        deliveryMethod: chosen.pickup ? 'pickup' : 'shipping',
-        itemsJson: JSON.stringify(
-          lines.map((l) => ({ id: l.product.id, v: l.variantId, q: l.qty, n: l.name, p: l.unitPriceCents })),
-        ),
-        email: shipTo.email,
-        shippingAddress: {
-          name: shipTo.name,
-          line1: shipTo.line1,
-          line2: shipTo.line2,
-          city: shipTo.city,
-          state: shipTo.state,
-          postal: shipTo.postal,
-          country: shipTo.country,
+      const minted = await mintLightningOrder(
+        env.DB,
+        await getLightningBackend(),
+        {
+          origin,
+          publicId: lnPublicId,
+          accessToken: lnAccessToken,
+          currency: storeCurrency,
+          subtotalCents,
+          shippingCents: chosen.amountCents,
+          shippingLabel: chosen.label,
+          shippingWeightGrams: inAppQuote.shipmentWeightGrams,
+          deliveryMethod: chosen.pickup ? "pickup" : "shipping",
+          itemsJson: JSON.stringify(
+            lines.map((l) => ({
+              id: l.product.id,
+              v: l.variantId,
+              q: l.qty,
+              n: l.name,
+              p: l.unitPriceCents,
+            })),
+          ),
+          email: shipTo.email,
+          shippingAddress: {
+            name: shipTo.name,
+            line1: shipTo.line1,
+            line2: shipTo.line2,
+            city: shipTo.city,
+            state: shipTo.state,
+            postal: shipTo.postal,
+            country: shipTo.country,
+          },
+          reservationId: lnPublicId,
         },
-        reservationId: lnPublicId,
-      });
+      );
       return cjson({
         method,
         available_methods: available,
-        flow: 'invoice',
+        flow: "invoice",
         checkout_url: minted.payUrl,
-        ...(lifecycleActive()
-          ? { order_status_url: `${origin}/order/${lnAccessToken}/status` }
-          : {}),
+        ...(lifecycleActive() ? { order_status_url: `${origin}/order/${lnAccessToken}/status` } : {}),
         lightning: {
           invoice: minted.bolt11,
           amount_sat: minted.amountSat,
@@ -892,27 +1105,37 @@ async function handleJsonCheckout(
           slug: l.product.slug,
           name: l.name,
           quantity: l.qty,
-          variant: l.variant ? { id: l.variant.public_id, label: l.variant.label } : null,
+          variant: l.variant
+            ? { id: l.variant.public_id, label: l.variant.label }
+            : null,
           extras: l.extras.map((e) => ({ id: e.public_id, label: e.label })),
           unit_price_cents: l.unitPriceCents,
           line_total_cents: l.unitPriceCents * l.qty,
         })),
-        note: 'Pay the BOLT11 `lightning.invoice` from any Lightning wallet — the total includes shipping, and the order captures your ship_to address. Settlement is confirmed by the webhook.',
+        note: "Pay the BOLT11 `lightning.invoice` from any Lightning wallet — the total includes shipping, and the order captures your ship_to address. Settlement is confirmed by the webhook.",
       });
     } catch (error) {
       // The Lightning node can be briefly unreachable. Release the held stock and
       // the guest credential, and return a retryable 503 rather than a 500, so an
       // agent can back off + retry.
-      await releaseInventoryReservation(env.DB, lnPublicId, purgeStockProductCache);
+      await releaseInventoryReservation(
+        env.DB,
+        lnPublicId,
+        purgeStockProductCache,
+      );
       await deleteGuestAccessIfUnsettled(env.DB, lnPublicId);
       console.error(
         JSON.stringify({
-          event: 'lightning_invoice_failed',
+          event: "lightning_invoice_failed",
           message: error instanceof Error ? error.message : String(error),
         }),
       );
       return cjson(
-        { error: 'Lightning is temporarily unavailable. Retry shortly, or use another method.', available_methods: available },
+        {
+          error:
+            "Lightning is temporarily unavailable. Retry shortly, or use another method.",
+          available_methods: available,
+        },
         503,
       );
     }
@@ -931,7 +1154,10 @@ async function handleJsonCheckout(
   );
   if (!reserved) {
     await deleteGuestAccessIfUnsettled(env.DB, publicId);
-    return cjson({ error: 'Some inventory just sold out. Refresh the catalog and retry.' }, 409);
+    return cjson(
+      { error: "Some inventory just sold out. Refresh the catalog and retry." },
+      409,
+    );
   }
 
   let result;
@@ -942,18 +1168,21 @@ async function handleJsonCheckout(
         amountCents: l.unitPriceCents,
         currency: storeCurrency,
         quantity: l.qty,
-        imageUrl: new URL(productImageUrl(l.product.image_key, cfg.images.baseUrl), origin).href,
+        imageUrl: new URL(
+          productImageUrl(l.product.image_key, cfg.images.baseUrl),
+          origin,
+        ).href,
       })),
       successUrl: `${origin}/order/${accessToken}`,
       cancelUrl: `${origin}/`,
-      shipping: method === 'stripe' ? shipping : undefined,
+      shipping: method === "stripe" ? shipping : undefined,
       ...(chosen &&
         shipTo && {
           selectedShipping: {
             label: chosen.label,
             amountCents: chosen.amountCents,
             weightGrams: inAppQuote?.shipmentWeightGrams ?? null,
-            deliveryMethod: chosen.pickup ? 'pickup' : 'shipping',
+            deliveryMethod: chosen.pickup ? "pickup" : "shipping",
             address: {
               name: shipTo.name,
               line1: shipTo.line1,
@@ -966,10 +1195,17 @@ async function handleJsonCheckout(
             email: shipTo.email,
           },
         }),
-      allowPromotionCodes: jsonSettings.discountsEnabled ?? cfg.discounts.enabled,
+      allowPromotionCodes:
+        jsonSettings.discountsEnabled ?? cfg.discounts.enabled,
       automaticTax: jsonSettings.taxEnabled ?? cfg.tax.enabled,
       orderItemsJson: JSON.stringify(
-        lines.map((l) => ({ id: l.product.id, q: l.qty, n: l.name, p: l.unitPriceCents, v: l.variantId })),
+        lines.map((l) => ({
+          id: l.product.id,
+          q: l.qty,
+          n: l.name,
+          p: l.unitPriceCents,
+          v: l.variantId,
+        })),
       ),
       metadata: {
         public_id: publicId,
@@ -990,7 +1226,7 @@ async function handleJsonCheckout(
   return cjson({
     method, // the rail used: 'stripe' | 'lightning' | 'opennode' | 'paypal' | 'sumup'
     available_methods: available, // what else this store offers
-    flow: ln ? 'invoice' : 'redirect',
+    flow: ln ? "invoice" : "redirect",
     checkout_url: result.url, // human fallback (QR page for Lightning, hosted page otherwise)
     ...(lifecycleActive() ? { order_status_url: `${origin}/order/${accessToken}/status` } : {}),
     ...(ln && {
@@ -1015,13 +1251,15 @@ async function handleJsonCheckout(
       slug: l.product.slug,
       name: l.name,
       quantity: l.qty,
-      variant: l.variant ? { id: l.variant.public_id, label: l.variant.label } : null,
+      variant: l.variant
+        ? { id: l.variant.public_id, label: l.variant.label }
+        : null,
       extras: l.extras.map((e) => ({ id: e.public_id, label: e.label })),
       unit_price_cents: l.unitPriceCents,
       line_total_cents: l.unitPriceCents * l.qty,
     })),
     note: ln
-      ? 'Pay the BOLT11 `lightning.invoice` from any Lightning wallet — no human needed; the order is recorded once settlement is confirmed. Or open checkout_url for the QR page.'
-      : 'Open checkout_url to complete payment. Shipping, tax, and discounts (if enabled) are applied on the hosted checkout page.',
+      ? "Pay the BOLT11 `lightning.invoice` from any Lightning wallet — no human needed; the order is recorded once settlement is confirmed. Or open checkout_url for the QR page."
+      : "Open checkout_url to complete payment. Shipping, tax, and discounts (if enabled) are applied on the hosted checkout page.",
   });
 }

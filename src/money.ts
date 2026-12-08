@@ -67,23 +67,25 @@ export function toMajorUnits(minor: number, currency: string): number {
 }
 
 // `new Intl.NumberFormat` is expensive to construct, so cache one formatter per
-// currency and reuse it (a product listing calls this once per item).
+// locale + currency and reuse it (a product listing calls this once per item).
 const priceFormatters = new Map<string, Intl.NumberFormat>();
 
 /**
- * Format minor units for display, in an EXPLICIT currency.
+ * Format minor units for display, in an EXPLICIT currency and (optionally) an
+ * Intl locale tag; the default keeps the original en-US output.
  *
  * The currency is required on purpose. `config.formatPrice` defaults it to the
  * store's configured currency, which reads deployment vars — harmless in a
  * route, but it makes any caller binding-aware. Presentation builders take the
  * currency from their caller instead, so they stay pure and unit-testable.
  */
-export function formatMoney(cents: number, currency: string): string {
+export function formatMoney(cents: number, currency: string, intl = 'en-US'): string {
   const code = currency.toUpperCase();
-  let formatter = priceFormatters.get(code);
+  const cacheKey = `${intl}|${code}`;
+  let formatter = priceFormatters.get(cacheKey);
   if (!formatter) {
-    formatter = new Intl.NumberFormat('en-US', { style: 'currency', currency: code });
-    priceFormatters.set(code, formatter);
+    formatter = new Intl.NumberFormat(intl, { style: 'currency', currency: code });
+    priceFormatters.set(cacheKey, formatter);
   }
   return formatter.format(toMajorUnits(cents, currency));
 }

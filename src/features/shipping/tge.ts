@@ -12,7 +12,8 @@
  * Docs: https://services3.transglobalexpress.co.uk/Documentation/
  */
 
-import type { CustomsDeclaration } from './customs.ts';
+import { enI18n, type I18n } from "../../i18n/core.ts";
+import type { CustomsDeclaration } from "./customs.ts";
 import {
   defaultCarrierCodeFor,
   distanceUnitFor,
@@ -25,15 +26,19 @@ import {
   type PurchasedLabel,
   type ReconcileOutcome,
   type ShipFrom,
-} from './labelProvider.ts';
-import type { WeightUnit } from './weight.ts';
+} from "./labelProvider.ts";
+import type { WeightUnit } from "./weight.ts";
 
-const LIVE_QUOTE = 'https://services3.transglobalexpress.co.uk/Quote/V2/GetQuote';
-const LIVE_BOOK = 'https://services3.transglobalexpress.co.uk/Book/V2/BookShipment';
-const STAGING_QUOTE = 'https://staging2.services3.transglobalexpress.co.uk/Quote/V2/GetQuote';
-const STAGING_BOOK = 'https://staging2.services3.transglobalexpress.co.uk/Book/V2/BookShipment';
+const LIVE_QUOTE =
+  "https://services3.transglobalexpress.co.uk/Quote/V2/GetQuote";
+const LIVE_BOOK =
+  "https://services3.transglobalexpress.co.uk/Book/V2/BookShipment";
+const STAGING_QUOTE =
+  "https://staging2.services3.transglobalexpress.co.uk/Quote/V2/GetQuote";
+const STAGING_BOOK =
+  "https://staging2.services3.transglobalexpress.co.uk/Book/V2/BookShipment";
 
-export type TgeEnvironment = 'live' | 'staging';
+export type TgeEnvironment = "live" | "staging";
 
 export interface TgeCredentials {
   apiKey: string;
@@ -83,7 +88,7 @@ interface TgeBookResponse {
 }
 
 function endpoints(env: TgeEnvironment): { quote: string; book: string } {
-  return env === 'staging'
+  return env === "staging"
     ? { quote: STAGING_QUOTE, book: STAGING_BOOK }
     : { quote: LIVE_QUOTE, book: LIVE_BOOK };
 }
@@ -92,7 +97,7 @@ function notifyText(notes: TgeNotification[] | undefined): string {
   return (notes ?? [])
     .map((n) => n.Message)
     .filter((m): m is string => !!m && m.trim().length > 0)
-    .join(' ');
+    .join(" ");
 }
 
 function gramsToKg(grams: number): number {
@@ -100,16 +105,19 @@ function gramsToKg(grams: number): number {
 }
 
 function toCm(value: number, weightUnit: WeightUnit): number {
-  const n = distanceUnitFor(weightUnit) === 'in' ? value * 2.54 : value;
+  const n = distanceUnitFor(weightUnit) === "in" ? value * 2.54 : value;
   return Math.round(n * 100) / 100;
 }
 
 /** Split "Ada Lovelace" → forename/surname; single token gets Surname "-". */
-export function splitPersonName(full: string): { forename: string; surname: string } {
+export function splitPersonName(full: string): {
+  forename: string;
+  surname: string;
+} {
   const parts = full.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return { forename: 'Store', surname: '-' };
-  if (parts.length === 1) return { forename: parts[0]!, surname: '-' };
-  return { forename: parts[0]!, surname: parts.slice(1).join(' ') };
+  if (parts.length === 0) return { forename: "Store", surname: "-" };
+  if (parts.length === 1) return { forename: parts[0]!, surname: "-" };
+  return { forename: parts[0]!, surname: parts.slice(1).join(" ") };
 }
 
 function tgeAddress(
@@ -141,7 +149,9 @@ function tgeAddress(
 }
 
 /** Pure: map shared customs lines onto TGE CommodityDetails (kg + major value). */
-export function tgeCommodityDetails(customs: CustomsDeclaration): Record<string, unknown>[] {
+export function tgeCommodityDetails(
+  customs: CustomsDeclaration,
+): Record<string, unknown>[] {
   return customs.items.map((line) => ({
     CommodityCode: line.hsCode,
     CommodityDescription: line.description,
@@ -163,8 +173,8 @@ export function buildTgeQuotePayload(
   orderPublicId?: string | null,
   customs?: CustomsDeclaration,
 ): Record<string, unknown> {
-  const email = (from.email ?? '').trim();
-  const phone = (from.phone ?? '').trim();
+  const email = (from.email ?? "").trim();
+  const phone = (from.phone ?? "").trim();
   const toEmail = (to.email ?? email).trim() || email;
   // Delivery phone is mandatory for TGE; reuse ship-from when the order has none.
   const toPhone = phone;
@@ -187,9 +197,11 @@ export function buildTgeQuotePayload(
   return {
     Shipment: {
       Consignment: {
-        ItemType: 'Parcel',
+        ItemType: "Parcel",
         ItemsAreStackable: true,
-        ConsignmentSummary: orderPublicId ? `Order ${orderPublicId}` : 'Merchandise',
+        ConsignmentSummary: orderPublicId
+          ? `Order ${orderPublicId}`
+          : "Merchandise",
         ConsignmentValue: consignmentValueMajor,
         ConsignmentCurrency: { CurrencyCode: currency.toUpperCase() },
         Packages: [
@@ -223,21 +235,23 @@ export function buildTgeQuotePayload(
 }
 
 /** Pure: map TGE service rows onto LabelRate (GBP gross, no collection). */
-export function parseTgeRates(services: TgeServiceResult[] | undefined): LabelRate[] {
+export function parseTgeRates(
+  services: TgeServiceResult[] | undefined,
+): LabelRate[] {
   return (services ?? [])
     .flatMap((s) => {
       if (s.ServiceID == null) return [];
       const gross = s.TotalCost?.TotalCostGrossWithoutCollection;
       const cents = Math.round(Number(gross) * 100);
       if (!Number.isFinite(cents) || cents < 0) return [];
-      const daysMatch = String(s.TransitTimeEstimate ?? '').match(/(\d+)/);
+      const daysMatch = String(s.TransitTimeEstimate ?? "").match(/(\d+)/);
       return [
         {
           rateId: String(s.ServiceID),
-          provider: s.CarrierName ?? 'Transglobal',
+          provider: s.CarrierName ?? "Transglobal",
           service: s.ServiceName ?? `Service ${s.ServiceID}`,
           amountCents: cents,
-          currency: 'GBP',
+          currency: "GBP",
           estimatedDays: daysMatch ? Number(daysMatch[1]) : null,
         },
       ];
@@ -246,20 +260,23 @@ export function parseTgeRates(services: TgeServiceResult[] | undefined): LabelRa
 }
 
 /** Embed QuoteID + rates so getRates works without a TGE re-fetch API. */
-export function encodeTgeShipmentId(quoteId: number, rates: LabelRate[]): string {
+export function encodeTgeShipmentId(
+  quoteId: number,
+  rates: LabelRate[],
+): string {
   const json = JSON.stringify({ q: quoteId, r: rates });
   const bytes = new TextEncoder().encode(json);
-  let bin = '';
+  let bin = "";
   for (const b of bytes) bin += String.fromCharCode(b);
-  return `tge:${btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`;
+  return `tge:${btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}`;
 }
 
 export function decodeTgeShipmentId(
   shipmentId: string,
 ): { quoteId: number; rates: LabelRate[] } | null {
-  if (!shipmentId.startsWith('tge:')) return null;
-  const b64 = shipmentId.slice(4).replace(/-/g, '+').replace(/_/g, '/');
-  const pad = b64.length % 4 === 0 ? '' : '='.repeat(4 - (b64.length % 4));
+  if (!shipmentId.startsWith("tge:")) return null;
+  const b64 = shipmentId.slice(4).replace(/-/g, "+").replace(/_/g, "/");
+  const pad = b64.length % 4 === 0 ? "" : "=".repeat(4 - (b64.length % 4));
   try {
     const bin = atob(b64 + pad);
     const bytes = new Uint8Array(bin.length);
@@ -268,7 +285,7 @@ export function decodeTgeShipmentId(
       q?: number;
       r?: LabelRate[];
     };
-    if (typeof parsed.q !== 'number' || !Array.isArray(parsed.r)) return null;
+    if (typeof parsed.q !== "number" || !Array.isArray(parsed.r)) return null;
     return { quoteId: parsed.q, rates: parsed.r };
   } catch {
     return null;
@@ -278,11 +295,11 @@ export function decodeTgeShipmentId(
 export function pickTgeLabel(labels: TgeLabel[] | undefined): TgeLabel | null {
   const list = labels ?? [];
   if (list.length === 0) return null;
-  const primary = list.filter((l) => l.LabelRole === 'Primary');
+  const primary = list.filter((l) => l.LabelRole === "Primary");
   const pool = primary.length > 0 ? primary : list;
   return (
-    pool.find((l) => l.LabelSize === 'Thermal') ??
-    pool.find((l) => l.LabelSize === 'A4') ??
+    pool.find((l) => l.LabelSize === "Thermal") ??
+    pool.find((l) => l.LabelSize === "A4") ??
     pool[0] ??
     null
   );
@@ -300,19 +317,27 @@ async function tgePost(
   url: string,
   credentials: TgeCredentials,
   body: Record<string, unknown>,
+  i18n: I18n = enI18n,
 ): Promise<LabelResult<unknown>> {
   let res: Response;
   try {
     res = await fetch(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      method: "POST",
+      headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        Credentials: { APIKey: credentials.apiKey, Password: credentials.password },
+        Credentials: {
+          APIKey: credentials.apiKey,
+          Password: credentials.password,
+        },
         ...body,
       }),
     });
   } catch {
-    return { ok: false, error: 'Transglobal Express is unreachable right now.', uncertain: true };
+    return {
+      ok: false,
+      error: i18n.t("adminOrders.labels.tgeUnreachable"),
+      uncertain: true,
+    };
   }
   let json: unknown;
   try {
@@ -320,14 +345,16 @@ async function tgePost(
   } catch {
     return {
       ok: false,
-      error: `Transglobal Express answered ${res.status} with an unreadable body.`,
+      error: i18n.t("adminOrders.labels.tgeUnreadable", { status: res.status }),
       uncertain: res.ok || res.status >= 500,
     };
   }
   if (!res.ok) {
     return {
       ok: false,
-      error: notifyText((json as TgeQuoteResponse).Notifications) || `Transglobal Express answered ${res.status}.`,
+      error:
+        notifyText((json as TgeQuoteResponse).Notifications) ||
+        i18n.t("adminOrders.labels.tgeAnswered", { status: res.status }),
       uncertain: res.status >= 500,
     };
   }
@@ -337,28 +364,28 @@ async function tgePost(
 export async function fetchTgeRates(
   credentials: TgeCredentials,
   input: LabelQuoteInput,
+  i18n: I18n = enI18n,
 ): Promise<LabelResult<{ shipmentId: string; rates: LabelRate[] }>> {
-  const email = (input.from.email ?? '').trim();
-  const phone = (input.from.phone ?? '').trim();
+  const email = (input.from.email ?? "").trim();
+  const phone = (input.from.phone ?? "").trim();
   if (!email || !phone) {
     return {
       ok: false,
-      error: 'Transglobal Express needs a ship-from email and phone number — add them on the label form.',
+      error: i18n.t("adminOrders.labels.tgeContact"),
     };
   }
   const value = input.consignmentValueMajor;
   if (value == null || !Number.isFinite(value) || value <= 0) {
-    return { ok: false, error: 'Transglobal Express needs a positive consignment value for the quote.' };
+    return { ok: false, error: i18n.t("adminOrders.labels.tgeConsignment") };
   }
-  const env = credentials.environment ?? 'live';
+  const env = credentials.environment ?? "live";
   if (
     input.from.country.toUpperCase() !== input.to.country.toUpperCase() &&
     (!input.customs || input.customs.items.length === 0)
   ) {
     return {
       ok: false,
-      error:
-        'International Transglobal quotes need a customs declaration — set HS code and country of origin on each product.',
+      error: i18n.t("adminOrders.labels.tgeCustoms"),
     };
   }
   const result = await tgePost(
@@ -370,17 +397,22 @@ export async function fetchTgeRates(
       input.parcel,
       input.weightUnit,
       value,
-      input.currency ?? 'GBP',
+      input.currency ?? "GBP",
       input.orderPublicId,
       input.customs,
     ),
+    i18n,
   );
   if (!result.ok) return result;
   const quote = result.value as TgeQuoteResponse;
-  if (quote.Status !== 'SUCCESS' && quote.Status !== 'PARTIAL') {
+  if (quote.Status !== "SUCCESS" && quote.Status !== "PARTIAL") {
     return {
       ok: false,
-      error: notifyText(quote.Notifications) || `Transglobal Express quote status: ${quote.Status ?? 'unknown'}.`,
+      error:
+        notifyText(quote.Notifications) ||
+        i18n.t("adminOrders.labels.tgeQuoteStatus", {
+          status: quote.Status ?? "unknown",
+        }),
     };
   }
   if (!quote.QuoteID || quote.QuoteID <= 0) {
@@ -388,14 +420,16 @@ export async function fetchTgeRates(
       ok: false,
       error:
         notifyText(quote.Notifications) ||
-        'Transglobal Express returned no bookable quote id — try again or check the addresses.',
+        i18n.t("adminOrders.labels.tgeQuoteId"),
     };
   }
   const rates = parseTgeRates(quote.ServiceResults);
   if (rates.length === 0) {
     return {
       ok: false,
-      error: notifyText(quote.Notifications) || 'No Transglobal Express service offered a rate for this parcel.',
+      error:
+        notifyText(quote.Notifications) ||
+        i18n.t("adminOrders.labels.tgeNoService"),
     };
   }
   return {
@@ -404,13 +438,19 @@ export async function fetchTgeRates(
   };
 }
 
-export function getTgeShipmentRates(shipmentId: string): LabelResult<LabelRate[]> {
+export function getTgeShipmentRates(
+  shipmentId: string,
+  i18n: I18n = enI18n,
+): LabelResult<LabelRate[]> {
   const decoded = decodeTgeShipmentId(shipmentId);
   if (!decoded) {
-    return { ok: false, error: 'That Transglobal quote is not readable — fetch rates again.' };
+    return {
+      ok: false,
+      error: i18n.t("adminOrders.labels.tgeQuoteUnreadable"),
+    };
   }
   if (decoded.rates.length === 0) {
-    return { ok: false, error: 'That rate list has expired. Fetch rates again.' };
+    return { ok: false, error: i18n.t("adminOrders.labels.ratesExpired") };
   }
   return { ok: true, value: decoded.rates };
 }
@@ -420,46 +460,55 @@ export async function purchaseTgeLabel(
   shipmentId: string,
   rate: LabelRate,
   orderPublicId?: string | null,
+  i18n: I18n = enI18n,
 ): Promise<LabelResult<PurchasedLabel>> {
   const decoded = decodeTgeShipmentId(shipmentId);
   if (!decoded) {
-    return { ok: false, error: 'That Transglobal quote is not readable — fetch rates again.' };
+    return {
+      ok: false,
+      error: i18n.t("adminOrders.labels.tgeQuoteUnreadable"),
+    };
   }
   const serviceId = Number(rate.rateId);
   if (!Number.isFinite(serviceId)) {
-    return { ok: false, error: 'Invalid Transglobal service id.' };
+    return { ok: false, error: i18n.t("adminOrders.labels.tgeServiceId") };
   }
-  const env = credentials.environment ?? 'live';
-  const result = await tgePost(endpoints(env).book, credentials, {
-    QuoteSelection: { QuoteID: decoded.quoteId },
-    BookDetails: {
-      ServiceID: serviceId,
-      ...(orderPublicId && { YourReference: orderPublicId }),
-      SignatureRequired: false,
+  const env = credentials.environment ?? "live";
+  const result = await tgePost(
+    endpoints(env).book,
+    credentials,
+    {
+      QuoteSelection: { QuoteID: decoded.quoteId },
+      BookDetails: {
+        ServiceID: serviceId,
+        ...(orderPublicId && { YourReference: orderPublicId }),
+        SignatureRequired: false,
+      },
     },
-  });
+    i18n,
+  );
   if (!result.ok) return result;
   const book = result.value as TgeBookResponse;
-  if (book.Status !== 'SUCCESS' && book.Status !== 'PARTIAL') {
-    const definite = book.Status === 'FAIL' || book.Status === 'ERROR';
+  if (book.Status !== "SUCCESS" && book.Status !== "PARTIAL") {
+    const definite = book.Status === "FAIL" || book.Status === "ERROR";
     return {
       ok: false,
-      error: notifyText(book.Notifications) || 'Transglobal Express could not book that shipment.',
+      error:
+        notifyText(book.Notifications) ||
+        i18n.t("adminOrders.labels.tgeBookFailed"),
       uncertain: !definite,
     };
   }
   const label = pickTgeLabel(book.Labels);
   const labelUrl = label ? labelUrlFromTge(label) : null;
   const tracking =
-    label?.AirWaybillReference?.trim() ||
-    book.OrderReference?.trim() ||
-    null;
+    label?.AirWaybillReference?.trim() || book.OrderReference?.trim() || null;
   if (!book.OrderReference || !tracking || !labelUrl) {
     return {
       ok: false,
       error:
         notifyText(book.Notifications) ||
-        'Transglobal Express booked the shipment but returned an incomplete label — check the TGE dashboard.',
+        i18n.t("adminOrders.labels.tgeIncomplete"),
       uncertain: true,
     };
   }
@@ -478,29 +527,41 @@ export async function purchaseTgeLabel(
 export async function findTgeTransactionForRate(
   _rateId: string,
   _provider: string,
+  i18n: I18n = enI18n,
 ): Promise<LabelResult<ReconcileOutcome>> {
   return {
     ok: false,
-    error:
-      'Transglobal Express has no order-lookup API for reconciliation. Check the TGE dashboard for a booking with your order reference, then force-discard only if nothing was booked.',
+    error: i18n.t("adminOrders.labels.tgeReconcileUnsupported"),
   };
 }
 
-export function createTgeLabelProvider(credentials: TgeCredentials): LabelProvider {
+export function createTgeLabelProvider(
+  credentials: TgeCredentials,
+): LabelProvider {
   return {
-    id: 'tge',
-    fetchRates: (input) => fetchTgeRates(credentials, input),
-    getRates: async (shipmentId) => getTgeShipmentRates(shipmentId),
-    purchase: (rate, orderPublicId, shipmentId) => {
+    id: "tge",
+    fetchRates: (input, i18n?: I18n) => fetchTgeRates(credentials, input, i18n),
+    getRates: async (shipmentId, i18n?: I18n) =>
+      getTgeShipmentRates(shipmentId, i18n),
+    purchase: (rate, orderPublicId, shipmentId, i18n?: I18n) => {
       if (!shipmentId) {
         return Promise.resolve({
           ok: false as const,
-          error: 'Missing Transglobal quote id — fetch rates again.',
+          error:
+            i18n?.t("adminOrders.labels.ratesExpired") ??
+            "That rate list has expired. Fetch rates again.",
         });
       }
-      return purchaseTgeLabel(credentials, shipmentId, rate, orderPublicId);
+      return purchaseTgeLabel(
+        credentials,
+        shipmentId,
+        rate,
+        orderPublicId,
+        i18n,
+      );
     },
-    findTransactionForRate: (rateId, provider) => findTgeTransactionForRate(rateId, provider),
+    findTransactionForRate: (rateId, provider, i18n?: I18n) =>
+      findTgeTransactionForRate(rateId, provider, i18n),
     carrierCodeFor: defaultCarrierCodeFor,
   };
 }

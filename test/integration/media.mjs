@@ -15,6 +15,7 @@ import {
   pageMediaClaimStatements,
 } from '../../src/features/media/db.ts';
 import { mediaUsage, mediaUsageForIds, isUnused } from '../../src/features/media/usage.ts';
+import { attachError } from '../../src/features/media/text.ts';
 import { uploadMedia } from '../../src/features/media/upload.ts';
 import { savePageBody } from '../../src/features/pages/save.ts';
 import { resolveHomePath, homeTargetIsValid } from '../../src/features/settings/home.ts';
@@ -319,7 +320,7 @@ try {
     assert.equal(await deleteMediaRecord(db, m.id), 'media/vanishing.png');
     const result = await attachMediaToProduct(db, 903, m.id);
     assert.equal(result.ok, false);
-    assert.match(result.error, /no longer in the media library/);
+    assert.match(attachError(result.reason), /no longer in the media library/);
     const rows = await db
       .prepare('SELECT COUNT(*) c FROM product_images WHERE product_id = 903')
       .first();
@@ -332,7 +333,7 @@ try {
     assert.equal((await attachMediaToProduct(db, 904, m.id)).ok, true);
     const second = await attachMediaToProduct(db, 904, m.id);
     assert.equal(second.ok, false);
-    assert.match(second.error, /already in this product/);
+    assert.match(attachError(second.reason), /already in this product/);
   });
 
   await check('attaching appends at the next gallery position', async () => {

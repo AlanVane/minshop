@@ -1,17 +1,22 @@
-import type { D1Database } from '@cloudflare/workers-types';
-import { listProducts, countProducts } from '../products/db';
-import { listCategories, childrenOf } from '../categories/db';
-import { orderByClause, parseStoreSortQuery, STORE_SORTS } from '../products/sort';
-import { MAX_PUBLIC_PAGE, paginate, queryHref } from '../../pagination';
-import { addCacheTags, productCacheTags } from '../cache/tags';
-import type { ImageDelivery } from '../products/image';
-import { buildProductCard } from './productCard';
+import type { D1Database } from "@cloudflare/workers-types";
+import { listProducts, countProducts } from "../products/db";
+import { listCategories, childrenOf } from "../categories/db";
+import {
+  orderByClause,
+  parseStoreSortQuery,
+  storeSorts,
+} from "../products/sort";
+import { MAX_PUBLIC_PAGE, paginate, queryHref } from "../../pagination";
+import { addCacheTags, productCacheTags } from "../cache/tags";
+import type { ImageDelivery } from "../products/image";
+import { enI18n, type I18n } from "../../i18n/core.ts";
+import { buildProductCard } from "./productCard";
 import type {
   CatalogPageModel,
   StorefrontPaginationItem,
   StorefrontPaginationModel,
   StorefrontSortModel,
-} from './models';
+} from "./models";
 
 /**
  * The catalog loader.
@@ -25,7 +30,7 @@ import type {
 const PAGE_SIZE = 24;
 
 /** Matches the card slot in the default three-column grid. */
-const CARD_SIZES = '(min-width: 1024px) 352px, calc(50vw - 36px)';
+const CARD_SIZES = "(min-width: 1024px) 352px, calc(50vw - 36px)";
 
 /**
  * Sort links deliberately drop `page`: changing the ordering while holding page
@@ -37,13 +42,18 @@ const CARD_SIZES = '(min-width: 1024px) 352px, calc(50vw - 36px)';
  * path renders the same list, which is a duplicate-URL question worth revisiting
  * separately rather than changing inside an extraction.
  */
-export function buildSortModel(base: string, sort: string, dir: 'asc' | 'desc'): StorefrontSortModel {
+export function buildSortModel(
+  base: string,
+  sort: string,
+  dir: "asc" | "desc",
+  i18n: I18n = enI18n,
+): StorefrontSortModel {
   return {
-    options: STORE_SORTS.map((option) => {
+    options: storeSorts(i18n).map((option) => {
       const current = sort === option.sort;
       // Re-clicking the active field flips it; an inactive field applies its own
       // natural direction (price ascending, newest descending).
-      const nextDir = current ? (dir === 'asc' ? 'desc' : 'asc') : option.dir;
+      const nextDir = current ? (dir === "asc" ? "desc" : "asc") : option.dir;
       return {
         label: option.label,
         href: queryHref(base, { sort: option.sort, dir: nextDir }),
@@ -57,7 +67,9 @@ export function buildSortModel(base: string, sort: string, dir: 'asc' | 'desc'):
 /** Compact page list with gaps, e.g. 1 … 4 5 6 … 20. */
 function windowed(current: number, total: number): (number | null)[] {
   const keep = new Set<number>([1, total, current, current - 1, current + 1]);
-  const pages = [...keep].filter((p) => p >= 1 && p <= total).sort((a, b) => a - b);
+  const pages = [...keep]
+    .filter((p) => p >= 1 && p <= total)
+    .sort((a, b) => a - b);
   const out: (number | null)[] = [];
   let previous = 0;
   for (const page of pages) {
@@ -73,14 +85,14 @@ export function buildPaginationModel(
   page: number,
   totalPages: number,
   sort: string,
-  dir: 'asc' | 'desc',
+  dir: "asc" | "desc",
 ): StorefrontPaginationModel {
   // Defaults are omitted from the query so page 1 of the default sort is the
   // bare path — the same URL the canonical points at.
   const hrefFor = (target: number) =>
     queryHref(base, {
-      sort: sort === 'newest' ? undefined : sort,
-      dir: dir === 'desc' ? undefined : dir,
+      sort: sort === "newest" ? undefined : sort,
+      dir: dir === "desc" ? undefined : dir,
       page: target > 1 ? target : undefined,
     });
 
@@ -117,6 +129,8 @@ export interface CatalogPageOptions {
   heading: string;
   /** Omit members-only products (selective access, anonymous visitors). */
   publicOnly?: boolean;
+  /** The request's translator, for the sort labels. English when omitted. */
+  i18n?: I18n;
 }
 
 export async function loadCatalogPage(
@@ -124,8 +138,8 @@ export async function loadCatalogPage(
   options: CatalogPageOptions,
 ): Promise<CatalogPageModel> {
   const { sort, dir } = parseStoreSortQuery(
-    options.searchParams.get('sort'),
-    options.searchParams.get('dir'),
+    options.searchParams.get("sort"),
+    options.searchParams.get("dir"),
   );
   const order = orderByClause(sort, dir);
   const listOpts = { publicOnly: !!options.publicOnly };
@@ -153,20 +167,21 @@ export async function loadCatalogPage(
     categories: childrenOf(categories, null)
       .filter((category) => !options.publicOnly || category.members_only !== 1)
       .map((category) => ({
-      text: category.name,
-      href: `/categories/${category.slug}`,
-    })),
+        text: category.name,
+        href: `/categories/${category.slug}`,
+      })),
     products: products.map((product, index) =>
       buildProductCard(product, {
         baseUrl: options.imageBaseUrl,
         delivery: options.delivery,
         currency: options.currency,
+        intl: options.i18n?.intl,
         sizes: CARD_SIZES,
         // Only the first card is the page's likely LCP image.
         priority: index === 0,
       }),
     ),
-    sort: buildSortModel(options.base, sort, dir),
+    sort: buildSortModel(options.base, sort, dir, options.i18n),
     pagination: buildPaginationModel(options.base, page, totalPages, sort, dir),
   };
 }

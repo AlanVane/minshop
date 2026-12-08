@@ -490,7 +490,7 @@ await check('a refunded-at-Shippo attempt reopens only after recording the audit
   const row = await getLabelRecord(db, 1);
   assert.equal(row.status, 'failed', 'refunded attempt reopens quoting');
   assert.equal(row.transaction_id, 'txn_refunded', 'original transaction is on record');
-  assert.match(row.error, /refunded at Shippo/);
+  assert.match(row.error, /refunded at the label provider/);
   assert.equal(await recordQuote(db, 1, 'shp_b'), true);
   assert.equal(await discardLabelAttempt(db, 1), true, 'discard removes only the active replacement quote');
   assert.equal((await listLabelAttempts(db, 1))[0]?.transaction_id, 'txn_refunded');

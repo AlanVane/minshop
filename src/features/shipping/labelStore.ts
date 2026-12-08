@@ -358,7 +358,7 @@ export async function recordRefundedAttempt(
         `UPDATE shipping_labels
             SET status = 'failed', transaction_id = ?2, provider = ?3, service = ?4,
                 amount_cents = ?5, tracking_number = ?6, label_url = ?7,
-                error = 'Purchased then refunded at Shippo (transaction ' || ?2 || ').',
+                error = 'Purchased then refunded at the label provider (transaction ' || ?2 || ').',
                 updated_at = datetime('now')
           WHERE order_id = ?1 AND status IN ('purchasing', 'uncertain') AND claim_token = ?8`,
       )

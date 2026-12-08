@@ -5,29 +5,30 @@
  * updated by Royal Mail. We poll GET /orders/{id} from Admin and the cron.
  */
 
-import type { D1Database } from '@cloudflare/workers-types';
-import { deliverOrderNotifications } from '../email/outbox.ts';
-import { queueNotification } from '../email/outboxStore.ts';
-import { shouldSendCustomerOrderEmail } from '../email/orderPolicy.ts';
-import { getEmailProvider } from '../email';
-import {
-  fulfillOrder,
-  getOrder,
-  type Order,
-} from '../orders/db.ts';
-import { getStoreSettings } from '../settings/db.ts';
+import type { D1Database } from "@cloudflare/workers-types";
+import { enI18n, type I18n } from "../../i18n/core.ts";
+import { deliverOrderNotifications } from "../email/outbox.ts";
+import { queueNotification } from "../email/outboxStore.ts";
+import { shouldSendCustomerOrderEmail } from "../email/orderPolicy.ts";
+import { getEmailProvider } from "../email";
+import { fulfillOrder, getOrder, type Order } from "../orders/db.ts";
+import { getStoreSettings } from "../settings/db.ts";
 import {
   clickDropLooksDespatched,
   fetchClickDropOrder,
   type ClickDropRemoteStatus,
-} from './clickDrop.ts';
+} from "./clickDrop.ts";
 
 export type ClickDropSyncOutcome =
-  | { status: 'fulfilled'; trackingNumber: string | null; remote: ClickDropRemoteStatus }
-  | { status: 'pending'; remote: ClickDropRemoteStatus }
-  | { status: 'already_fulfilled' }
-  | { status: 'skipped'; reason: string }
-  | { status: 'error'; error: string; uncertain?: boolean };
+  | {
+      status: "fulfilled";
+      trackingNumber: string | null;
+      remote: ClickDropRemoteStatus;
+    }
+  | { status: "pending"; remote: ClickDropRemoteStatus }
+  | { status: "already_fulfilled" }
+  | { status: "skipped"; reason: string }
+  | { status: "error"; error: string; uncertain?: boolean };
 
 /** Paid, unfulfilled shop orders that were pushed to Click & Drop. */
 export async function listOrdersAwaitingClickDropSync(
@@ -56,43 +57,57 @@ export async function syncOneClickDropOrder(
   db: D1Database,
   apiKey: string,
   order: Order,
-  opts?: { origin?: string | null },
+  opts?: { origin?: string | null; i18n?: I18n },
 ): Promise<ClickDropSyncOutcome> {
-  if (order.fulfillment_status === 'fulfilled') {
-    return { status: 'already_fulfilled' };
+  const i18n = opts?.i18n ?? enI18n;
+  if (order.fulfillment_status === "fulfilled") {
+    return { status: "already_fulfilled" };
   }
   if (order.click_drop_order_id == null) {
-    return { status: 'skipped', reason: 'Order has not been pushed to Click & Drop.' };
-  }
-  if (order.status !== 'paid') {
-    return { status: 'skipped', reason: 'Order is not paid.' };
-  }
-
-  const remote = await fetchClickDropOrder(apiKey, order.click_drop_order_id);
-  if (!remote.ok) {
-    return { status: 'error', error: remote.error, uncertain: remote.uncertain };
-  }
-
-  if (!clickDropLooksDespatched(remote.value)) {
-    return { status: 'pending', remote: remote.value };
-  }
-
-  const tracking = remote.value.trackingNumber;
-  const fulfilled = await fulfillOrder(db, order.id, 'royal_mail', tracking);
-  if (!fulfilled) {
-    // Race with a label purchase or concurrent sync.
-    const again = await getOrder(db, order.id);
-    if (again?.fulfillment_status === 'fulfilled') {
-      return { status: 'already_fulfilled' };
-    }
     return {
-      status: 'error',
-      error:
-        'Could not mark the order fulfilled — a label purchase may be in progress. Try again shortly.',
+      status: "skipped",
+      reason: i18n.t("adminOrders.clickDrop.skippedNotPushed"),
+    };
+  }
+  if (order.status !== "paid") {
+    return {
+      status: "skipped",
+      reason: i18n.t("adminOrders.clickDrop.skippedNotPaid"),
     };
   }
 
-  await queueNotification(db, order.id, 'order-shipped');
+  const remote = await fetchClickDropOrder(
+    apiKey,
+    order.click_drop_order_id,
+    i18n,
+  );
+  if (!remote.ok) {
+    return {
+      status: "error",
+      error: remote.error,
+      uncertain: remote.uncertain,
+    };
+  }
+
+  if (!clickDropLooksDespatched(remote.value)) {
+    return { status: "pending", remote: remote.value };
+  }
+
+  const tracking = remote.value.trackingNumber;
+  const fulfilled = await fulfillOrder(db, order.id, "royal_mail", tracking);
+  if (!fulfilled) {
+    // Race with a label purchase or concurrent sync.
+    const again = await getOrder(db, order.id);
+    if (again?.fulfillment_status === "fulfilled") {
+      return { status: "already_fulfilled" };
+    }
+    return {
+      status: "error",
+      error: i18n.t("adminOrders.clickDrop.fulfillRace"),
+    };
+  }
+
+  await queueNotification(db, order.id, "order-shipped");
   const origin = opts?.origin?.trim() || null;
   if (origin) {
     try {
@@ -106,11 +121,18 @@ export async function syncOneClickDropOrder(
         await deliverOrderNotifications(db, order.id, origin, settings);
       }
     } catch (err) {
-      console.error('Click & Drop sync: shipped-notification delivery failed:', err);
+      console.error(
+        "Click & Drop sync: shipped-notification delivery failed:",
+        err,
+      );
     }
   }
 
-  return { status: 'fulfilled', trackingNumber: tracking, remote: remote.value };
+  return {
+    status: "fulfilled",
+    trackingNumber: tracking,
+    remote: remote.value,
+  };
 }
 
 export interface ClickDropSweepResult {
@@ -127,14 +149,24 @@ export async function syncPendingClickDropOrders(
   opts?: { limit?: number; origin?: string | null },
 ): Promise<ClickDropSweepResult> {
   const orders = await listOrdersAwaitingClickDropSync(db, opts?.limit ?? 25);
-  const result: ClickDropSweepResult = { checked: 0, fulfilled: 0, pending: 0, errors: 0 };
+  const result: ClickDropSweepResult = {
+    checked: 0,
+    fulfilled: 0,
+    pending: 0,
+    errors: 0,
+  };
   for (const order of orders) {
     result.checked += 1;
-    const outcome = await syncOneClickDropOrder(db, apiKey, order, { origin: opts?.origin });
-    if (outcome.status === 'fulfilled') result.fulfilled += 1;
-    else if (outcome.status === 'pending' || outcome.status === 'already_fulfilled') {
-      if (outcome.status === 'pending') result.pending += 1;
-    } else if (outcome.status === 'error') result.errors += 1;
+    const outcome = await syncOneClickDropOrder(db, apiKey, order, {
+      origin: opts?.origin,
+    });
+    if (outcome.status === "fulfilled") result.fulfilled += 1;
+    else if (
+      outcome.status === "pending" ||
+      outcome.status === "already_fulfilled"
+    ) {
+      if (outcome.status === "pending") result.pending += 1;
+    } else if (outcome.status === "error") result.errors += 1;
   }
   return result;
 }

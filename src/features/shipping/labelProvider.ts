@@ -7,8 +7,9 @@
  * routes and labelStore stay provider-agnostic.
  */
 
-import type { CustomsDeclaration } from './customs.ts';
-import { toGrams, type WeightParseResult, type WeightUnit } from './weight.ts';
+import { enI18n, type I18n } from "../../i18n/core.ts";
+import type { CustomsDeclaration } from "./customs.ts";
+import { toGrams, type WeightParseResult, type WeightUnit } from "./weight.ts";
 
 /** The store's return / collection address. */
 export interface ShipFrom {
@@ -65,15 +66,14 @@ export interface PurchasedLabel {
  * must park the attempt rather than retry. Definite refusals are safe to retry.
  */
 export type LabelResult<T> =
-  | { ok: true; value: T }
-  | { ok: false; error: string; uncertain?: boolean };
+  { ok: true; value: T } | { ok: false; error: string; uncertain?: boolean };
 
 /** What the provider's records say happened to an attempt we lost track of. */
 export type ReconcileOutcome =
-  | { state: 'purchased'; label: PurchasedLabel }
-  | { state: 'refunded'; label: PurchasedLabel }
-  | { state: 'pending' }
-  | { state: 'none' };
+  | { state: "purchased"; label: PurchasedLabel }
+  | { state: "refunded"; label: PurchasedLabel }
+  | { state: "pending" }
+  | { state: "none" };
 
 export interface LabelQuoteInput {
   from: ShipFrom;
@@ -101,25 +101,28 @@ export interface LabelProvider {
   readonly id: string;
   fetchRates(
     input: LabelQuoteInput,
+    i18n?: I18n,
   ): Promise<LabelResult<{ shipmentId: string; rates: LabelRate[] }>>;
-  getRates(shipmentId: string): Promise<LabelResult<LabelRate[]>>;
+  getRates(shipmentId: string, i18n?: I18n): Promise<LabelResult<LabelRate[]>>;
   purchase(
     rate: LabelRate,
     orderPublicId?: string | null,
     /** Opaque id from fetchRates — required by adapters that book from a quote (e.g. TGE). */
     shipmentId?: string,
+    i18n?: I18n,
   ): Promise<LabelResult<PurchasedLabel>>;
   findTransactionForRate(
     rateId: string,
     provider: string,
+    i18n?: I18n,
   ): Promise<LabelResult<ReconcileOutcome>>;
   /** Map a provider/carrier name onto our tracking deep-link codes. */
   carrierCodeFor(provider: string): string;
 }
 
 /** Imperial weight units come with imperial rulers. */
-export function distanceUnitFor(weightUnit: WeightUnit): 'in' | 'cm' {
-  return weightUnit === 'lb' || weightUnit === 'oz' ? 'in' : 'cm';
+export function distanceUnitFor(weightUnit: WeightUnit): "in" | "cm" {
+  return weightUnit === "lb" || weightUnit === "oz" ? "in" : "cm";
 }
 
 /** Parse a parcel dimension typed by the merchant: positive, finite, ≤ 10 m. */
@@ -137,16 +140,17 @@ export interface ParcelFormResult {
 export function parseParcelForm(
   fields: { length: string; width: string; height: string; weight: string },
   unit: WeightUnit,
+  i18n: I18n = enI18n,
 ): ParcelFormResult {
   const length = parseDimension(fields.length);
   const width = parseDimension(fields.width);
   const height = parseDimension(fields.height);
   if (length == null || width == null || height == null) {
-    return { error: 'Enter the parcel’s length, width, and height as positive numbers.' };
+    return { error: i18n.t('adminOrders.labels.parcelDimensions') };
   }
   const weight: WeightParseResult = toGrams(fields.weight, unit);
-  if (weight.status !== 'ok' || weight.grams <= 0) {
-    return { error: 'Enter the packed parcel weight as a positive number.' };
+  if (weight.status !== "ok" || weight.grams <= 0) {
+    return { error: i18n.t('adminOrders.labels.parcelWeight') };
   }
   return { parcel: { length, width, height, weightGrams: weight.grams } };
 }
@@ -154,11 +158,11 @@ export function parseParcelForm(
 /** Default carrier-code mapping for common aggregator names. */
 export function defaultCarrierCodeFor(provider: string): string {
   const p = provider.toLowerCase();
-  if (p.includes('royal mail')) return 'royal_mail';
-  if (p.includes('dpd')) return 'dpd';
-  if (p.includes('evri') || p.includes('hermes')) return 'evri';
-  for (const code of ['usps', 'ups', 'fedex', 'dhl', 'tnt']) {
+  if (p.includes("royal mail")) return "royal_mail";
+  if (p.includes("dpd")) return "dpd";
+  if (p.includes("evri") || p.includes("hermes")) return "evri";
+  for (const code of ["usps", "ups", "fedex", "dhl", "tnt"]) {
     if (p.includes(code)) return code;
   }
-  return 'other';
+  return "other";
 }

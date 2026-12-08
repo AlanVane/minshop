@@ -38,6 +38,13 @@ import {
   fulfillmentStatusLabel,
   unfulfillActionLabel,
 } from '../../../features/orders/fulfillmentLabels';
+import { orderStatusLabel } from '../../../features/orders/statusLabels';
+import type { MessageKey } from '../../../i18n';
+
+const i18n = Astro.locals.i18n;
+const { t, th, intl } = i18n;
+// Messages land inside single-quoted JS strings in inline confirm() handlers.
+const jsQuote = (s: string) => s.replace(/[\\']/g, '\\$&');
 
 // The route param is the order public ID — ord_ or a preserved legacy shape
 // (hex32/UUID). Numeric row ids are not accepted.
@@ -45,22 +52,38 @@ const publicId = parseOrderOrLegacyPublicId(Astro.params.id, 'order');
 const order = publicId ? await getOrderByPublicId(env.DB, publicId) : null;
 
 if (!order) {
-  return new Response('Not found', { status: 404 });
+  return new Response(t('adminOrders.errors.notFound'), { status: 404 });
 }
 
 // The token portion of ord_ IDs; legacy orders keep their calculated number.
 const num = orderReference(order.public_id, order.id, getConfig().orderNumber);
 // Human label for the rail the order was paid on (NULL = legacy/unknown).
-const PAYMENT_LABELS: Record<string, string> = {
-  stripe: 'Card (Stripe)',
-  lightning: 'Lightning',
-  opennode: 'Bitcoin (OpenNode)',
-  sumup: 'Card (SumUp)',
-  demo: 'Demo (no charge)',
+// Lightning is a brand name, so it is shown as-is.
+const PAYMENT_LABELS: Record<string, MessageKey> = {
+  stripe: 'adminOrders.detail.methodStripe',
+  opennode: 'adminOrders.detail.methodOpennode',
+  sumup: 'adminOrders.detail.methodSumup',
+  paypal: 'adminOrders.detail.methodPaypal',
+  demo: 'adminOrders.detail.methodDemo',
 };
 const paymentLabel = order.payment_method
-  ? (PAYMENT_LABELS[order.payment_method] ?? order.payment_method)
+  ? Object.hasOwn(PAYMENT_LABELS, order.payment_method)
+    ? t(PAYMENT_LABELS[order.payment_method])
+    : order.payment_method === 'lightning'
+      ? 'Lightning'
+      : order.payment_method
   : '—';
+// Label-attempt outcomes are stored codes; unknown ones are shown capitalised.
+const OUTCOME_LABELS: Record<string, MessageKey> = {
+  purchased: 'adminOrders.detail.outcomePurchased',
+  refunded: 'adminOrders.detail.outcomeRefunded',
+  failed: 'adminOrders.detail.outcomeFailed',
+  force_discarded: 'adminOrders.detail.outcomeForceDiscarded',
+};
+const outcomeLabel = (outcome: string) =>
+  Object.hasOwn(OUTCOME_LABELS, outcome)
+    ? t(OUTCOME_LABELS[outcome])
+    : outcome.charAt(0).toUpperCase() + outcome.slice(1);
 const timeZone = Astro.locals.settings?.timeZone ?? getConfig().timeZone;
 const items = await listOrderItemsWithImages(env.DB, order.id);
 const inventoryExceptions = await listOrderInventoryExceptions(env.DB, order.id);
@@ -101,7 +124,7 @@ const canLabel =
 let labelRates: LabelRate[] = [];
 let labelRatesError: string | null = null;
 if (canLabel && labelRecord?.status === 'quoted' && labelProvider) {
-  const rates = await labelProvider.getRates(labelRecord.shipment_id);
+  const rates = await labelProvider.getRates(labelRecord.shipment_id, i18n);
   if (rates.ok) labelRates = rates.value;
   else labelRatesError = rates.error;
 }
@@ -197,7 +220,7 @@ if (canLabel && labelInternational) {
     productsById,
     currency: order.currency,
     parcelWeightGrams: order.shipping_weight_grams ?? 500,
-  });
+  }, i18n);
   if (!built.ok) {
     customsReady = false;
     customsGaps = built.missing;
@@ -212,17 +235,17 @@ const willEmailCustomer =
   !!(await getEmailProvider(Astro.locals.settings ?? (await getStoreSettings(env.DB))));
 ---
 
-<AdminLayout title={`Order #${num}`} active="orders">
+<AdminLayout title={t('adminOrders.detail.title', { ref: num })} active="orders">
   <a
     href="/admin/orders"
     class="text-xs uppercase tracking-widest text-gray-400 hover:text-brand"
   >
-    &larr; Back to orders
+    &larr; {t('adminOrders.detail.back')}
   </a>
   {/* Refund controls all live in the Refunds panel below, so the one button
       that moves money can't sit next to bookkeeping ones that don't. */}
   <div class="mt-4 mb-8">
-    <h1 class="font-serif text-3xl tracking-tight">Order #{num}</h1>
+    <h1 class="font-serif text-3xl tracking-tight">{t('adminOrders.detail.title', { ref: num })}</h1>
   </div>
 
   {
@@ -242,15 +265,20 @@ const willEmailCustomer =
   {
     inventoryExceptions.some((entry) => !entry.resolved_at) && (
       <section class="mb-8 rounded-md border border-red-300 bg-red-50 p-4 text-sm text-red-900">
-        <h2 class="font-semibold">Inventory reconciliation required</h2>
-        <p class="mt-1">Payment arrived after the stock hold ended. The order remains paid, but these quantities could not be deducted automatically.</p>
+        <h2 class="font-semibold">{t('adminOrders.detail.inventoryTitle')}</h2>
+        <p class="mt-1">{t('adminOrders.detail.inventoryHelp')}</p>
         <div class="mt-4 space-y-3">
           {inventoryExceptions.filter((entry) => !entry.resolved_at).map((entry) => (
             <form method="post" action={`/api/admin/orders/${publicId}`} class="flex flex-wrap items-center justify-between gap-3 rounded border border-red-200 bg-white/60 p-3">
-              <span><strong>{items.find((item) => item.product_id === entry.product_id && item.variant_id === entry.variant_id)?.name ?? 'Order item'}</strong>: ordered {entry.requested_qty}, only {entry.consumed_qty} available at settlement ({entry.shortfall_qty} oversold).</span>
+              <span><Fragment set:html={th('adminOrders.detail.inventoryLine', {
+                name: items.find((item) => item.product_id === entry.product_id && item.variant_id === entry.variant_id)?.name ?? t('adminOrders.detail.inventoryItemFallback'),
+                requested: entry.requested_qty,
+                consumed: entry.consumed_qty,
+                shortfall: entry.shortfall_qty,
+              })} /></span>
               <input type="hidden" name="_action" value="resolve_inventory_exception" />
               <input type="hidden" name="exception_id" value={entry.public_id} />
-              <button class="rounded border border-red-400 px-3 py-1.5 font-medium hover:bg-red-100">Mark reconciled</button>
+              <button class="rounded border border-red-400 px-3 py-1.5 font-medium hover:bg-red-100">{t('adminOrders.detail.markReconciled')}</button>
             </form>
           ))}
         </div>
@@ -260,21 +288,21 @@ const willEmailCustomer =
 
   <dl class="mb-8 grid grid-cols-2 gap-x-8 gap-y-3 text-sm sm:max-w-lg">
     <div>
-      <dt class="text-xs uppercase tracking-widest text-gray-400">Status</dt>
-      <dd class="font-medium">{order.status}</dd>
+      <dt class="text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.status')}</dt>
+      <dd class="font-medium">{orderStatusLabel(order.status, i18n)}</dd>
     </div>
     <div>
-      <dt class="text-xs uppercase tracking-widest text-gray-400">Placed</dt>
-      <dd>{formatDate(order.created_at, undefined, timeZone)}</dd>
+      <dt class="text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.placed')}</dt>
+      <dd>{formatDate(order.created_at, undefined, timeZone, intl)}</dd>
     </div>
     <div>
-      <dt class="text-xs uppercase tracking-widest text-gray-400">Email</dt>
+      <dt class="text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.email')}</dt>
       <dd>{order.email ?? '—'}</dd>
     </div>
     <div>
-      <dt class="text-xs uppercase tracking-widest text-gray-400">Shipping</dt>
+      <dt class="text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.shipping')}</dt>
       <dd>
-        {formatPrice(order.shipping_cents, order.currency)}
+        {formatPrice(order.shipping_cents, order.currency, intl)}
         {/* The snapshot taken when this order was paid. Never recomputed from the
             catalog: a later weight or rate edit must not rewrite what was charged. */}
         {order.shipping_label && <span class="text-gray-500"> · {order.shipping_label}</span>}
@@ -288,27 +316,27 @@ const willEmailCustomer =
     {
       order.discount_cents > 0 && (
         <div>
-          <dt class="text-xs uppercase tracking-widest text-gray-400">Discount</dt>
-          <dd>&minus;{formatPrice(order.discount_cents, order.currency)}</dd>
+          <dt class="text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.discount')}</dt>
+          <dd>&minus;{formatPrice(order.discount_cents, order.currency, intl)}</dd>
         </div>
       )
     }
     {
       order.tax_cents > 0 && (
         <div>
-          <dt class="text-xs uppercase tracking-widest text-gray-400">Tax</dt>
-          <dd>{formatPrice(order.tax_cents, order.currency)}</dd>
+          <dt class="text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.tax')}</dt>
+          <dd>{formatPrice(order.tax_cents, order.currency, intl)}</dd>
         </div>
       )
     }
     <div>
-      <dt class="text-xs uppercase tracking-widest text-gray-400">Total</dt>
-      <dd class="font-medium">{formatPrice(order.amount_total_cents, order.currency)}</dd>
+      <dt class="text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.total')}</dt>
+      <dd class="font-medium">{formatPrice(order.amount_total_cents, order.currency, intl)}</dd>
     </div>
     {
       ship && (
         <div class="col-span-2">
-          <dt class="text-xs uppercase tracking-widest text-gray-400">Ship to</dt>
+          <dt class="text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.shipTo')}</dt>
           <dd class="whitespace-pre-line">
             {[
               ship.name,
@@ -324,11 +352,11 @@ const willEmailCustomer =
       )
     }
     <div>
-      <dt class="text-xs uppercase tracking-widest text-gray-400">Payment method</dt>
+      <dt class="text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.paymentMethod')}</dt>
       <dd>{paymentLabel}</dd>
     </div>
     <div class="col-span-2">
-      <dt class="text-xs uppercase tracking-widest text-gray-400">Payment reference</dt>
+      <dt class="text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.paymentReference')}</dt>
       <dd class="font-mono text-xs break-all">{order.provider_session_id ?? '—'}</dd>
     </div>
   </dl>
@@ -336,26 +364,28 @@ const willEmailCustomer =
   <RefundPanel order={order} timeZone={timeZone} />
 
   <div class="mb-8 rounded-lg border border-line p-5">
-    <h2 class="mb-3 text-xs uppercase tracking-widest text-gray-400">Fulfillment</h2>
+    <h2 class="mb-3 text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.fulfillment')}</h2>
     {
       (clickDropUrl || canPushClickDrop) && (
         <div class="mb-4 rounded-md border border-line bg-white/60 p-4 text-sm">
-          <p class="mb-2 text-xs uppercase tracking-widest text-gray-400">Royal Mail Click &amp; Drop</p>
+          <p class="mb-2 text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.clickDropTitle')}</p>
           {
             clickDropUrl ? (
               <div class="space-y-2">
                 <p>
-                  Pushed as C&amp;D order{' '}
-                  <span class="tabular-nums font-medium">{order.click_drop_order_id}</span>
+                  <Fragment
+                    set:html={th('adminOrders.detail.clickDropPushed', {
+                      id: order.click_drop_order_id ?? '',
+                    })}
+                  />
                   {order.click_drop_pushed_at && (
                     <span class="text-gray-400"> · {formatDate(order.click_drop_pushed_at, undefined, timeZone)}</span>
                   )}
-                  . Print the postage label in Click &amp; Drop
-                  {!fulfilled && '; we sync printed/despatched status automatically (about every 5 minutes) or via the button below'}
-                  .
+                  {' '}{t('adminOrders.detail.clickDropPrint')}
+                  {!fulfilled && t('adminOrders.detail.clickDropSyncNote')}
                   {' '}
                   <a href={clickDropUrl} target="_blank" rel="noopener" class="font-medium text-accent hover:underline">
-                    Open in Click &amp; Drop
+                    {t('adminOrders.detail.clickDropOpen')}
                   </a>
                 </p>
                 {
@@ -367,7 +397,7 @@ const willEmailCustomer =
                         value="click_drop_sync"
                         class="rounded-md border border-line px-3 py-1.5 text-xs font-medium uppercase tracking-wider hover:bg-paper"
                       >
-                        Sync status from Click &amp; Drop
+                        {t('adminOrders.detail.clickDropSync')}
                       </button>
                     </form>
                   )
@@ -376,8 +406,7 @@ const willEmailCustomer =
             ) : (
               <form method="POST" action={`/api/admin/orders/${order.public_id}`} class="space-y-2">
                 <p class="text-gray-600">
-                  Create this shipment in Click &amp; Drop, then open it there to buy/print the label
-                  (programmatic PDFs need an OBA account).
+                  {t('adminOrders.detail.clickDropCreate')}
                 </p>
                 <button
                   type="submit"
@@ -385,7 +414,7 @@ const willEmailCustomer =
                   value="click_drop_push"
                   class="rounded-md bg-brand px-4 py-2 text-xs font-medium uppercase tracking-wider text-white hover:bg-brand-hover"
                 >
-                  Push to Click &amp; Drop
+                  {t('adminOrders.detail.clickDropPush')}
                 </button>
               </form>
             )
@@ -396,21 +425,19 @@ const willEmailCustomer =
     {
       labelUnreconciled && labelRecord && (
         <div class="mb-4 rounded-md border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
-          <p class="mb-2 font-medium">A purchased label is not reflected on this order</p>
+          <p class="mb-2 font-medium">{t('adminOrders.detail.labelUnreconciledTitle')}</p>
           <p class="mb-2">
             {labelRecord.provider} {labelRecord.service}
-            {labelRecord.amount_cents != null && <> · {formatPrice(labelRecord.amount_cents)}</>}
-            {' '}· tracking <span class="tabular-nums">{labelRecord.tracking_number}</span>
-            {' '}· provider transaction <code class="text-xs">{labelRecord.transaction_id}</code>
+            {labelRecord.amount_cents != null && <> · {formatPrice(labelRecord.amount_cents, undefined, intl)}</>}
+            {' '}· <Fragment set:html={th('adminOrders.detail.labelTracking', { tracking: labelRecord.tracking_number ?? '' })} />
+            {' '}· <Fragment set:html={th('adminOrders.detail.labelTransaction', { transaction: labelRecord.transaction_id ?? '' })} />
           </p>
           <p class="mb-2">
-            The order changed state (refunded or fulfilled another way) while this label was being
-            bought, so its tracking was not applied. The charge is real — void the label with your
-            label provider if it won’t be used.
+            {t('adminOrders.detail.labelUnreconciledHelp')}
           </p>
           {labelRecord.label_url && (
             <a href={labelRecord.label_url} target="_blank" rel="noopener" class="font-medium underline">
-              Label PDF
+              {t('adminOrders.detail.labelPdf')}
             </a>
           )}
         </div>
@@ -420,28 +447,29 @@ const willEmailCustomer =
       !canLabel && labelUncertain && labelRecord && (
         <div class="mb-4 space-y-3 rounded-md border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
           <p>
-            A label purchase for this order did not complete cleanly
-            {labelRecord.error && <> ({labelRecord.error})</>} — it <strong>may</strong> have been
-            charged (order reference <code class="text-xs">{order.public_id}</code>).
+            <Fragment
+              set:html={
+                labelRecord.error
+                  ? th('adminOrders.detail.labelUncertainWithError', { error: labelRecord.error, ref: order.public_id ?? '' })
+                  : th('adminOrders.detail.labelUncertain', { ref: order.public_id ?? '' })
+              }
+            />
           </p>
           <form method="POST" action={`/api/admin/orders/${order.public_id}`}>
             <input type="hidden" name="_action" value="label_reconcile" />
             <button type="submit" class="rounded-md bg-brand px-4 py-2 text-xs font-medium uppercase tracking-wider text-white hover:bg-brand-hover">
-              Reconcile with label provider
+              {t('adminOrders.detail.reconcile')}
             </button>
           </form>
           <details class="text-xs text-amber-900/80">
-            <summary class="cursor-pointer">The request never reached the provider? (risk-bearing override)</summary>
+            <summary class="cursor-pointer">{t('adminOrders.detail.forceSummary')}</summary>
             <p class="mt-2">
-              Force-discarding abandons the single-purchase guarantee for this order: if the
-              lost request did reach the provider and completes later, that label will exist only
-              in your provider dashboard and will not be recorded here. Reconcile first when
-              in doubt.
+              {t('adminOrders.detail.forceHelp')}
             </p>
             <form method="POST" action={`/api/admin/orders/${order.public_id}`} class="mt-2">
               <input type="hidden" name="_action" value="label_force_discard" />
               <button type="submit" class="rounded-md border border-amber-400 px-3 py-1.5 font-medium uppercase tracking-wider hover:bg-amber-100">
-                I accept the risk — force discard
+                {t('adminOrders.detail.forceDiscard')}
               </button>
             </form>
           </details>
@@ -452,13 +480,13 @@ const willEmailCustomer =
       fulfilled ? (
         <div class="space-y-2 text-sm">
           <p>
-            <span class="font-medium text-green-700">{fulfillmentStatusLabel(order.fulfillment_status, order.delivery_method)}</span>
-            <span class="text-gray-400"> · {deliveryMethodLabel(order.delivery_method)}</span>
-            {order.fulfilled_at && <span class="text-gray-400"> · {formatDate(order.fulfilled_at, undefined, timeZone)}</span>}
+            <span class="font-medium text-green-700">{fulfillmentStatusLabel(order.fulfillment_status, order.delivery_method, i18n)}</span>
+            <span class="text-gray-400"> · {deliveryMethodLabel(order.delivery_method, i18n)}</span>
+            {order.fulfilled_at && <span class="text-gray-400"> · {formatDate(order.fulfilled_at, undefined, timeZone, intl)}</span>}
           </p>
           {order.tracking_number && (
             <p>
-              {carrierName(order.tracking_carrier)} ·{' '}
+              {carrierName(order.tracking_carrier, i18n)} ·{' '}
               {trackUrl ? (
                 <a href={trackUrl} target="_blank" rel="noopener" class="text-accent hover:underline">
                   {order.tracking_number}
@@ -471,77 +499,79 @@ const willEmailCustomer =
           {order.label_url && (
             <p>
               <a href={order.label_url} target="_blank" rel="noopener" class="text-accent hover:underline">
-                Shipping label (PDF)
+                {t('adminOrders.detail.shippingLabelPdf')}
               </a>
             </p>
           )}
           <form method="POST" action={`/api/admin/orders/${order.public_id}`}>
             <input type="hidden" name="_action" value="unfulfill" />
             <button type="submit" class="text-xs uppercase tracking-widest text-gray-400 hover:text-red-600">
-              {unfulfillActionLabel(order.delivery_method)}
+              {unfulfillActionLabel(order.delivery_method, i18n)}
             </button>
           </form>
         </div>
       ) : (
         <div class="space-y-6">
           <p class="text-sm text-gray-600">
-            <span class="font-medium text-gray-800">{fulfillmentStatusLabel(order.fulfillment_status, order.delivery_method)}</span>
-            <span class="text-gray-400"> · {deliveryMethodLabel(order.delivery_method)}</span>
+            <span class="font-medium text-gray-800">{fulfillmentStatusLabel(order.fulfillment_status, order.delivery_method, i18n)}</span>
+            <span class="text-gray-400"> · {deliveryMethodLabel(order.delivery_method, i18n)}</span>
             {order.shipping_label && <span class="text-gray-400"> · {order.shipping_label}</span>}
           </p>
           {canLabel && (
             <div class="rounded-md border border-line bg-white/60 p-4 text-sm">
-              <p class="mb-3 text-xs uppercase tracking-widest text-gray-400">Buy shipping label</p>
+              <p class="mb-3 text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.buyLabelTitle')}</p>
               {labelInFlight ? (
                 <p class="rounded-md border border-line bg-paper px-3 py-2 text-gray-600">
-                  A label purchase is in progress for this order. Refresh in a moment — if it
-                  doesn’t complete within a couple of minutes it can be reconciled here.
+                  {t('adminOrders.detail.labelInFlight')}
                 </p>
               ) : labelUncertain ? (
                 <div class="space-y-3">
                   <p class="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-amber-900">
-                    A label purchase for this order did not complete cleanly
-                    {labelRecord?.error && <> ({labelRecord.error})</>} — it <strong>may</strong> have
-                    been charged. Reconciling asks the label provider directly: a found label is
-                    recorded here and the order fulfilled; a confirmed no-purchase reopens rate fetching.
+                    <Fragment
+                      set:html={
+                        labelRecord?.error
+                          ? th('adminOrders.detail.labelUncertainReconcileWithError', { error: labelRecord.error })
+                          : th('adminOrders.detail.labelUncertainReconcile')
+                      }
+                    />
                   </p>
                   <form method="POST" action={`/api/admin/orders/${order.public_id}`}>
                     <input type="hidden" name="_action" value="label_reconcile" />
                     <button type="submit" class="rounded-md bg-brand px-4 py-2 text-xs font-medium uppercase tracking-wider text-white hover:bg-brand-hover">
-                      Reconcile with label provider
+                      {t('adminOrders.detail.reconcile')}
                     </button>
                   </form>
                   <details class="text-xs text-amber-900/80">
-                    <summary class="cursor-pointer">The request never reached the provider? (risk-bearing override)</summary>
+                    <summary class="cursor-pointer">{t('adminOrders.detail.forceSummary')}</summary>
                     <p class="mt-2">
-                      Force-discarding abandons the single-purchase guarantee for this order: if the
-                      lost request did reach the provider and completes later, that label will exist only
-                      in your provider dashboard and will not be recorded here. Reconcile first when
-                      in doubt.
+                      {t('adminOrders.detail.forceHelp')}
                     </p>
                     <form method="POST" action={`/api/admin/orders/${order.public_id}`} class="mt-2">
                       <input type="hidden" name="_action" value="label_force_discard" />
                       <button type="submit" class="rounded-md border border-amber-400 px-3 py-1.5 font-medium uppercase tracking-wider hover:bg-amber-100">
-                        I accept the risk — force discard
+                        {t('adminOrders.detail.forceDiscard')}
                       </button>
                     </form>
                   </details>
                 </div>
               ) : labelRecord?.status === 'purchased' ? (
                 <p>
-                  Label purchased ({labelRecord.provider} {labelRecord.service}).{' '}
+                  {t('adminOrders.detail.labelPurchased', { provider: labelRecord.provider ?? '', service: labelRecord.service ?? '' })}{' '}
                   {labelRecord.label_url && (
                     <a href={labelRecord.label_url} target="_blank" rel="noopener" class="text-accent hover:underline">
-                      Label PDF
+                      {t('adminOrders.detail.labelPdf')}
                     </a>
                   )}
                 </p>
               ) : labelInternational && !customsReady && labelRates.length === 0 ? (
                 <div class="space-y-2 text-gray-600">
                   <p>
-                    This order ships to {ship?.country} from {shipFrom.country} — international
-                    labels need HS codes and country of origin on each product before rates can be
-                    fetched.
+                    <Fragment
+                      set:html={th('adminOrders.detail.labelInternationalCustoms', {
+                        to: ship?.country ?? '',
+                        from: shipFrom.country ?? '',
+                      })}
+                    />
                   </p>
                   <ul class="list-disc space-y-1 pl-5 text-sm text-red-700">
                     {customsGaps.map((g) => (
@@ -549,8 +579,7 @@ const willEmailCustomer =
                     ))}
                   </ul>
                   <p class="text-xs text-gray-500">
-                    Edit the products, then return here. Or buy the label in your carrier dashboard
-                    and record tracking below.
+                    {t('adminOrders.detail.customsGapsHelp')}
                   </p>
                 </div>
               ) : (
@@ -568,10 +597,10 @@ const willEmailCustomer =
                       <span class="flex-1">
                         {r.provider} {r.service}
                         {r.estimatedDays != null && (
-                          <span class="text-gray-500"> · ~{r.estimatedDays}d</span>
+                          <span class="text-gray-500"> · {t('adminOrders.detail.estimatedDays', { days: r.estimatedDays })}</span>
                         )}
                       </span>
-                      <span class="tabular-nums">{formatPrice(r.amountCents, r.currency)}</span>
+                      <span class="tabular-nums">{formatPrice(r.amountCents, r.currency, intl)}</span>
                     </label>
                   ))}
                   <div class="flex items-center gap-4 pt-2">
@@ -579,22 +608,21 @@ const willEmailCustomer =
                       type="submit"
                       class="rounded-md bg-brand px-5 py-2 font-medium text-white hover:bg-brand-hover"
                     >
-                      Buy label
+                      {t('adminOrders.detail.buyLabel')}
                     </button>
                     <button
                       type="submit"
                       form="label-discard"
                       class="text-xs uppercase tracking-widest text-gray-400 hover:text-brand"
                     >
-                      Start over
+                      {t('adminOrders.detail.startOver')}
                     </button>
                   </div>
                   <p class="text-xs text-gray-500">
-                    Buying charges your label-provider account, records the tracking number, and marks the
-                    order fulfilled.{' '}
+                    {t('adminOrders.detail.buyHelp')}{' '}
                     {willEmailCustomer
-                      ? 'The customer is emailed the tracking details.'
-                      : 'No customer email will be sent (demo order or no email on file).'}
+                      ? t('adminOrders.detail.buyHelpEmail')
+                      : t('adminOrders.detail.buyHelpNoEmail')}
                   </p>
                 </form>
                 <form method="POST" action={`/api/admin/orders/${order.public_id}`} id="label-discard">
@@ -605,76 +633,73 @@ const willEmailCustomer =
                   <input type="hidden" name="_action" value="label_rates" />
                   <div class="grid gap-3 sm:grid-cols-3">
                     <label class="block sm:col-span-3">
-                      <span class="block text-xs uppercase tracking-widest text-gray-400">Ship from — name</span>
+                      <span class="block text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.shipFromName')}</span>
                       <input name="from_name" value={shipFrom.name ?? ''} required class="mt-1 w-full rounded-md border border-line bg-paper px-3 py-2" />
                     </label>
                     <label class="block sm:col-span-2">
-                      <span class="block text-xs uppercase tracking-widest text-gray-400">Email</span>
+                      <span class="block text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.shipFromEmail')}</span>
                       <input name="from_email" type="email" value={shipFrom.email ?? ''} class="mt-1 w-full rounded-md border border-line bg-paper px-3 py-2" />
                     </label>
                     <label class="block">
-                      <span class="block text-xs uppercase tracking-widest text-gray-400">Phone</span>
+                      <span class="block text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.shipFromPhone')}</span>
                       <input name="from_phone" type="tel" value={shipFrom.phone ?? ''} class="mt-1 w-full rounded-md border border-line bg-paper px-3 py-2" />
                     </label>
                     <label class="block sm:col-span-3">
-                      <span class="block text-xs uppercase tracking-widest text-gray-400">Street</span>
+                      <span class="block text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.street')}</span>
                       <input name="from_street1" value={shipFrom.street1 ?? ''} required class="mt-1 w-full rounded-md border border-line bg-paper px-3 py-2" />
                     </label>
                     <label class="block">
-                      <span class="block text-xs uppercase tracking-widest text-gray-400">City</span>
+                      <span class="block text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.city')}</span>
                       <input name="from_city" value={shipFrom.city ?? ''} required class="mt-1 w-full rounded-md border border-line bg-paper px-3 py-2" />
                     </label>
                     <label class="block">
-                      <span class="block text-xs uppercase tracking-widest text-gray-400">State</span>
+                      <span class="block text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.state')}</span>
                       <input name="from_state" value={shipFrom.state ?? ''} class="mt-1 w-full rounded-md border border-line bg-paper px-3 py-2" />
                     </label>
                     <label class="block">
-                      <span class="block text-xs uppercase tracking-widest text-gray-400">Postal code</span>
+                      <span class="block text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.postalCode')}</span>
                       <input name="from_zip" value={shipFrom.zip ?? ''} required class="mt-1 w-full rounded-md border border-line bg-paper px-3 py-2" />
                     </label>
                     <label class="block">
-                      <span class="block text-xs uppercase tracking-widest text-gray-400">Country</span>
+                      <span class="block text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.country')}</span>
                       <input name="from_country" value={shipFrom.country ?? 'US'} required maxlength="2" class="mt-1 w-full rounded-md border border-line bg-paper px-3 py-2 uppercase" />
                     </label>
                     <label class="block">
-                      <span class="block text-xs uppercase tracking-widest text-gray-400">Length ({dimUnit})</span>
+                      <span class="block text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.length', { unit: dimUnit })}</span>
                       <input name="parcel_length" value={parcelDefault.length ?? ''} required inputmode="decimal" class="mt-1 w-full rounded-md border border-line bg-paper px-3 py-2" />
                     </label>
                     <label class="block">
-                      <span class="block text-xs uppercase tracking-widest text-gray-400">Width ({dimUnit})</span>
+                      <span class="block text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.width', { unit: dimUnit })}</span>
                       <input name="parcel_width" value={parcelDefault.width ?? ''} required inputmode="decimal" class="mt-1 w-full rounded-md border border-line bg-paper px-3 py-2" />
                     </label>
                     <label class="block">
-                      <span class="block text-xs uppercase tracking-widest text-gray-400">Height ({dimUnit})</span>
+                      <span class="block text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.height', { unit: dimUnit })}</span>
                       <input name="parcel_height" value={parcelDefault.height ?? ''} required inputmode="decimal" class="mt-1 w-full rounded-md border border-line bg-paper px-3 py-2" />
                     </label>
                     <label class="block">
-                      <span class="block text-xs uppercase tracking-widest text-gray-400">Packed weight ({weightUnit})</span>
+                      <span class="block text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.packedWeight', { unit: weightUnit })}</span>
                       <input name="parcel_weight" value={parcelWeightValue} required inputmode="decimal" class="mt-1 w-full rounded-md border border-line bg-paper px-3 py-2" />
                     </label>
                     <label class="block sm:col-span-2">
-                      <span class="block text-xs uppercase tracking-widest text-gray-400">Exporter EORI (optional)</span>
+                      <span class="block text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.customsEori')}</span>
                       <input name="customs_eori" value={customsEori} class="mt-1 w-full rounded-md border border-line bg-paper px-3 py-2" />
                     </label>
                     <label class="block">
-                      <span class="block text-xs uppercase tracking-widest text-gray-400">VAT number (optional)</span>
+                      <span class="block text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.customsVat')}</span>
                       <input name="customs_vat" value={customsVat} class="mt-1 w-full rounded-md border border-line bg-paper px-3 py-2" />
                     </label>
                     <p class="sm:col-span-3 text-xs text-gray-500">
-                      For international labels, customs lines use each product’s HS code, origin,
-                      and description (set on the product edit page). EORI/VAT are remembered.
+                      {t('adminOrders.detail.customsHelp')}
                     </p>
                   </div>
                   <button
                     type="submit"
                     class="rounded-md bg-brand px-5 py-2 font-medium text-white hover:bg-brand-hover"
                   >
-                    Get rates
+                    {t('adminOrders.detail.getRates')}
                   </button>
                   <p class="text-xs text-gray-500">
-                    Address and box size are remembered for the next label. Weight is prefilled
-                    from the order’s recorded shipment weight when there is one. Email and phone
-                    are required for Transglobal Express.
+                    {t('adminOrders.detail.ratesHelp')}
                   </p>
                 </form>
               )}
@@ -689,15 +714,15 @@ const willEmailCustomer =
         >
           <input type="hidden" name="_action" value="fulfill" />
           <label class="block">
-            <span class="block text-xs uppercase tracking-widest text-gray-400">Carrier</span>
+            <span class="block text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.carrier')}</span>
             <select name="carrier" class="mt-1 rounded-md border border-line bg-paper px-3 py-2">
               {CARRIERS.map((c) => (
-                <option value={c.code}>{c.name}</option>
+                <option value={c.code}>{carrierName(c.code, i18n)}</option>
               ))}
             </select>
           </label>
           <label class="block">
-            <span class="block text-xs uppercase tracking-widest text-gray-400">Tracking #</span>
+            <span class="block text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.trackingNumber')}</span>
             <input
               name="tracking_number"
               type="text"
@@ -708,7 +733,7 @@ const willEmailCustomer =
             type="submit"
             class="rounded-md bg-brand px-5 py-2 font-medium text-white hover:bg-brand-hover"
           >
-            {fulfillActionLabel(order.delivery_method)}
+            {fulfillActionLabel(order.delivery_method, i18n)}
           </button>
         </form>
         </div>
@@ -718,31 +743,29 @@ const willEmailCustomer =
       labelAttempts.length > 0 && (
         <details class="mt-5 border-t border-line pt-4">
           <summary class="cursor-pointer text-xs uppercase tracking-widest text-gray-500">
-            Label history ({labelAttempts.length})
+            {t('adminOrders.detail.labelHistory', { count: labelAttempts.length })}
           </summary>
           <ol class="mt-3 space-y-3">
             {labelAttempts.map((attempt) => (
               <li class="rounded-md bg-paper px-3 py-2 text-xs text-gray-600">
                 <div class="flex flex-wrap items-baseline justify-between gap-2">
                   <span class="font-medium text-gray-800">
-                    {attempt.outcome === 'force_discarded'
-                      ? 'Force-discarded'
-                      : attempt.outcome.charAt(0).toUpperCase() + attempt.outcome.slice(1)}
+                    {outcomeLabel(attempt.outcome)}
                   </span>
                   <time datetime={`${attempt.settled_at.replace(' ', 'T')}Z`}>
-                    {formatDate(attempt.settled_at, undefined, timeZone)}
+                    {formatDate(attempt.settled_at, undefined, timeZone, intl)}
                   </time>
                 </div>
                 {(attempt.provider || attempt.service || attempt.amount_cents != null) && (
                   <p class="mt-1">
                     {[attempt.provider, attempt.service].filter(Boolean).join(' ')}
-                    {attempt.amount_cents != null && <> · {formatPrice(attempt.amount_cents)}</>}
+                    {attempt.amount_cents != null && <> · {formatPrice(attempt.amount_cents, undefined, intl)}</>}
                   </p>
                 )}
-                {attempt.tracking_number && <p class="mt-1">Tracking {attempt.tracking_number}</p>}
+                {attempt.tracking_number && <p class="mt-1">{t('adminOrders.detail.attemptTracking', { tracking: attempt.tracking_number })}</p>}
                 {attempt.transaction_id && (
                   <p class="mt-1">
-                    Transaction <code>{attempt.transaction_id}</code>
+                    <Fragment set:html={th('adminOrders.detail.attemptTransaction', { transaction: attempt.transaction_id })} />
                   </p>
                 )}
                 {attempt.error && <p class="mt-1">{attempt.error}</p>}
@@ -754,7 +777,7 @@ const willEmailCustomer =
                       rel="noopener"
                       class="text-accent hover:underline"
                     >
-                      Label PDF
+                      {t('adminOrders.detail.labelPdf')}
                     </a>
                   </p>
                 )}
@@ -769,40 +792,39 @@ const willEmailCustomer =
   {
     canReissue && (
       <div class="mb-8 rounded-lg border border-line p-5">
-        <h2 class="mb-3 text-xs uppercase tracking-widest text-gray-400">Customer link</h2>
+        <h2 class="mb-3 text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.customerLink')}</h2>
         {/* Support remedy for a forwarded or leaked guest link: rotates the
             stored access token and emails the customer the replacement. The
             token is never shown here — the email is the only delivery path. */}
         <form
           method="POST"
           action={`/api/admin/orders/${order.public_id}`}
-          onsubmit={`return confirm('Email ${order.email} a fresh order link? Every previously shared link for this order stops working immediately.')`}
+          onsubmit={`return confirm('${jsQuote(t('adminOrders.detail.reissueConfirm', { email: order.email ?? '' }))}')`}
         >
           <input type="hidden" name="_action" value="reissue_link" />
           <button
             type="submit"
             class="rounded-md border border-line px-4 py-2 text-xs font-medium uppercase tracking-wider text-gray-700 hover:border-brand hover:text-brand"
           >
-            Email a new order link
+            {t('adminOrders.detail.reissue')}
           </button>
           <p class="mt-2 text-xs text-gray-500">
-            Use this if the customer reports a forwarded or leaked link. The old links stop
-            working the moment the new one is issued.
+            {t('adminOrders.detail.reissueHelp')}
           </p>
         </form>
       </div>
     )
   }
 
-  <h2 class="mb-3 text-xs uppercase tracking-widest text-gray-400">Items</h2>
+  <h2 class="mb-3 text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.items')}</h2>
   <div class="sm:overflow-x-auto">
     <table class="admin-table w-full text-left text-sm sm:min-w-[34rem]">
     <thead>
       <tr class="border-b border-line text-xs uppercase tracking-widest text-gray-400">
-        <th class="py-3 pr-4 font-normal">Product</th>
-        <th class="py-3 pr-4 font-normal">Unit price</th>
-        <th class="py-3 pr-4 font-normal">Qty</th>
-        <th class="py-3 text-right font-normal">Line total</th>
+        <th class="py-3 pr-4 font-normal">{t('adminOrders.detail.colProduct')}</th>
+        <th class="py-3 pr-4 font-normal">{t('adminOrders.detail.colUnitPrice')}</th>
+        <th class="py-3 pr-4 font-normal">{t('adminOrders.detail.colQty')}</th>
+        <th class="py-3 text-right font-normal">{t('adminOrders.detail.colLineTotal')}</th>
       </tr>
     </thead>
     <tbody>
@@ -818,10 +840,10 @@ const willEmailCustomer =
                 it.name
               )}
             </td>
-            <td data-label="Unit price" class="py-3 pr-4 tabular-nums">{formatPrice(it.price_cents, order.currency)}</td>
-            <td data-label="Qty" class="py-3 pr-4 tabular-nums">{it.quantity}</td>
-            <td data-label="Line total" class="py-3 text-right tabular-nums">
-              {formatPrice(it.price_cents * it.quantity, order.currency)}
+            <td data-label={t('adminOrders.detail.colUnitPrice')} class="py-3 pr-4 tabular-nums">{formatPrice(it.price_cents, order.currency, intl)}</td>
+            <td data-label={t('adminOrders.detail.colQty')} class="py-3 pr-4 tabular-nums">{it.quantity}</td>
+            <td data-label={t('adminOrders.detail.colLineTotal')} class="py-3 text-right tabular-nums">
+              {formatPrice(it.price_cents * it.quantity, order.currency, intl)}
             </td>
           </tr>
         ))
@@ -830,7 +852,7 @@ const willEmailCustomer =
         items.length === 0 && (
           <tr>
             <td colspan="4" class="py-8 text-center text-gray-400">
-              No line items recorded for this order.
+              {t('adminOrders.detail.noItems')}
             </td>
           </tr>
         )
@@ -842,8 +864,7 @@ const willEmailCustomer =
   {
     mismatch && (
       <p class="mt-3 text-sm text-amber-700">
-        Note: line items total {formatPrice(itemsTotalCents, order.currency)} differs from the
-        order total — verify against the payment provider.
+        {t('adminOrders.detail.totalMismatch', { amount: formatPrice(itemsTotalCents, order.currency, intl) })}
       </p>
     )
   }

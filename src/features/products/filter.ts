@@ -4,25 +4,37 @@
 // value bound. The clause is shared by the list and the count query, so the
 // pager can't advertise pages the filter has already excluded.
 
-import { AVAILABLE_STOCK_SQL, LOW_STOCK, type StockState } from './stock';
+import { enI18n, type I18n } from "../../i18n/core.ts";
+import { AVAILABLE_STOCK_SQL, LOW_STOCK, type StockState } from "./stock";
 
 export interface ProductFilters {
-  status: 'active' | 'inactive' | null;
+  status: "active" | "inactive" | null;
   stock: StockState | null;
   /** Case-insensitive substring of the name. */
   q: string | null;
 }
 
-export const PRODUCT_STATUS_OPTIONS: { value: 'active' | 'inactive'; label: string }[] = [
-  { value: 'active', label: 'Active' },
-  { value: 'inactive', label: 'Hidden' },
-];
+export function productStatusOptions(
+  i18n: I18n = enI18n,
+): { value: "active" | "inactive"; label: string }[] {
+  return [
+    { value: "active", label: i18n.t("adminProducts.filter.active") },
+    { value: "inactive", label: i18n.t("adminProducts.filter.hidden") },
+  ];
+}
 
-export const PRODUCT_STOCK_OPTIONS: { value: StockState; label: string }[] = [
-  { value: 'in', label: 'In stock' },
-  { value: 'low', label: `Low stock (≤ ${LOW_STOCK})` },
-  { value: 'out', label: 'Out of stock' },
-];
+export function productStockOptions(
+  i18n: I18n = enI18n,
+): { value: StockState; label: string }[] {
+  return [
+    { value: "in", label: i18n.t("adminProducts.filter.inStock") },
+    {
+      value: "low",
+      label: i18n.t("adminProducts.filter.lowStock", { max: LOW_STOCK }),
+    },
+    { value: "out", label: i18n.t("adminProducts.filter.outOfStock") },
+  ];
+}
 
 // The same boundaries stockState() uses for display, so a product badged "Low"
 // is exactly one the Low filter returns.
@@ -38,12 +50,12 @@ export function escapeLike(term: string): string {
 }
 
 export function parseProductFilters(params: URLSearchParams): ProductFilters {
-  const status = params.get('status');
-  const stock = params.get('stock');
-  const q = (params.get('q') ?? '').trim();
+  const status = params.get("status");
+  const stock = params.get("stock");
+  const q = (params.get("q") ?? "").trim();
   return {
-    status: status === 'active' || status === 'inactive' ? status : null,
-    stock: stock === 'in' || stock === 'low' || stock === 'out' ? stock : null,
+    status: status === "active" || status === "inactive" ? status : null,
+    stock: stock === "in" || stock === "low" || stock === "out" ? stock : null,
     // Cap the term so a pathological query can't build a huge LIKE pattern.
     q: q ? q.slice(0, 100) : null,
   };
@@ -53,7 +65,9 @@ export function hasProductFilters(f: ProductFilters): boolean {
   return f.status !== null || f.stock !== null || f.q !== null;
 }
 
-export function productFilterParams(f: ProductFilters): Record<string, string | undefined> {
+export function productFilterParams(
+  f: ProductFilters,
+): Record<string, string | undefined> {
   return {
     status: f.status ?? undefined,
     stock: f.stock ?? undefined,
@@ -61,11 +75,15 @@ export function productFilterParams(f: ProductFilters): Record<string, string | 
   };
 }
 
-export function productFilterClause(f: ProductFilters): { where: string; params: string[] } {
+export function productFilterClause(f: ProductFilters): {
+  where: string;
+  params: string[];
+} {
   const parts: string[] = [];
   const params: string[] = [];
 
-  if (f.status) parts.push(f.status === 'active' ? 'p.active = 1' : 'p.active = 0');
+  if (f.status)
+    parts.push(f.status === "active" ? "p.active = 1" : "p.active = 0");
   if (f.stock) parts.push(`(${STOCK[f.stock]})`);
   if (f.q) {
     // NOCASE matches the case-insensitive name sort, so search and sort agree.
@@ -74,7 +92,7 @@ export function productFilterClause(f: ProductFilters): { where: string; params:
   }
 
   return {
-    where: parts.length ? `WHERE ${parts.join(' AND ')}` : '',
+    where: parts.length ? `WHERE ${parts.join(" AND ")}` : "",
     params,
   };
 }

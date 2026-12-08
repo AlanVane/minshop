@@ -7,18 +7,19 @@ import { getSecret } from '../../../features/secrets/store';
 
 export const prerender = false;
 
-export const GET: APIRoute = async ({ url }) => {
+export const GET: APIRoute = async ({ url, locals }) => {
+  const { t } = locals.i18n;
   const orderId = url.searchParams.get('token');
   const success = url.searchParams.get('success');
   if (!orderId || !success || new URL(success).origin !== url.origin) {
-    return new Response('Invalid PayPal return.', { status: 400 });
+    return new Response(t('checkout.error.paypalInvalidReturn'), { status: 400 });
   }
 
   const clientId = await getSecret(env.DB, 'paypal_client_id');
   const clientSecret = await getSecret(env.DB, 'paypal_client_secret');
   const webhookId = await getSecret(env.DB, 'paypal_webhook_id');
   if (!clientId || !clientSecret || !webhookId) {
-    return new Response('PayPal is not configured.', { status: 503 });
+    return new Response(t('checkout.error.paypalNotConfigured'), { status: 503 });
   }
 
   try {
@@ -37,7 +38,7 @@ export const GET: APIRoute = async ({ url }) => {
     return Response.redirect(success, 303);
   } catch (error) {
     console.error('PayPal capture failed:', error);
-    return new Response('We could not confirm this payment. Please contact the store.', {
+    return new Response(t('checkout.error.paymentUnconfirmed'), {
       status: 502,
     });
   }

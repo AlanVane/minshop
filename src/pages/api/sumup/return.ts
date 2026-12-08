@@ -12,19 +12,20 @@ export const prerender = false;
  * Customer return from SumUp Hosted Checkout. Re-fetches the checkout (authority),
  * settles when PAID, then redirects to the order confirmation URL.
  */
-export const GET: APIRoute = async ({ url }) => {
+export const GET: APIRoute = async ({ url, locals }) => {
+  const { t } = locals.i18n;
   const success = url.searchParams.get('success');
   const ref = url.searchParams.get('ref');
   const idParam = url.searchParams.get('id');
   if (!success || new URL(success).origin !== url.origin) {
-    return new Response('Invalid SumUp return.', { status: 400 });
+    return new Response(t('checkout.error.sumupInvalidReturn'), { status: 400 });
   }
 
   const apiKey = await getSecret(env.DB, 'sumup_api_key');
   const settings = await getStoreSettings(env.DB);
   const merchantCode = settings.sumupMerchantCode;
   if (!apiKey || !merchantCode) {
-    return new Response('SumUp is not configured.', { status: 503 });
+    return new Response(t('checkout.error.sumupNotConfigured'), { status: 503 });
   }
 
   let checkoutId = idParam;
@@ -33,22 +34,19 @@ export const GET: APIRoute = async ({ url }) => {
     checkoutId = pending?.payment_hash ?? null;
   }
   if (!checkoutId) {
-    return new Response('Missing SumUp checkout id.', { status: 400 });
+    return new Response(t('checkout.error.sumupMissingId'), { status: 400 });
   }
 
   try {
     const result = await settleSumUpCheckout(env.DB, { apiKey, merchantCode }, checkoutId);
     await recordPaidWebhookOrder(result, url.origin, 'sumup', settings);
     if (result.type !== 'sumup.paid' || !result.order) {
-      return new Response(
-        'Payment is not confirmed yet. If you were charged, refresh in a moment or contact the store.',
-        { status: 409 },
-      );
+      return new Response(t('checkout.error.paymentPending'), { status: 409 });
     }
     return Response.redirect(success, 303);
   } catch (error) {
     console.error('SumUp settle failed:', error);
-    return new Response('We could not confirm this payment. Please contact the store.', {
+    return new Response(t('checkout.error.paymentUnconfirmed'), {
       status: 502,
     });
   }

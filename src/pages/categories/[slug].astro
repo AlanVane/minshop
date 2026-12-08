@@ -30,6 +30,8 @@ import {
 import { redirectedCategorySlug } from '../../features/categories/slug';
 
 const { slug } = Astro.params;
+const { i18n } = Astro.locals;
+const { t } = i18n;
 const category = slug ? await getCategoryBySlug(env.DB, slug) : null;
 
 if (!category) {
@@ -37,7 +39,7 @@ if (!category) {
   if (redirect) {
     return Astro.redirect(`/categories/${encodeURIComponent(redirect)}${Astro.url.search}`, 301);
   }
-  return new Response('Not found', { status: 404 });
+  return new Response(t('storefront.error.notFound'), { status: 404 });
 }
 
 if (
@@ -89,6 +91,7 @@ const cards = products.map((product, i) =>
   buildProductCard(product, {
     baseUrl: getConfig().images.baseUrl,
     currency: getConfig().currency,
+    intl: Astro.locals.i18n.intl,
     delivery: Astro.locals.settings?.imageDelivery,
     sizes: '(min-width: 1024px) 352px, calc(50vw - 36px)',
     priority: i === 0,
@@ -107,7 +110,7 @@ const shopHref = catalogPath(Astro.locals.settings?.homePage);
 
 <Layout title={category.name} noindex={category.robots_index === 0}>
   <nav class="mb-4 flex flex-wrap gap-x-2 text-xs uppercase tracking-widest text-faint">
-    <a href={shopHref} class="hover:text-brand">Shop</a>
+    <a href={shopHref} class="hover:text-brand">{t('storefront.nav.shop')}</a>
     {
       trail.map((c) => (
         <span class="flex gap-x-2">
@@ -137,14 +140,14 @@ const shopHref = catalogPath(Astro.locals.settings?.homePage);
     )
   }
 
-  <CatalogSort model={buildSortModel(base, sort, dir)} />
+  <CatalogSort model={buildSortModel(base, sort, dir, i18n)} i18n={i18n} />
 
-  {products.length === 0 && <p class="text-muted">No products in this category yet.</p>}
+  {products.length === 0 && <p class="text-muted">{t('storefront.category.empty')}</p>}
 
   <ul class="grid grid-cols-2 gap-x-6 gap-y-12 lg:grid-cols-3">
     {
       cards.map((card, i) => (
-        <ProductCard card={card} index={i} />
+        <ProductCard card={card} index={i} i18n={i18n} />
       ))
     }
   </ul>

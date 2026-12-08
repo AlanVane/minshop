@@ -11,18 +11,41 @@
  * `calculator.ts` stays pure shipping policy — all JSON and D1 concerns live here.
  */
 
-import type { D1Database } from '@cloudflare/workers-types';
+import type { D1Database } from "@cloudflare/workers-types";
 import {
-  FREE_SHIPPING_LABEL,
+  freeShippingLabel,
   type RatePricing,
   type ShippingConfig,
   type WeightBand,
-} from './calculator.ts';
-import { CATCH_ALL, countryName, isCountryCode } from './countries.ts';
-import { toGrams, type WeightUnit } from './weight.ts';
-import { toMinorUnits } from '../../money.ts';
+} from "./calculator.ts";
+import { CATCH_ALL, countryName, isCountryCode } from "./countries.ts";
+import { toGrams, type WeightUnit } from "./weight.ts";
+import { toMinorUnits } from "../../money.ts";
+import {
+  createI18n,
+  enI18n,
+  LOCALES,
+  type I18n,
+  type Locale,
+} from "../../i18n/core.ts";
 
-export const SHIPPING_CONFIG_KEY = 'shipping_config';
+/** The part of a translator this module uses: callers pass `Astro.locals.i18n`. */
+export type ShippingTranslator = Pick<I18n, "t" | "intl">;
+
+/** English for callers that pass no translator (unit tests, the per-request
+ *  resolver and its logs). */
+const ENGLISH: ShippingTranslator = enI18n;
+
+/** The synthesized free option's label in every bundled language. Checkout names
+ *  it in the STORE locale, which an admin page in another language doesn't know,
+ *  so a rate may not take the label in any of them. */
+const FREE_LABELS = new Set(
+  (Object.keys(LOCALES) as Locale[]).map((l) =>
+    freeShippingLabel(createI18n(l)).toLowerCase(),
+  ),
+);
+
+export const SHIPPING_CONFIG_KEY = "shipping_config";
 
 /** 1 = flat rates only. 2 adds pricing modes and the package-weight allowance.
  *  3 adds the pickup pricing mode. 4 adds continuous per-kilogram pricing.
@@ -69,26 +92,26 @@ export interface RuntimeShippingConfig {
  * cheaper build-time pricing over a corrupt document.
  */
 export type ParsedRuntimeShippingConfig =
-  | { status: 'absent' }
-  | { status: 'valid'; config: RuntimeShippingConfig }
-  | { status: 'invalid'; raw: string; error: string };
+  | { status: "absent" }
+  | { status: "valid"; config: RuntimeShippingConfig }
+  | { status: "invalid"; raw: string; error: string };
 
 export interface ShippingValidationError {
   zoneIndex?: number;
   rateIndex?: number;
   bandIndex?: number;
   field?:
-    | 'document'
-    | 'packageWeight'
-    | 'name'
-    | 'countries'
-    | 'label'
-    | 'amount'
-    | 'rate'
-    | 'max'
-    | 'freeOver'
-    | 'bands'
-    | 'upTo';
+    | "document"
+    | "packageWeight"
+    | "name"
+    | "countries"
+    | "label"
+    | "amount"
+    | "rate"
+    | "max"
+    | "freeOver"
+    | "bands"
+    | "upTo";
   message: string;
 }
 
@@ -96,25 +119,37 @@ export interface ShippingValidationError {
 
 function isAmount(value: unknown): value is number {
   return (
-    typeof value === 'number' &&
+    typeof value === "number" &&
     Number.isSafeInteger(value) &&
     value >= 0 &&
     value <= SHIPPING_LIMITS.amountMinorUnits
   );
 }
 
-function validateBands(bands: unknown, zoneIndex: number, rateIndex: number) {
+function validateBands(
+  bands: unknown,
+  zoneIndex: number,
+  rateIndex: number,
+  { t }: ShippingTranslator,
+) {
   const errors: ShippingValidationError[] = [];
   if (!Array.isArray(bands) || bands.length === 0) {
-    errors.push({ zoneIndex, rateIndex, field: 'bands', message: 'Add at least one weight band.' });
+    errors.push({
+      zoneIndex,
+      rateIndex,
+      field: "bands",
+      message: t("adminSettings.shippingErrors.needBand"),
+    });
     return errors;
   }
   if (bands.length > SHIPPING_LIMITS.bandsPerRate) {
     errors.push({
       zoneIndex,
       rateIndex,
-      field: 'bands',
-      message: `At most ${SHIPPING_LIMITS.bandsPerRate} bands per service.`,
+      field: "bands",
+      message: t("adminSettings.shippingErrors.maxBands", {
+        count: SHIPPING_LIMITS.bandsPerRate,
+      }),
     });
     return errors;
   }
@@ -122,7 +157,13 @@ function validateBands(bands: unknown, zoneIndex: number, rateIndex: number) {
   bands.forEach((band: WeightBand, bandIndex) => {
     const last = bandIndex === bands.length - 1;
     if (!isAmount(band?.amountCents)) {
-      errors.push({ zoneIndex, rateIndex, bandIndex, field: 'amount', message: 'Enter a price.' });
+      errors.push({
+        zoneIndex,
+        rateIndex,
+        bandIndex,
+        field: "amount",
+        message: t("adminSettings.shippingErrors.enterPrice"),
+      });
     }
     if (band?.upToGrams == null) {
       if (!last) {
@@ -130,8 +171,8 @@ function validateBands(bands: unknown, zoneIndex: number, rateIndex: number) {
           zoneIndex,
           rateIndex,
           bandIndex,
-          field: 'upTo',
-          message: 'Only the last band can have no maximum.',
+          field: "upTo",
+          message: t("adminSettings.shippingErrors.lastBandOnly"),
         });
       }
       return;
@@ -141,8 +182,8 @@ function validateBands(bands: unknown, zoneIndex: number, rateIndex: number) {
         zoneIndex,
         rateIndex,
         bandIndex,
-        field: 'upTo',
-        message: 'Enter a weight above zero.',
+        field: "upTo",
+        message: t("adminSettings.shippingErrors.weightAboveZero"),
       });
       return;
     }
@@ -151,8 +192,8 @@ function validateBands(bands: unknown, zoneIndex: number, rateIndex: number) {
         zoneIndex,
         rateIndex,
         bandIndex,
-        field: 'upTo',
-        message: 'Each band must be heavier than the one above it.',
+        field: "upTo",
+        message: t("adminSettings.shippingErrors.bandOrder"),
       });
     }
     previous = band.upToGrams;
@@ -162,26 +203,47 @@ function validateBands(bands: unknown, zoneIndex: number, rateIndex: number) {
 
 /** Every invariant the storefront relies on. Used on save AND on read, so a
  *  hand-edited row cannot reach checkout through a path validation never saw. */
-export function validateShippingDocument(doc: RuntimeShippingConfig): ShippingValidationError[] {
+export function validateShippingDocument(
+  doc: RuntimeShippingConfig,
+  i18n: ShippingTranslator = ENGLISH,
+): ShippingValidationError[] {
+  const { t } = i18n;
   const errors: ShippingValidationError[] = [];
 
-  if (typeof doc.enabled !== 'boolean') {
-    errors.push({ field: 'document', message: 'Enabled must be true or false.' });
+  if (typeof doc.enabled !== "boolean") {
+    errors.push({
+      field: "document",
+      message: t("adminSettings.shippingErrors.enabledBoolean"),
+    });
   }
-  if (!Number.isSafeInteger(doc.packageWeightGrams) || doc.packageWeightGrams < 0) {
-    errors.push({ field: 'packageWeight', message: 'Enter a package weight of zero or more.' });
+  if (
+    !Number.isSafeInteger(doc.packageWeightGrams) ||
+    doc.packageWeightGrams < 0
+  ) {
+    errors.push({
+      field: "packageWeight",
+      message: t("adminSettings.shippingErrors.packageWeight"),
+    });
   }
   if (!Array.isArray(doc.zones)) {
-    errors.push({ field: 'document', message: 'Zones must be a list.' });
+    errors.push({
+      field: "document",
+      message: t("adminSettings.shippingErrors.zonesList"),
+    });
     return errors;
   }
   if (doc.zones.length > SHIPPING_LIMITS.zones) {
-    errors.push({ field: 'document', message: `At most ${SHIPPING_LIMITS.zones} zones.` });
+    errors.push({
+      field: "document",
+      message: t("adminSettings.shippingErrors.maxZones", {
+        count: SHIPPING_LIMITS.zones,
+      }),
+    });
   }
   if (doc.enabled && doc.zones.length === 0) {
     errors.push({
-      field: 'document',
-      message: 'Add at least one zone with one rate before turning shipping on.',
+      field: "document",
+      message: t("adminSettings.shippingErrors.needZone"),
     });
   }
 
@@ -190,30 +252,46 @@ export function validateShippingDocument(doc: RuntimeShippingConfig): ShippingVa
   let catchAllIndex = -1;
 
   doc.zones.forEach((zone, zoneIndex) => {
-    const name = (zone?.name ?? '').trim();
+    const name = (zone?.name ?? "").trim();
     if (!name) {
-      errors.push({ zoneIndex, field: 'name', message: 'Name this zone.' });
+      errors.push({
+        zoneIndex,
+        field: "name",
+        message: t("adminSettings.shippingErrors.nameZone"),
+      });
     } else if (name.length > SHIPPING_LIMITS.zoneName) {
       errors.push({
         zoneIndex,
-        field: 'name',
-        message: `Keep the name under ${SHIPPING_LIMITS.zoneName} characters.`,
+        field: "name",
+        message: t("adminSettings.shippingErrors.zoneNameLength", {
+          count: SHIPPING_LIMITS.zoneName,
+        }),
       });
     } else if (names.has(name.toLowerCase())) {
-      errors.push({ zoneIndex, field: 'name', message: 'Another zone already uses this name.' });
+      errors.push({
+        zoneIndex,
+        field: "name",
+        message: t("adminSettings.shippingErrors.zoneNameTaken"),
+      });
     } else {
       names.add(name.toLowerCase());
     }
 
     const zoneCountries = Array.isArray(zone?.countries) ? zone.countries : [];
     if (zoneCountries.length === 0) {
-      errors.push({ zoneIndex, field: 'countries', message: 'Choose at least one destination.' });
+      errors.push({
+        zoneIndex,
+        field: "countries",
+        message: t("adminSettings.shippingErrors.needDestination"),
+      });
     }
     if (zoneCountries.length > SHIPPING_LIMITS.countriesPerZone) {
       errors.push({
         zoneIndex,
-        field: 'countries',
-        message: `At most ${SHIPPING_LIMITS.countriesPerZone} countries per zone.`,
+        field: "countries",
+        message: t("adminSettings.shippingErrors.maxCountries", {
+          count: SHIPPING_LIMITS.countriesPerZone,
+        }),
       });
     }
     const hasCatchAll = zoneCountries.includes(CATCH_ALL);
@@ -221,15 +299,15 @@ export function validateShippingDocument(doc: RuntimeShippingConfig): ShippingVa
       if (zoneCountries.length > 1) {
         errors.push({
           zoneIndex,
-          field: 'countries',
-          message: 'Rest of world cannot be combined with specific countries.',
+          field: "countries",
+          message: t("adminSettings.shippingErrors.restOfWorldMixed"),
         });
       }
       if (catchAllIndex >= 0) {
         errors.push({
           zoneIndex,
-          field: 'countries',
-          message: 'Only one zone can be Rest of world.',
+          field: "countries",
+          message: t("adminSettings.shippingErrors.restOfWorldOnce"),
         });
       }
       catchAllIndex = zoneIndex;
@@ -237,15 +315,21 @@ export function validateShippingDocument(doc: RuntimeShippingConfig): ShippingVa
     for (const code of zoneCountries) {
       if (code === CATCH_ALL) continue;
       if (!isCountryCode(code)) {
-        errors.push({ zoneIndex, field: 'countries', message: `${code} is not a country code.` });
+        errors.push({
+          zoneIndex,
+          field: "countries",
+          message: t("adminSettings.shippingErrors.notCountryCode", { code }),
+        });
         continue;
       }
       const cc = code.toUpperCase();
       if (countries.has(cc)) {
         errors.push({
           zoneIndex,
-          field: 'countries',
-          message: `${countryName(cc)} is already in another zone.`,
+          field: "countries",
+          message: t("adminSettings.shippingErrors.countryTaken", {
+            country: countryName(cc, i18n.intl),
+          }),
         });
       }
       countries.add(cc);
@@ -253,89 +337,121 @@ export function validateShippingDocument(doc: RuntimeShippingConfig): ShippingVa
 
     const rates = Array.isArray(zone?.rates) ? zone.rates : [];
     if (rates.length === 0) {
-      errors.push({ zoneIndex, field: 'document', message: 'Add at least one shipping rate.' });
+      errors.push({
+        zoneIndex,
+        field: "document",
+        message: t("adminSettings.shippingErrors.needRate"),
+      });
     }
     const freeOver = zone?.freeOverCents;
     if (freeOver != null && (!isAmount(freeOver) || freeOver <= 0)) {
-      errors.push({ zoneIndex, field: 'freeOver', message: 'Enter an amount above zero.' });
+      errors.push({
+        zoneIndex,
+        field: "freeOver",
+        message: t("adminSettings.shippingErrors.amountAboveZero"),
+      });
     }
     const resolved = rates.length + (freeOver != null ? 1 : 0);
     if (resolved > SHIPPING_LIMITS.resolvedOptionsPerZone) {
       errors.push({
         zoneIndex,
-        field: 'document',
-        message:
-          `A zone can offer at most ${SHIPPING_LIMITS.resolvedOptionsPerZone} options` +
-          (freeOver != null ? ' (free shipping counts as one).' : '.'),
+        field: "document",
+        message: t(
+          freeOver != null
+            ? "adminSettings.shippingErrors.maxOptionsWithFree"
+            : "adminSettings.shippingErrors.maxOptions",
+          { count: SHIPPING_LIMITS.resolvedOptionsPerZone },
+        ),
       });
     }
 
     const labels = new Set<string>();
     rates.forEach((rate, rateIndex) => {
-      const label = (rate?.label ?? '').trim();
+      const label = (rate?.label ?? "").trim();
       if (!label) {
-        errors.push({ zoneIndex, rateIndex, field: 'label', message: 'Name this rate.' });
+        errors.push({
+          zoneIndex,
+          rateIndex,
+          field: "label",
+          message: t("adminSettings.shippingErrors.nameRate"),
+        });
       } else if (label.length > SHIPPING_LIMITS.rateLabel) {
         errors.push({
           zoneIndex,
           rateIndex,
-          field: 'label',
-          message: `Keep the label under ${SHIPPING_LIMITS.rateLabel} characters.`,
+          field: "label",
+          message: t("adminSettings.shippingErrors.rateLabelLength", {
+            count: SHIPPING_LIMITS.rateLabel,
+          }),
         });
       } else if (labels.has(label.toLowerCase())) {
         errors.push({
           zoneIndex,
           rateIndex,
-          field: 'label',
-          message: 'Another rate in this zone uses this label.',
+          field: "label",
+          message: t("adminSettings.shippingErrors.rateLabelTaken"),
         });
-      } else if (freeOver != null && label.toLowerCase() === FREE_SHIPPING_LABEL.toLowerCase()) {
+      } else if (freeOver != null && FREE_LABELS.has(label.toLowerCase())) {
         // The free option is synthesized under this exact label; a configured rate
         // sharing it would make the shopper's choice ambiguous at settlement.
         errors.push({
           zoneIndex,
           rateIndex,
-          field: 'label',
-          message: `"${FREE_SHIPPING_LABEL}" is reserved while a free-shipping threshold is set.`,
+          field: "label",
+          message: t("adminSettings.shippingErrors.freeLabelReserved", {
+            label,
+          }),
         });
       } else {
         labels.add(label.toLowerCase());
       }
 
       const pricing = rate?.pricing;
-      if (pricing?.type === 'flat' || pricing?.type === 'pickup') {
+      if (pricing?.type === "flat" || pricing?.type === "pickup") {
         if (!isAmount(pricing.amountCents)) {
-          errors.push({ zoneIndex, rateIndex, field: 'amount', message: 'Enter a price.' });
+          errors.push({
+            zoneIndex,
+            rateIndex,
+            field: "amount",
+            message: t("adminSettings.shippingErrors.enterPrice"),
+          });
         }
-      } else if (pricing?.type === 'weight') {
-        errors.push(...validateBands(pricing.bands, zoneIndex, rateIndex));
-      } else if (pricing?.type === 'per_weight') {
+      } else if (pricing?.type === "weight") {
+        errors.push(
+          ...validateBands(pricing.bands, zoneIndex, rateIndex, i18n),
+        );
+      } else if (pricing?.type === "per_weight") {
         if (!isAmount(pricing.baseCents)) {
           errors.push({
             zoneIndex,
             rateIndex,
-            field: 'amount',
-            message: 'Enter a base fee (0 is fine).',
+            field: "amount",
+            message: t("adminSettings.shippingErrors.enterBaseFee"),
           });
         }
         if (!isAmount(pricing.centsPerKg)) {
           errors.push({
             zoneIndex,
             rateIndex,
-            field: 'rate',
-            message: 'Enter a price per kilogram.',
+            field: "rate",
+            message: t("adminSettings.shippingErrors.enterPerKg"),
           });
         }
         if (pricing.maxCents != null && !isAmount(pricing.maxCents)) {
           errors.push({
             zoneIndex,
             rateIndex,
-            field: 'max',
-            message: 'Enter a maximum price, or leave blank.',
+            field: "max",
+            message: t("adminSettings.shippingErrors.enterMaxPrice"),
           });
         }
       } else {
-        errors.push({ zoneIndex, rateIndex, field: 'amount', message: 'Choose a pricing mode.' });
+        errors.push({
+          zoneIndex,
+          rateIndex,
+          field: "amount",
+          message: t("adminSettings.shippingErrors.choosePricing"),
+        });
       }
     });
   });
@@ -343,8 +459,8 @@ export function validateShippingDocument(doc: RuntimeShippingConfig): ShippingVa
   if (catchAllIndex >= 0 && catchAllIndex !== doc.zones.length - 1) {
     errors.push({
       zoneIndex: catchAllIndex,
-      field: 'countries',
-      message: 'Rest of world must be the last zone.',
+      field: "countries",
+      message: t("adminSettings.shippingErrors.restOfWorldLast"),
     });
   }
 
@@ -353,32 +469,58 @@ export function validateShippingDocument(doc: RuntimeShippingConfig): ShippingVa
 
 // ── Parsing ──────────────────────────────────────────────────────────────────
 
-/** Read the stored row. Never throws: a corrupt value is a state, not a crash. */
+/**
+ * Read the stored row. Never throws: a corrupt value is a state, not a crash.
+ *
+ * The settings read resolves this once per request in English (the reason also
+ * feeds the logs); a page that shows the reason re-parses `raw` with its own
+ * translator — see localizedShippingIssue().
+ */
 export function parseRuntimeShippingConfig(
   raw: string | null | undefined,
+  i18n: ShippingTranslator = ENGLISH,
 ): ParsedRuntimeShippingConfig {
-  if (raw == null || raw === '') return { status: 'absent' };
+  const { t } = i18n;
+  if (raw == null || raw === "") return { status: "absent" };
 
   let value: unknown;
   try {
     value = JSON.parse(raw);
   } catch {
-    return { status: 'invalid', raw, error: 'The stored shipping configuration is not valid JSON.' };
+    return {
+      status: "invalid",
+      raw,
+      error: t("adminSettings.shippingErrors.invalidJson"),
+    };
   }
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return { status: 'invalid', raw, error: 'The stored shipping configuration is not an object.' };
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return {
+      status: "invalid",
+      raw,
+      error: t("adminSettings.shippingErrors.notObject"),
+    };
   }
 
   const doc = value as Partial<RuntimeShippingConfig>;
-  if (typeof doc.schema !== 'number' || doc.schema < 1 || doc.schema > SHIPPING_SCHEMA_VERSION) {
+  if (
+    typeof doc.schema !== "number" ||
+    doc.schema < 1 ||
+    doc.schema > SHIPPING_SCHEMA_VERSION
+  ) {
     return {
-      status: 'invalid',
+      status: "invalid",
       raw,
-      error: `Unsupported shipping schema version ${String(doc.schema)}.`,
+      error: t("adminSettings.shippingErrors.unsupportedSchema", {
+        version: String(doc.schema),
+      }),
     };
   }
   if (!Number.isSafeInteger(doc.revision) || (doc.revision as number) < 0) {
-    return { status: 'invalid', raw, error: 'The shipping configuration has no valid revision.' };
+    return {
+      status: "invalid",
+      raw,
+      error: t("adminSettings.shippingErrors.noRevision"),
+    };
   }
 
   // Coercion is a SCHEMA 1 MIGRATION, not a parser. Applying it to a schema 2
@@ -388,33 +530,57 @@ export function parseRuntimeShippingConfig(
   // validated as written; only an explicit schema 1 upgrade fills in defaults.
   const isLegacy = doc.schema < 2;
   if (!isLegacy) {
-    if (typeof doc.enabled !== 'boolean') {
-      return { status: 'invalid', raw, error: 'The shipping configuration has no valid on/off value.' };
+    if (typeof doc.enabled !== "boolean") {
+      return {
+        status: "invalid",
+        raw,
+        error: t("adminSettings.shippingErrors.noOnOff"),
+      };
     }
     if (!Number.isSafeInteger(doc.packageWeightGrams)) {
-      return { status: 'invalid', raw, error: 'The shipping configuration has an invalid packaging weight.' };
+      return {
+        status: "invalid",
+        raw,
+        error: t("adminSettings.shippingErrors.badPackageWeight"),
+      };
     }
     if (!Array.isArray(doc.zones)) {
-      return { status: 'invalid', raw, error: 'The shipping configuration has no zone list.' };
+      return {
+        status: "invalid",
+        raw,
+        error: t("adminSettings.shippingErrors.noZoneList"),
+      };
     }
     for (const zone of doc.zones) {
       if (
-        typeof zone?.name !== 'string' ||
+        typeof zone?.name !== "string" ||
         !Array.isArray(zone?.countries) ||
-        !zone.countries.every((c) => typeof c === 'string') ||
+        !zone.countries.every((c) => typeof c === "string") ||
         !Array.isArray(zone?.rates) ||
-        (zone.freeOverCents !== null && typeof zone.freeOverCents !== 'number')
+        (zone.freeOverCents !== null && typeof zone.freeOverCents !== "number")
       ) {
-        return { status: 'invalid', raw, error: 'The shipping configuration has a malformed zone.' };
+        return {
+          status: "invalid",
+          raw,
+          error: t("adminSettings.shippingErrors.malformedZone"),
+        };
       }
       for (const rate of zone.rates) {
-        if (typeof rate?.label !== 'string' || rate?.pricing == null) {
-          return { status: 'invalid', raw, error: 'The shipping configuration has a malformed rate.' };
+        if (typeof rate?.label !== "string" || rate?.pricing == null) {
+          return {
+            status: "invalid",
+            raw,
+            error: t("adminSettings.shippingErrors.malformedRate"),
+          };
         }
       }
     }
-  } else if (typeof doc.enabled !== 'boolean') {
-    return { status: 'invalid', raw, error: 'The shipping configuration has no valid on/off value.' };
+  } else if (typeof doc.enabled !== "boolean") {
+    return {
+      status: "invalid",
+      raw,
+      error: t("adminSettings.shippingErrors.noOnOff"),
+    };
   }
 
   const normalized: RuntimeShippingConfig = {
@@ -426,39 +592,48 @@ export function parseRuntimeShippingConfig(
       ? (doc.packageWeightGrams as number)
       : 0,
     zones: (Array.isArray(doc.zones) ? doc.zones : []).map((zone) => ({
-      name: typeof zone?.name === 'string' ? zone.name : '',
-      countries: Array.isArray(zone?.countries) ? zone.countries.map(String) : [],
+      name: typeof zone?.name === "string" ? zone.name : "",
+      countries: Array.isArray(zone?.countries)
+        ? zone.countries.map(String)
+        : [],
       rates: (Array.isArray(zone?.rates) ? zone.rates : []).map((rate) => {
-        const legacy = rate as unknown as { label?: string; amountCents?: number };
+        const legacy = rate as unknown as {
+          label?: string;
+          amountCents?: number;
+        };
         return {
-          label: typeof rate?.label === 'string' ? rate.label : '',
+          label: typeof rate?.label === "string" ? rate.label : "",
           pricing:
             rate?.pricing ??
-            ({ type: 'flat', amountCents: legacy.amountCents ?? NaN } as RatePricing),
+            ({
+              type: "flat",
+              amountCents: legacy.amountCents ?? NaN,
+            } as RatePricing),
         };
       }),
-      freeOverCents: typeof zone?.freeOverCents === 'number' ? zone.freeOverCents : null,
+      freeOverCents:
+        typeof zone?.freeOverCents === "number" ? zone.freeOverCents : null,
     })),
   };
 
-  const errors = validateShippingDocument(normalized);
+  const errors = validateShippingDocument(normalized, i18n);
   if (errors.length > 0) {
-    return { status: 'invalid', raw, error: errors[0]!.message };
+    return { status: "invalid", raw, error: errors[0]!.message };
   }
-  return { status: 'valid', config: normalized };
+  return { status: "valid", config: normalized };
 }
 
 // ── Effective configuration ──────────────────────────────────────────────────
 
 export interface ShippingConfigIssue {
-  source: 'build-time' | 'admin';
+  source: "build-time" | "admin";
   /** Safe to show a merchant: never the raw document. */
   reason: string;
 }
 
 export interface EffectiveShipping {
   config: ShippingConfig;
-  source: 'build-time' | 'admin';
+  source: "build-time" | "admin";
   /** Set when resolution failed closed — drives the persistent Admin banner. */
   issue: ShippingConfigIssue | null;
 }
@@ -466,7 +641,10 @@ export interface EffectiveShipping {
 /** Build-time config is authored in TypeScript with no save-time validation, so the
  *  same invariants are checked on read. Over-cap zones would otherwise fail only at
  *  Stripe session creation, after the shopper has committed to checking out. */
-export function validateBuildTimeShipping(cfg: ShippingConfig): string | null {
+export function validateBuildTimeShipping(
+  cfg: ShippingConfig,
+  i18n: ShippingTranslator = ENGLISH,
+): string | null {
   const asDocument: RuntimeShippingConfig = {
     schema: SHIPPING_SCHEMA_VERSION,
     revision: 0,
@@ -475,12 +653,19 @@ export function validateBuildTimeShipping(cfg: ShippingConfig): string | null {
     zones: cfg.zones.map((zone, index) => ({
       // Build-time zones have no names; supply one so name rules cannot fail a
       // configuration the merchant has no way to edit from here.
-      name: zone.name ?? `Zone ${index + 1}`,
+      name:
+        zone.name ??
+        i18n.t("adminSettings.shipping.zoneFallbackName", {
+          number: index + 1,
+        }),
       countries: zone.countries,
       rates: zone.rates.map((rate) =>
-        'pricing' in rate
+        "pricing" in rate
           ? { label: rate.label, pricing: rate.pricing }
-          : { label: rate.label, pricing: { type: 'flat' as const, amountCents: rate.amountCents } },
+          : {
+              label: rate.label,
+              pricing: { type: "flat" as const, amountCents: rate.amountCents },
+            },
       ),
       freeOverCents: zone.freeOverCents,
     })),
@@ -497,11 +682,12 @@ export function validateBuildTimeShipping(cfg: ShippingConfig): string | null {
       zone.rates.length === 0 && zone.freeOverCents != null ? [index] : [],
     ),
   );
-  const errors = validateShippingDocument(asDocument).filter(
+  const needRate = i18n.t("adminSettings.shippingErrors.needRate");
+  const errors = validateShippingDocument(asDocument, i18n).filter(
     (e) =>
-      e.field !== 'name' &&
+      e.field !== "name" &&
       !(
-        e.message === 'Add at least one shipping rate.' &&
+        e.message === needRate &&
         e.zoneIndex != null &&
         thresholdOnly.has(e.zoneIndex)
       ),
@@ -527,22 +713,22 @@ export function effectiveShippingConfig(
   parsed: ParsedRuntimeShippingConfig,
   legacyEnabled: boolean | null,
 ): EffectiveShipping {
-  if (parsed.status === 'invalid') {
+  if (parsed.status === "invalid") {
     return {
       config: { enabled: true, zones: [] },
-      source: 'admin',
-      issue: { source: 'admin', reason: parsed.error },
+      source: "admin",
+      issue: { source: "admin", reason: parsed.error },
     };
   }
 
-  if (parsed.status === 'valid') {
+  if (parsed.status === "valid") {
     return {
       config: {
         enabled: parsed.config.enabled,
         packageWeightGrams: parsed.config.packageWeightGrams,
         zones: parsed.config.zones,
       },
-      source: 'admin',
+      source: "admin",
       issue: null,
     };
   }
@@ -551,20 +737,43 @@ export function effectiveShippingConfig(
   if (invalid) {
     return {
       config: { enabled: true, zones: [] },
-      source: 'build-time',
-      issue: { source: 'build-time', reason: invalid },
+      source: "build-time",
+      issue: { source: "build-time", reason: invalid },
     };
   }
   return {
     config: { ...buildTime, enabled: legacyEnabled ?? buildTime.enabled },
-    source: 'build-time',
+    source: "build-time",
     issue: null,
   };
 }
 
+/**
+ * An issue's reason in the reader's language. Resolution runs once per request in
+ * English (its reason feeds the logs), so a page showing the reason re-derives it
+ * from the same inputs with its own translator.
+ */
+export function localizedShippingIssue(
+  issue: ShippingConfigIssue,
+  parsed: ParsedRuntimeShippingConfig,
+  buildTime: ShippingConfig,
+  i18n: ShippingTranslator = ENGLISH,
+): string {
+  if (issue.source === "admin" && parsed.status === "invalid") {
+    const reparsed = parseRuntimeShippingConfig(parsed.raw, i18n);
+    return reparsed.status === "invalid" ? reparsed.error : issue.reason;
+  }
+  if (issue.source === "build-time") {
+    return validateBuildTimeShipping(buildTime, i18n) ?? issue.reason;
+  }
+  return issue.reason;
+}
+
 // ── Serialization and guarded saves ──────────────────────────────────────────
 
-export function serializeRuntimeShippingConfig(config: RuntimeShippingConfig): string {
+export function serializeRuntimeShippingConfig(
+  config: RuntimeShippingConfig,
+): string {
   return JSON.stringify(config);
 }
 
@@ -572,13 +781,19 @@ export function serializeRuntimeShippingConfig(config: RuntimeShippingConfig): s
  *  POST compute it the same way, so the encoding is part of the contract. */
 export async function fingerprintRawConfig(raw: string): Promise<string> {
   const bytes = new TextEncoder().encode(raw);
-  const digest = await crypto.subtle.digest('SHA-256', bytes);
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(digest)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
 }
 
 export type ShippingSaveResult =
   | { ok: true; config: RuntimeShippingConfig }
-  | { ok: false; reason: 'conflict' | 'too_large' | 'invalid'; errors?: ShippingValidationError[] };
+  | {
+      ok: false;
+      reason: "conflict" | "too_large" | "invalid";
+      errors?: ShippingValidationError[];
+    };
 
 /**
  * Write revision N+1, guarded on the document still being at revision N.
@@ -591,7 +806,7 @@ export type ShippingSaveResult =
 export async function saveRuntimeShippingConfig(
   db: D1Database,
   expectedRevision: number,
-  config: Omit<RuntimeShippingConfig, 'schema' | 'revision'>,
+  config: Omit<RuntimeShippingConfig, "schema" | "revision">,
 ): Promise<ShippingSaveResult> {
   const next: RuntimeShippingConfig = {
     schema: SHIPPING_SCHEMA_VERSION,
@@ -599,11 +814,11 @@ export async function saveRuntimeShippingConfig(
     ...config,
   };
   const errors = validateShippingDocument(next);
-  if (errors.length > 0) return { ok: false, reason: 'invalid', errors };
+  if (errors.length > 0) return { ok: false, reason: "invalid", errors };
 
   const value = serializeRuntimeShippingConfig(next);
   if (new TextEncoder().encode(value).length > SHIPPING_LIMITS.json) {
-    return { ok: false, reason: 'too_large' };
+    return { ok: false, reason: "too_large" };
   }
 
   const row = await db
@@ -620,7 +835,7 @@ export async function saveRuntimeShippingConfig(
     .bind(SHIPPING_CONFIG_KEY, value, expectedRevision)
     .first<{ value: string }>();
 
-  return row ? { ok: true, config: next } : { ok: false, reason: 'conflict' };
+  return row ? { ok: true, config: next } : { ok: false, reason: "conflict" };
 }
 
 /**
@@ -634,24 +849,28 @@ export async function saveRuntimeShippingConfig(
 export async function replaceInvalidShippingConfig(
   db: D1Database,
   expectedFingerprint: string,
-  config: Omit<RuntimeShippingConfig, 'schema' | 'revision'>,
+  config: Omit<RuntimeShippingConfig, "schema" | "revision">,
 ): Promise<ShippingSaveResult> {
   const current = await db
-    .prepare('SELECT value FROM settings WHERE key = ?')
+    .prepare("SELECT value FROM settings WHERE key = ?")
     .bind(SHIPPING_CONFIG_KEY)
     .first<{ value: string }>();
-  if (!current) return { ok: false, reason: 'conflict' };
+  if (!current) return { ok: false, reason: "conflict" };
   if ((await fingerprintRawConfig(current.value)) !== expectedFingerprint) {
-    return { ok: false, reason: 'conflict' };
+    return { ok: false, reason: "conflict" };
   }
 
-  const next: RuntimeShippingConfig = { schema: SHIPPING_SCHEMA_VERSION, revision: 1, ...config };
+  const next: RuntimeShippingConfig = {
+    schema: SHIPPING_SCHEMA_VERSION,
+    revision: 1,
+    ...config,
+  };
   const errors = validateShippingDocument(next);
-  if (errors.length > 0) return { ok: false, reason: 'invalid', errors };
+  if (errors.length > 0) return { ok: false, reason: "invalid", errors };
 
   const value = serializeRuntimeShippingConfig(next);
   if (new TextEncoder().encode(value).length > SHIPPING_LIMITS.json) {
-    return { ok: false, reason: 'too_large' };
+    return { ok: false, reason: "too_large" };
   }
 
   const row = await db
@@ -663,7 +882,7 @@ export async function replaceInvalidShippingConfig(
     .bind(value, SHIPPING_CONFIG_KEY, current.value)
     .first<{ value: string }>();
 
-  return row ? { ok: true, config: next } : { ok: false, reason: 'conflict' };
+  return row ? { ok: true, config: next } : { ok: false, reason: "conflict" };
 }
 
 // ── Admin form model ─────────────────────────────────────────────────────────
@@ -683,7 +902,7 @@ export interface ShippingFormBand {
 export interface ShippingFormRate {
   token: string;
   label: string;
-  mode: 'flat' | 'weight' | 'pickup' | 'per_weight';
+  mode: "flat" | "weight" | "pickup" | "per_weight";
   /** Flat / pickup fee, or per_weight base fee. */
   amountValue: string;
   /** Per-kilogram rate in major units (per_weight only). */
@@ -709,7 +928,8 @@ export interface ShippingFormModel {
 }
 
 let tokenSeq = 0;
-const nextToken = (prefix: string) => `${prefix}_${(tokenSeq += 1).toString(36)}`;
+const nextToken = (prefix: string) =>
+  `${prefix}_${(tokenSeq += 1).toString(36)}`;
 
 function amountToValue(minor: number, currency: string): string {
   const major = minor / 10 ** (currency ? decimalsFor(currency) : 2);
@@ -719,8 +939,10 @@ function amountToValue(minor: number, currency: string): string {
 function decimalsFor(currency: string): number {
   try {
     return (
-      new Intl.NumberFormat('en-US', { style: 'currency', currency: currency.toUpperCase() })
-        .resolvedOptions().maximumFractionDigits ?? 2
+      new Intl.NumberFormat("en-US", {
+        style: "currency",
+        currency: currency.toUpperCase(),
+      }).resolvedOptions().maximumFractionDigits ?? 2
     );
   } catch {
     return 2;
@@ -737,35 +959,45 @@ export function documentToForm(
   return {
     enabled: doc.enabled,
     revision: doc.revision,
-    packageWeightValue: doc.packageWeightGrams ? formatGrams(doc.packageWeightGrams, unit) : '',
+    packageWeightValue: doc.packageWeightGrams
+      ? formatGrams(doc.packageWeightGrams, unit)
+      : "",
     zones: doc.zones.map((zone) => ({
-      token: nextToken('z'),
+      token: nextToken("z"),
       name: zone.name,
       countries: [...zone.countries],
-      freeOverValue: zone.freeOverCents == null ? '' : amountToValue(zone.freeOverCents, currency),
+      freeOverValue:
+        zone.freeOverCents == null
+          ? ""
+          : amountToValue(zone.freeOverCents, currency),
       rates: zone.rates.map((rate) => {
         const pricing = rate.pricing;
         return {
-          token: nextToken('r'),
+          token: nextToken("r"),
           label: rate.label,
           mode: pricing.type,
           amountValue:
-            pricing.type === 'flat' || pricing.type === 'pickup'
+            pricing.type === "flat" || pricing.type === "pickup"
               ? amountToValue(pricing.amountCents, currency)
-              : pricing.type === 'per_weight'
+              : pricing.type === "per_weight"
                 ? amountToValue(pricing.baseCents, currency)
-                : '',
+                : "",
           ratePerKgValue:
-            pricing.type === 'per_weight' ? amountToValue(pricing.centsPerKg, currency) : '',
+            pricing.type === "per_weight"
+              ? amountToValue(pricing.centsPerKg, currency)
+              : "",
           maxValue:
-            pricing.type === 'per_weight' && pricing.maxCents != null
+            pricing.type === "per_weight" && pricing.maxCents != null
               ? amountToValue(pricing.maxCents, currency)
-              : '',
+              : "",
           bands:
-            pricing.type === 'weight'
+            pricing.type === "weight"
               ? pricing.bands.map((band) => ({
-                  token: nextToken('b'),
-                  upToValue: band.upToGrams == null ? '' : formatGrams(band.upToGrams, unit),
+                  token: nextToken("b"),
+                  upToValue:
+                    band.upToGrams == null
+                      ? ""
+                      : formatGrams(band.upToGrams, unit),
                   noMax: band.upToGrams == null,
                   amountValue: amountToValue(band.amountCents, currency),
                 }))
@@ -788,50 +1020,57 @@ export function migrationCandidate(
   buildTime: ShippingConfig,
   legacyEnabled: boolean | null,
   currency: string,
+  i18n: ShippingTranslator = ENGLISH,
 ): ShippingFormModel {
   return {
     enabled: legacyEnabled ?? buildTime.enabled,
     revision: 0,
-    packageWeightValue: '',
+    packageWeightValue: "",
     zones: buildTime.zones.map((zone, index) => ({
-      token: nextToken('z'),
-      name: zone.name ?? legacyZoneName(zone.countries, index),
+      token: nextToken("z"),
+      name: zone.name ?? legacyZoneName(zone.countries, index, i18n),
       countries: [...zone.countries],
-      freeOverValue: zone.freeOverCents == null ? '' : amountToValue(zone.freeOverCents, currency),
+      freeOverValue:
+        zone.freeOverCents == null
+          ? ""
+          : amountToValue(zone.freeOverCents, currency),
       rates: zone.rates.map((rate) => {
-        if (!('pricing' in rate)) {
+        if (!("pricing" in rate)) {
           return {
-            token: nextToken('r'),
+            token: nextToken("r"),
             label: rate.label,
-            mode: 'flat' as const,
+            mode: "flat" as const,
             amountValue: amountToValue(rate.amountCents, currency),
-            ratePerKgValue: '',
-            maxValue: '',
+            ratePerKgValue: "",
+            maxValue: "",
             bands: [],
           };
         }
         const pricing = rate.pricing;
         return {
-          token: nextToken('r'),
+          token: nextToken("r"),
           label: rate.label,
           mode: pricing.type,
           amountValue:
-            pricing.type === 'flat' || pricing.type === 'pickup'
+            pricing.type === "flat" || pricing.type === "pickup"
               ? amountToValue(pricing.amountCents, currency)
-              : pricing.type === 'per_weight'
+              : pricing.type === "per_weight"
                 ? amountToValue(pricing.baseCents, currency)
-                : '',
+                : "",
           ratePerKgValue:
-            pricing.type === 'per_weight' ? amountToValue(pricing.centsPerKg, currency) : '',
+            pricing.type === "per_weight"
+              ? amountToValue(pricing.centsPerKg, currency)
+              : "",
           maxValue:
-            pricing.type === 'per_weight' && pricing.maxCents != null
+            pricing.type === "per_weight" && pricing.maxCents != null
               ? amountToValue(pricing.maxCents, currency)
-              : '',
+              : "",
           bands:
-            pricing.type === 'weight'
+            pricing.type === "weight"
               ? pricing.bands.map((band) => ({
-                  token: nextToken('b'),
-                  upToValue: band.upToGrams == null ? '' : String(band.upToGrams),
+                  token: nextToken("b"),
+                  upToValue:
+                    band.upToGrams == null ? "" : String(band.upToGrams),
                   noMax: band.upToGrams == null,
                   amountValue: amountToValue(band.amountCents, currency),
                 }))
@@ -844,10 +1083,17 @@ export function migrationCandidate(
 
 /** Deterministic name for a legacy zone: the country for a single-country zone,
  *  "Rest of world" for a catch-all, and a positional fallback otherwise. */
-export function legacyZoneName(countries: string[], index: number): string {
-  if (countries.length === 1 && countries[0] === CATCH_ALL) return 'Rest of world';
-  if (countries.length === 1 && isCountryCode(countries[0]!)) return countryName(countries[0]!);
-  return `Zone ${index + 1}`;
+export function legacyZoneName(
+  countries: string[],
+  index: number,
+  { t }: ShippingTranslator = ENGLISH,
+): string {
+  if (countries.length === 1 && countries[0] === CATCH_ALL) {
+    return t("adminSettings.shipping.restOfWorld");
+  }
+  if (countries.length === 1 && isCountryCode(countries[0]!))
+    return countryName(countries[0]!);
+  return t("adminSettings.shipping.zoneFallbackName", { number: index + 1 });
 }
 
 // ── Form parsing ─────────────────────────────────────────────────────────────
@@ -857,10 +1103,18 @@ interface FormLike {
   getAll(name: string): FormDataEntryValue[];
 }
 
-const str = (form: FormLike, name: string) => String(form.get(name) ?? '').trim();
+const str = (form: FormLike, name: string) =>
+  String(form.get(name) ?? "").trim();
 
 const splitTokens = (raw: string, cap: number) =>
-  [...new Set(raw.split(',').map((t) => t.trim()).filter(Boolean))].slice(0, cap);
+  [
+    ...new Set(
+      raw
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean),
+    ),
+  ].slice(0, cap);
 
 /**
  * Parse the submitted editor into a form model plus a document.
@@ -872,27 +1126,34 @@ const splitTokens = (raw: string, cap: number) =>
 export function parseShippingForm(
   form: FormLike,
   options: { currency: string; unit: WeightUnit },
+  i18n: ShippingTranslator = ENGLISH,
 ): {
   model: ShippingFormModel;
-  document: Omit<RuntimeShippingConfig, 'schema' | 'revision'>;
+  document: Omit<RuntimeShippingConfig, "schema" | "revision">;
   revision: number;
   errors: ShippingValidationError[];
 } {
   const { currency, unit } = options;
   const errors: ShippingValidationError[] = [];
-  const revision = Number(str(form, 'revision'));
+  const revision = Number(str(form, "revision"));
 
-  const packageWeightValue = str(form, 'package_weight');
+  const packageWeightValue = str(form, "package_weight");
   let packageWeightGrams = 0;
-  if (packageWeightValue !== '') {
+  if (packageWeightValue !== "") {
     const parsed = toGrams(packageWeightValue, unit);
-    if (parsed.status === 'ok') packageWeightGrams = parsed.grams;
-    else if (parsed.status === 'error') {
-      errors.push({ field: 'packageWeight', message: weightErrorMessage(parsed.reason, unit) });
+    if (parsed.status === "ok") packageWeightGrams = parsed.grams;
+    else if (parsed.status === "error") {
+      errors.push({
+        field: "packageWeight",
+        message: weightErrorMessage(parsed.reason, unit, i18n),
+      });
     }
   }
 
-  const zoneTokens = splitTokens(str(form, 'zone_order'), SHIPPING_LIMITS.zones);
+  const zoneTokens = splitTokens(
+    str(form, "zone_order"),
+    SHIPPING_LIMITS.zones,
+  );
   const zones: ShippingFormZone[] = [];
   const documentZones: RuntimeShippingZone[] = [];
 
@@ -907,10 +1168,14 @@ export function parseShippingForm(
 
     const freeOverValue = str(form, `${prefix}[free_over]`);
     let freeOverCents: number | null = null;
-    if (freeOverValue !== '') {
+    if (freeOverValue !== "") {
       const major = Number(freeOverValue);
       if (!Number.isFinite(major) || major < 0) {
-        errors.push({ zoneIndex, field: 'freeOver', message: 'Enter an amount above zero.' });
+        errors.push({
+          zoneIndex,
+          field: "freeOver",
+          message: i18n.t("adminSettings.shippingErrors.amountAboveZero"),
+        });
       } else {
         freeOverCents = toMinorUnits(major, currency);
       }
@@ -928,20 +1193,23 @@ export function parseShippingForm(
       const label = str(form, `${ratePrefix}[label]`);
       const rawMode = str(form, `${ratePrefix}[mode]`);
       const mode =
-        rawMode === 'weight'
-          ? 'weight'
-          : rawMode === 'pickup'
-            ? 'pickup'
-            : rawMode === 'per_weight'
-              ? 'per_weight'
-              : 'flat';
+        rawMode === "weight"
+          ? "weight"
+          : rawMode === "pickup"
+            ? "pickup"
+            : rawMode === "per_weight"
+              ? "per_weight"
+              : "flat";
       const amountValue = str(form, `${ratePrefix}[amount]`);
       const ratePerKgValue = str(form, `${ratePrefix}[rate_per_kg]`);
       const maxValue = str(form, `${ratePrefix}[max]`);
 
       const bandTokens =
-        mode === 'weight'
-          ? splitTokens(str(form, `${ratePrefix}[band_order]`), SHIPPING_LIMITS.bandsPerRate)
+        mode === "weight"
+          ? splitTokens(
+              str(form, `${ratePrefix}[band_order]`),
+              SHIPPING_LIMITS.bandsPerRate,
+            )
           : [];
       const bands: ShippingFormBand[] = [];
       const documentBands: WeightBand[] = [];
@@ -951,29 +1219,34 @@ export function parseShippingForm(
         const upToValue = str(form, `${bandPrefix}[up_to]`);
         const noMax = form.get(`${bandPrefix}[no_max]`) != null;
         const bandAmountValue = str(form, `${bandPrefix}[amount]`);
-        bands.push({ token: bandToken, upToValue, noMax, amountValue: bandAmountValue });
+        bands.push({
+          token: bandToken,
+          upToValue,
+          noMax,
+          amountValue: bandAmountValue,
+        });
 
         let upToGrams: number | null = null;
         if (!noMax) {
           const parsed = toGrams(upToValue, unit);
-          if (parsed.status === 'ok') upToGrams = parsed.grams;
+          if (parsed.status === "ok") upToGrams = parsed.grams;
           else {
             errors.push({
               zoneIndex,
               rateIndex,
               bandIndex,
-              field: 'upTo',
+              field: "upTo",
               message:
-                parsed.status === 'blank'
-                  ? 'Enter a maximum weight.'
-                  : weightErrorMessage(parsed.reason, unit),
+                parsed.status === "blank"
+                  ? i18n.t("adminSettings.shippingErrors.enterMaxWeight")
+                  : weightErrorMessage(parsed.reason, unit, i18n),
             });
             upToGrams = Number.NaN;
           }
         }
         const major = Number(bandAmountValue);
         const amountCents =
-          bandAmountValue !== '' && Number.isFinite(major) && major >= 0
+          bandAmountValue !== "" && Number.isFinite(major) && major >= 0
             ? toMinorUnits(major, currency)
             : Number.NaN;
         documentBands.push({ upToGrams, amountCents });
@@ -981,21 +1254,23 @@ export function parseShippingForm(
 
       const major = Number(amountValue);
       const flatCents =
-        amountValue !== '' && Number.isFinite(major) && major >= 0
+        amountValue !== "" && Number.isFinite(major) && major >= 0
           ? toMinorUnits(major, currency)
           : Number.NaN;
 
       const rateMajor = Number(ratePerKgValue);
       const centsPerKg =
-        ratePerKgValue !== '' && Number.isFinite(rateMajor) && rateMajor >= 0
+        ratePerKgValue !== "" && Number.isFinite(rateMajor) && rateMajor >= 0
           ? toMinorUnits(rateMajor, currency)
           : Number.NaN;
 
       let maxCents: number | null = null;
-      if (maxValue !== '') {
+      if (maxValue !== "") {
         const maxMajor = Number(maxValue);
         maxCents =
-          Number.isFinite(maxMajor) && maxMajor >= 0 ? toMinorUnits(maxMajor, currency) : Number.NaN;
+          Number.isFinite(maxMajor) && maxMajor >= 0
+            ? toMinorUnits(maxMajor, currency)
+            : Number.NaN;
       }
 
       rates.push({
@@ -1009,10 +1284,15 @@ export function parseShippingForm(
       });
 
       let pricing: RatePricing;
-      if (mode === 'weight') {
-        pricing = { type: 'weight', bands: documentBands };
-      } else if (mode === 'per_weight') {
-        pricing = { type: 'per_weight', baseCents: flatCents, centsPerKg, maxCents };
+      if (mode === "weight") {
+        pricing = { type: "weight", bands: documentBands };
+      } else if (mode === "per_weight") {
+        pricing = {
+          type: "per_weight",
+          baseCents: flatCents,
+          centsPerKg,
+          maxCents,
+        };
       } else {
         pricing = { type: mode, amountCents: flatCents };
       }
@@ -1020,21 +1300,29 @@ export function parseShippingForm(
     });
 
     zones.push({ token: zoneToken, name, countries, rates, freeOverValue });
-    documentZones.push({ name, countries, rates: documentRates, freeOverCents });
+    documentZones.push({
+      name,
+      countries,
+      rates: documentRates,
+      freeOverCents,
+    });
   });
 
   const document = {
-    enabled: form.get('enabled') != null,
+    enabled: form.get("enabled") != null,
     packageWeightGrams,
     zones: documentZones,
   };
 
   errors.push(
-    ...validateShippingDocument({
-      schema: SHIPPING_SCHEMA_VERSION,
-      revision: revision + 1,
-      ...document,
-    }),
+    ...validateShippingDocument(
+      {
+        schema: SHIPPING_SCHEMA_VERSION,
+        revision: revision + 1,
+        ...document,
+      },
+      i18n,
+    ),
   );
 
   return {
@@ -1051,18 +1339,19 @@ export function parseShippingForm(
 }
 
 export function weightErrorMessage(
-  reason: 'not_number' | 'negative' | 'precision' | 'over_limit',
+  reason: "not_number" | "negative" | "precision" | "over_limit",
   unit: WeightUnit,
+  { t }: ShippingTranslator = ENGLISH,
 ): string {
   switch (reason) {
-    case 'negative':
-      return 'Weight cannot be negative.';
-    case 'precision':
-      return `Too many decimal places for ${unit}.`;
-    case 'over_limit':
-      return 'That weight is too heavy for parcel shipping.';
+    case "negative":
+      return t("adminSettings.shippingErrors.weightNegative");
+    case "precision":
+      return t("adminSettings.shippingErrors.weightPrecision", { unit });
+    case "over_limit":
+      return t("adminSettings.shippingErrors.weightOverLimit");
     default:
-      return 'Enter a weight as a number.';
+      return t("adminSettings.shippingErrors.weightNotNumber");
   }
 }
 
@@ -1075,6 +1364,8 @@ export function errorsFor(
 ): ShippingValidationError[] {
   return errors.filter(
     (e) =>
-      e.zoneIndex === zoneIndex && e.rateIndex === rateIndex && e.bandIndex === bandIndex,
+      e.zoneIndex === zoneIndex &&
+      e.rateIndex === rateIndex &&
+      e.bandIndex === bandIndex,
   );
 }

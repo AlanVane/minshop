@@ -28,11 +28,12 @@ if (
 }
 
 const SESSION_TTL = 7 * 24 * 3600; // 7 days
+const { t } = Astro.locals.i18n;
 let error = '';
 const hasRecovery = await hasAdminRecoveryCode(env.DB);
 const notice =
   Astro.url.searchParams.get('password') === 'updated'
-    ? 'Password updated. Sign in with your new password.'
+    ? t('admin.login.passwordUpdated')
     : '';
 
 if (Astro.request.method === 'POST') {
@@ -51,9 +52,9 @@ if (Astro.request.method === 'POST') {
   const pwOk = await cred.verify(form.get('password')?.toString() ?? '');
 
   if (!tsOk) {
-    error = 'Verification failed — please try again.';
+    error = t('admin.login.verificationFailed');
   } else if (!pwOk) {
-    error = 'Incorrect password.';
+    error = t('admin.login.incorrectPassword');
   } else {
     const token = await signSession(signingKey, cred.tagSource, SESSION_TTL, now);
     Astro.cookies.set('admin_session', token, {
@@ -68,9 +69,9 @@ if (Astro.request.method === 'POST') {
 }
 ---
 
-<Layout title="Admin login">
+<Layout title={t('admin.login.pageTitle')}>
   <div class="mx-auto max-w-sm py-10">
-    <h1 class="mb-6 text-2xl font-bold">Admin sign in</h1>
+    <h1 class="mb-6 text-2xl font-bold">{t('admin.login.heading')}</h1>
 
     {
       notice && (
@@ -90,7 +91,7 @@ if (Astro.request.method === 'POST') {
 
     <form method="POST" action="/admin/login" class="space-y-4">
       <label class="block text-sm">
-        <span class="mb-1 block font-medium">Password</span>
+        <span class="mb-1 block font-medium">{t('admin.login.password')}</span>
         <input
           type="password"
           name="password"
@@ -109,7 +110,7 @@ if (Astro.request.method === 'POST') {
         type="submit"
         class="w-full rounded-md bg-brand px-4 py-2.5 font-medium text-white hover:bg-brand-hover"
       >
-        Sign in
+        {t('admin.login.submit')}
       </button>
     </form>
 
@@ -117,7 +118,7 @@ if (Astro.request.method === 'POST') {
       hasRecovery && (
         <p class="mt-4 text-center text-sm">
           <a href="/admin/reset-password" class="text-brand hover:underline">
-            Forgot password? Use a recovery code
+            {t('admin.login.recoveryLink')}
           </a>
         </p>
       )

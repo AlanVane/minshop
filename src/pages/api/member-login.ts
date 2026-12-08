@@ -6,7 +6,7 @@ import { memberAccessMode } from '../../features/auth/memberAccess';
 
 export const prerender = false;
 
-export const POST: APIRoute = async ({ request, cookies, redirect }) => {
+export const POST: APIRoute = async ({ request, cookies, redirect, locals }) => {
   const settings = await getStoreSettings(env.DB);
   if (memberAccessMode(settings) === 'off') {
     return redirect('/', 303);
@@ -16,7 +16,9 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
   const nextRaw = String(form.get('next') ?? '').trim();
   const next = nextRaw.startsWith('/') && !nextRaw.startsWith('//') ? nextRaw : '/';
   const secret = env.AUTH_SECRET;
-  if (!secret) return new Response('Member access is not configured.', { status: 503 });
+  if (!secret) {
+    return new Response(locals.i18n.t('storefront.memberLogin.notConfigured'), { status: 503 });
+  }
   const id = code && code.length <= 256 ? await authenticateMemberCode(env.DB, code) : null;
   if (!id) return redirect(`/login?error=1&next=${encodeURIComponent(next)}`, 303);
   const url = new URL(request.url);

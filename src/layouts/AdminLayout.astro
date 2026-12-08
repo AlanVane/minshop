@@ -2,8 +2,10 @@
 import { getConfig } from '../config';
 import { paymentsInDemoMode } from '../features/payments';
 import { shippingFor } from '../features/shipping/effective';
+import { localizedShippingIssue } from '../features/shipping/settings';
 import { env } from 'cloudflare:workers';
 import { countUnresolvedInventoryExceptions } from '../features/orders/db';
+import { LOCALES } from '../i18n/core';
 // Admin's OWN stylesheet — never global.css, which carries the active
 // storefront set's tokens and base-layer rules. A dark set would otherwise
 // restyle every authenticated Admin page (see src/styles/admin.css).
@@ -29,6 +31,7 @@ interface Props {
 }
 
 const { title, active } = Astro.props;
+const { t, th, locale } = Astro.locals.i18n;
 const config = getConfig();
 const storeName = Astro.locals.settings?.storeName ?? config.storeName;
 // Nudge to finish first-run setup — except while on the wizard itself.
@@ -37,35 +40,46 @@ const showSetupNudge =
 // Show "Log out" only when a password-login session cookie is present. Under
 // Cloudflare Access or local dev there's no minshop session to clear.
 const showLogout = !!Astro.cookies.get('admin_session')?.value;
-const pageTitle = title ? `${title} — ${storeName} admin` : `${storeName} admin`;
+const pageTitle = title
+  ? t('admin.layout.pageTitle', { title, store: storeName })
+  : t('admin.layout.pageTitleDefault', { store: storeName });
 // Configuration that fails closed blocks checkout for physical orders, and the only
 // other signal is a Worker log nobody is watching. Surface it on EVERY admin page,
 // not just the shipping one — the merchant should not have to go looking to find
 // out that they cannot take orders. Resolution is already loaded for this request,
 // so this costs no query.
 const shippingIssue = shippingFor(Astro.locals.settings).issue;
+// Resolution reasons are English (they feed the logs); re-derive in the admin's language.
+const shippingIssueReason =
+  shippingIssue &&
+  localizedShippingIssue(
+    shippingIssue,
+    Astro.locals.settings?.shippingConfig ?? { status: 'absent' },
+    config.shipping,
+    Astro.locals.i18n,
+  );
 const inventoryExceptionCount = await countUnresolvedInventoryExceptions(env.DB);
 
 const nav: { key: Section; label: string; href: string }[] = [
-  { key: 'dashboard', label: 'Dashboard', href: '/admin' },
-  { key: 'products', label: 'Products', href: '/admin/products' },
-  { key: 'orders', label: 'Orders', href: '/admin/orders' },
-  { key: 'customers', label: 'Customers', href: '/admin/customers' },
-  { key: 'categories', label: 'Categories', href: '/admin/categories' },
-  { key: 'pages', label: 'Pages', href: '/admin/pages' },
-  { key: 'navigation', label: 'Navigation', href: '/admin/navigation' },
-  { key: 'shipping', label: 'Shipping', href: '/admin/shipping' },
-  { key: 'members', label: 'Member access', href: '/admin/member-access' },
-  { key: 'media', label: 'Media', href: '/admin/media' },
-  { key: 'settings', label: 'Settings', href: '/admin/settings' },
-  { key: 'password', label: 'Password', href: '/admin/password' },
+  { key: 'dashboard', label: t('admin.nav.dashboard'), href: '/admin' },
+  { key: 'products', label: t('admin.nav.products'), href: '/admin/products' },
+  { key: 'orders', label: t('admin.nav.orders'), href: '/admin/orders' },
+  { key: 'customers', label: t('admin.nav.customers'), href: '/admin/customers' },
+  { key: 'categories', label: t('admin.nav.categories'), href: '/admin/categories' },
+  { key: 'pages', label: t('admin.nav.pages'), href: '/admin/pages' },
+  { key: 'navigation', label: t('admin.nav.navigation'), href: '/admin/navigation' },
+  { key: 'shipping', label: t('admin.nav.shipping'), href: '/admin/shipping' },
+  { key: 'members', label: t('admin.nav.members'), href: '/admin/member-access' },
+  { key: 'media', label: t('admin.nav.media'), href: '/admin/media' },
+  { key: 'settings', label: t('admin.nav.settings'), href: '/admin/settings' },
+  { key: 'password', label: t('admin.nav.password'), href: '/admin/password' },
 ];
 // Label of the section we're on — shown in the collapsed mobile disclosure.
-const currentLabel = nav.find((n) => n.key === active)?.label ?? 'Menu';
+const currentLabel = nav.find((n) => n.key === active)?.label ?? t('admin.nav.menu');
 ---
 
 <!doctype html>
-<html lang="en">
+<html lang={locale}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -90,7 +104,7 @@ const currentLabel = nav.find((n) => n.key === active)?.label ?? 'Menu';
           id="admin-nav"
           data-admin-nav-toggle
           class="peer sr-only"
-          aria-label="Toggle admin sections"
+          aria-label={t('admin.nav.toggle')}
         />
         <label
           for="admin-nav"
@@ -98,7 +112,7 @@ const currentLabel = nav.find((n) => n.key === active)?.label ?? 'Menu';
           class="flex cursor-pointer select-none items-center justify-between gap-3 rounded-md border border-line bg-white/60 px-4 py-3 transition hover:border-brand sm:hidden"
         >
           <span class="flex flex-col gap-0.5">
-            <span class="text-[0.625rem] uppercase tracking-[0.25em] text-gray-400">Admin</span>
+            <span class="text-[0.625rem] uppercase tracking-[0.25em] text-gray-400">{t('admin.nav.heading')}</span>
             <span class="font-serif text-lg leading-none tracking-tight text-gray-900">{currentLabel}</span>
           </span>
           <svg
@@ -139,9 +153,34 @@ const currentLabel = nav.find((n) => n.key === active)?.label ?? 'Menu';
         </nav>
 
         <div class="mt-4 flex gap-4 text-xs uppercase tracking-widest text-gray-400 sm:mt-8 sm:flex-col sm:gap-2">
-          <a href="/" class="hover:text-brand">&larr; View store</a>
-          {showLogout && <a href="/admin/logout" class="hover:text-brand">Log out</a>}
+          <a href="/" class="hover:text-brand">&larr; {t('admin.layout.viewStore')}</a>
+          {showLogout && <a href="/admin/logout" class="hover:text-brand">{t('admin.layout.logOut')}</a>}
         </div>
+
+        {/* Per-browser admin language: one submit button per bundled locale, so it
+            works without JS. The store's own language is set in store.config.ts. */}
+        <form
+          method="post"
+          action="/api/admin/locale"
+          class="mt-4 flex flex-wrap gap-x-3 gap-y-1 text-xs text-gray-400"
+          aria-label={t('admin.language')}
+        >
+          <input type="hidden" name="next" value={Astro.url.pathname + Astro.url.search} />
+          {
+            Object.entries(LOCALES).map(([code, info]) => (
+              <button
+                type="submit"
+                name="locale"
+                value={code}
+                lang={code}
+                aria-current={code === locale ? 'true' : undefined}
+                class:list={['hover:text-brand', code === locale && 'font-semibold text-ink']}
+              >
+                {info.label}
+              </button>
+            ))
+          }
+        </form>
       </aside>
 
       <main class="min-w-0 flex-1">
@@ -152,8 +191,7 @@ const currentLabel = nav.find((n) => n.key === active)?.label ?? 'Menu';
               class="mb-6 flex items-center justify-between gap-3 rounded-md border border-brand/30 bg-brand/5 px-4 py-3 text-sm text-gray-700 transition hover:border-brand"
             >
               <span>
-                <strong class="font-semibold">Finish setting up your store</strong> — store name,
-                payment status, and more.
+                <Fragment set:html={th('admin.layout.setupNudge')} />
               </span>
               <span aria-hidden="true" class="text-brand">&rarr;</span>
             </a>
@@ -162,10 +200,7 @@ const currentLabel = nav.find((n) => n.key === active)?.label ?? 'Menu';
         {
           Astro.locals.settings && paymentsInDemoMode(Astro.locals.settings) && (
             <div class="mb-6 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-              <strong class="font-semibold">No real payment method configured.</strong> Only{' '}
-              <strong>Demo checkout</strong> can take orders right now — they're recorded and tagged{' '}
-              <code class="rounded bg-amber-100 px-1 text-xs">demo</code>. Shoppers see setup links
-              for Card &amp; Lightning until you add a key. Demo stays available alongside real rails.
+              <Fragment set:html={th('admin.layout.demoMode')} />
             </div>
           )
         }
@@ -176,8 +211,7 @@ const currentLabel = nav.find((n) => n.key === active)?.label ?? 'Menu';
               class="mb-6 flex items-center justify-between gap-3 rounded-md border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800 transition hover:border-red-500"
             >
               <span>
-                <strong class="font-semibold">Shipping checkout is blocked by invalid configuration:</strong>{' '}
-                {shippingIssue.reason}
+                <Fragment set:html={th('admin.layout.shippingBlocked', { reason: shippingIssueReason ?? '' })} />
               </span>
               <span aria-hidden="true">&rarr;</span>
             </a>
@@ -190,8 +224,9 @@ const currentLabel = nav.find((n) => n.key === active)?.label ?? 'Menu';
               class="mb-6 flex items-center justify-between gap-3 rounded-md border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800 transition hover:border-red-500"
             >
               <span>
-                <strong class="font-semibold">Inventory needs attention.</strong>{' '}
-                {inventoryExceptionCount} paid order line{inventoryExceptionCount === 1 ? '' : 's'} arrived after its stock hold ended and could not be fully deducted. Open the affected orders and reconcile stock.
+                <Fragment
+                  set:html={th('admin.layout.inventoryAttention', { count: inventoryExceptionCount })}
+                />
               </span>
               <span aria-hidden="true">&rarr;</span>
             </a>

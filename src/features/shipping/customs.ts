@@ -5,7 +5,8 @@
  * Pure helpers — no D1 / cloudflare:workers — so unit tests stay portable.
  */
 
-import { toMajorUnits } from '../../money.ts';
+import { enI18n, type I18n } from "../../i18n/core.ts";
+import { toMajorUnits } from "../../money.ts";
 
 export interface CustomsProductFields {
   hs_code: string | null;
@@ -54,7 +55,10 @@ export type CustomsBuildResult =
     };
 
 /** Cross-border when ISO alpha-2 countries differ (case-insensitive). */
-export function needsCustomsDeclaration(fromCountry: string, toCountry: string): boolean {
+export function needsCustomsDeclaration(
+  fromCountry: string,
+  toCountry: string,
+): boolean {
   const a = fromCountry.trim().toUpperCase();
   const b = toCountry.trim().toUpperCase();
   return a.length === 2 && b.length === 2 && a !== b;
@@ -62,7 +66,7 @@ export function needsCustomsDeclaration(fromCountry: string, toCountry: string):
 
 /** Digits only, 6–13 chars (HS-6 through long national extensions). */
 export function normalizeHsCode(raw: string): string | null {
-  const digits = raw.replace(/\D/g, '');
+  const digits = raw.replace(/\D/g, "");
   if (digits.length < 6 || digits.length > 13) return null;
   return digits;
 }
@@ -76,15 +80,18 @@ export function normalizeOriginCountry(raw: string): string | null {
  * Build a declaration from paid order lines + product customs fields.
  * `parcelWeightGrams` fills in when a product has no weight (split across units).
  */
-export function buildCustomsDeclaration(input: {
-  lines: CustomsOrderLine[];
-  productsById: Map<number, CustomsProductFields>;
-  currency: string;
-  parcelWeightGrams: number;
-  eori?: string;
-  vatNumber?: string;
-  certifySigner?: string;
-}): CustomsBuildResult {
+export function buildCustomsDeclaration(
+  input: {
+    lines: CustomsOrderLine[];
+    productsById: Map<number, CustomsProductFields>;
+    currency: string;
+    parcelWeightGrams: number;
+    eori?: string;
+    vatNumber?: string;
+    certifySigner?: string;
+  },
+  i18n: I18n = enI18n,
+): CustomsBuildResult {
   const shippable = input.lines.filter((l) => {
     if (l.quantity <= 0) return false;
     if (l.product_id == null) return true;
@@ -92,7 +99,7 @@ export function buildCustomsDeclaration(input: {
     return !p || p.requires_shipping === 1;
   });
   if (shippable.length === 0) {
-    return { ok: false, missing: ['This order has no shippable line items to declare.'] };
+    return { ok: false, missing: [i18n.t("adminOrders.customs.noShippable")] };
   }
 
   const totalUnits = shippable.reduce((s, l) => s + l.quantity, 0);
@@ -106,12 +113,19 @@ export function buildCustomsDeclaration(input: {
 
   for (const line of shippable) {
     if (line.product_id == null) {
-      missing.push(`“${line.name}” has no linked product — set HS code and origin on a product, or remove the line.`);
+      missing.push(
+        i18n.t("adminOrders.customs.noLinkedProduct", { name: line.name }),
+      );
       continue;
     }
     const product = input.productsById.get(line.product_id);
     if (!product) {
-      missing.push(`“${line.name}” (product #${line.product_id}) is missing from the catalogue.`);
+      missing.push(
+        i18n.t("adminOrders.customs.missingProduct", {
+          name: line.name,
+          id: line.product_id,
+        }),
+      );
       continue;
     }
     const hs = product.hs_code ? normalizeHsCode(product.hs_code) : null;
@@ -119,14 +133,18 @@ export function buildCustomsDeclaration(input: {
       ? normalizeOriginCountry(product.country_of_origin)
       : null;
     if (!hs) {
-      missing.push(`“${line.name}” needs a customs HS code (Admin → product).`);
+      missing.push(i18n.t("adminOrders.customs.needsHs", { name: line.name }));
     }
     if (!origin) {
-      missing.push(`“${line.name}” needs a country of origin (Admin → product).`);
+      missing.push(
+        i18n.t("adminOrders.customs.needsOrigin", { name: line.name }),
+      );
     }
     if (!hs || !origin) continue;
 
-    const desc = (product.customs_description ?? line.name).trim().slice(0, 200) || line.name;
+    const desc =
+      (product.customs_description ?? line.name).trim().slice(0, 200) ||
+      line.name;
     const unitWeight =
       product.weight_grams != null && product.weight_grams > 0
         ? product.weight_grams
@@ -144,7 +162,7 @@ export function buildCustomsDeclaration(input: {
 
   if (missing.length > 0) return { ok: false, missing };
   if (items.length === 0) {
-    return { ok: false, missing: ['Could not build any customs lines for this order.'] };
+    return { ok: false, missing: [i18n.t("adminOrders.customs.noLines")] };
   }
 
   return {
@@ -154,7 +172,9 @@ export function buildCustomsDeclaration(input: {
       currency: input.currency.toUpperCase(),
       ...(input.eori?.trim() && { eori: input.eori.trim() }),
       ...(input.vatNumber?.trim() && { vatNumber: input.vatNumber.trim() }),
-      ...(input.certifySigner?.trim() && { certifySigner: input.certifySigner.trim() }),
+      ...(input.certifySigner?.trim() && {
+        certifySigner: input.certifySigner.trim(),
+      }),
     },
   };
 }

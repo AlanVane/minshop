@@ -18,6 +18,7 @@ const publicOnly = hideMembersOnlyProducts(
   Astro.locals.settings,
   Astro.locals.memberAuthenticated,
 );
+const { i18n } = Astro.locals;
 const loaded = await loadProductDetail(env.DB, {
   slug: Astro.params.slug,
   publicOnly,
@@ -26,6 +27,7 @@ const loaded = await loadProductDetail(env.DB, {
   imageBaseUrl: getConfig().images.baseUrl,
   delivery: Astro.locals.settings?.imageDelivery,
   currency: getConfig().currency,
+  intl: i18n.intl,
   origin: publicOrigin(Astro.url.origin, env.CANONICAL_ORIGIN),
   pathname: Astro.url.pathname,
 });
@@ -39,7 +41,7 @@ if (loaded.status === 'not_found') {
   if (redirect) {
     return Astro.redirect(`/products/${encodeURIComponent(redirect)}${Astro.url.search}`, 301);
   }
-  return new Response('Not found', { status: 404 });
+  return new Response(i18n.t('storefront.error.notFound'), { status: 404 });
 }
 
 if (hideMembersOnlyProducts(Astro.locals.settings, Astro.locals.memberAuthenticated)) {
@@ -61,7 +63,7 @@ if (loaded.backfillRelated) {
 ---
 
 <Layout title={seo.title} description={seo.description ?? undefined} image={seo.imagePath}>
-  <ProductDetail model={model} purchase={purchase} />
+  <ProductDetail model={model} purchase={purchase} i18n={i18n} />
 
   <script is:inline type="application/ld+json" set:html={seo.jsonLd} />
 
@@ -132,7 +134,8 @@ if (loaded.backfillRelated) {
           await navigator.clipboard.writeText(url);
           if (label) {
             const prev = label.textContent;
-            label.textContent = 'Link copied';
+            // The theme renders the translated text; English if it predates that.
+            label.textContent = btn.dataset.shareCopied || 'Link copied';
             setTimeout(() => {
               label.textContent = prev;
             }, 1500);

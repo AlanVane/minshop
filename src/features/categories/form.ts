@@ -1,3 +1,4 @@
+import { enI18n, type I18n } from '../../i18n/core.ts';
 import { parsePublicId } from '../ids/publicId';
 
 /** Parsed category form fields (slug + parent resolved by the endpoint). */
@@ -12,9 +13,10 @@ export interface ParsedCategoryForm {
 
 export function parseCategoryForm(
   form: FormData,
+  i18n: I18n = enI18n,
 ): { data: ParsedCategoryForm } | { error: string } {
   const name = String(form.get('name') ?? '').trim();
-  if (!name) return { error: 'Name is required.' };
+  if (!name) return { error: i18n.t('adminProducts.categoryForm.nameRequired') };
 
   const slugInput = String(form.get('slug') ?? '').trim();
 
@@ -23,7 +25,7 @@ export function parseCategoryForm(
   let parentPublicId: string | null = null;
   if (parentRaw) {
     parentPublicId = parsePublicId(parentRaw, 'category');
-    if (!parentPublicId) return { error: 'Invalid parent category.' };
+    if (!parentPublicId) return { error: i18n.t('adminProducts.categoryForm.invalidParent') };
   }
 
   return {
