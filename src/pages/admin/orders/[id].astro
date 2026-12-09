@@ -2,7 +2,7 @@
 import { env } from 'cloudflare:workers';
 import AdminLayout from '../../../layouts/AdminLayout.astro';
 import { formatPrice, formatDate, getConfig } from '../../../config';
-import { getOrderByPublicId, listOrderItemsWithImages, listOrderInventoryExceptions } from '../../../features/orders/db';
+import { getOrderByPublicId, listOrderItemsWithImages, listOrderInventoryExceptions, listOrderSnapshotIssues } from '../../../features/orders/db';
 import { getProductsByIds } from '../../../features/products/db';
 import {
   buildCustomsDeclaration,
@@ -89,6 +89,7 @@ const outcomeLabel = (outcome: string) =>
 const timeZone = Astro.locals.settings?.timeZone ?? getConfig().timeZone;
 const items = await listOrderItemsWithImages(env.DB, order.id);
 const inventoryExceptions = await listOrderInventoryExceptions(env.DB, order.id);
+const snapshotIssues = await listOrderSnapshotIssues(env.DB, order.id);
 const fulfilled = order.fulfillment_status === 'fulfilled';
 const weightUnit = Astro.locals.settings?.weightUnit ?? 'g';
 
@@ -282,6 +283,35 @@ const willEmailCustomer =
               <input type="hidden" name="exception_id" value={entry.public_id} />
               <button class="rounded border border-red-400 px-3 py-1.5 font-medium hover:bg-red-100">{t('adminOrders.detail.markReconciled')}</button>
             </form>
+          ))}
+        </div>
+      </section>
+    )
+  }
+
+  {
+    snapshotIssues.some((issue) => !issue.resolved_at) && (
+      <section class="mb-8 rounded-md border border-red-300 bg-red-50 p-4 text-sm text-red-900">
+        <h2 class="font-semibold">{t('adminOrders.detail.snapshotTitle')}</h2>
+        <p class="mt-1">{t('adminOrders.detail.snapshotHelp')}</p>
+        <div class="mt-4 space-y-3">
+          {snapshotIssues.filter((issue) => !issue.resolved_at).map((issue) => (
+            <div class="rounded border border-red-200 bg-white/60 p-3">
+              <p><span class="font-medium">{t('adminOrders.detail.snapshotSource')}:</span> {issue.source}</p>
+              {issue.reference && (
+                <p class="mt-1"><span class="font-medium">{t('adminOrders.detail.snapshotReference')}:</span> <span class="break-all font-mono">{issue.reference}</span></p>
+              )}
+              {issue.raw && (
+                <div class="mt-2">
+                  <p class="font-medium">{t('adminOrders.detail.snapshotRaw')}:</p>
+                  <pre class="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-red-50/70 p-2 text-xs">{issue.raw}</pre>
+                </div>
+              )}
+              <form method="post" action={`/api/admin/orders/${publicId}`} class="mt-3">
+                <input type="hidden" name="_action" value="resolve_snapshot_issue" />
+                <button class="rounded border border-red-400 px-3 py-1.5 font-medium hover:bg-red-100">{t('adminOrders.detail.snapshotResolve')}</button>
+              </form>
+            </div>
           ))}
         </div>
       </section>

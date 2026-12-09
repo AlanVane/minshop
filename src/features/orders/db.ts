@@ -5,6 +5,7 @@ import {
 } from '../products/stock.ts';
 import { generatePublicId } from '../ids/publicId.ts';
 import { normalizeOrderEmail } from './email.ts';
+import { SNAPSHOT_ISSUE_RAW_MAX } from './checkoutSnapshot.ts';
 
 export interface ShippingAddress {
   name: string | null;
@@ -152,6 +153,74 @@ export async function resolveInventoryException(
   return (result.meta.changes ?? 0) > 0;
 }
 
+/** A paid order whose provider snapshot could not be parsed. */
+export interface SnapshotIssue {
+  source: string;
+  reference: string | null;
+  raw: string;
+}
+
+export interface SnapshotIssueRow {
+  order_id: number;
+  order_public_id: string;
+  source: string;
+  reference: string | null;
+  raw: string | null;
+  created_at: string;
+  resolved_at: string | null;
+  resolved_by: string | null;
+}
+
+export async function listOrderSnapshotIssues(
+  db: D1Database,
+  orderId: number,
+): Promise<SnapshotIssueRow[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT e.*, o.public_id AS order_public_id
+       FROM order_snapshot_issues e
+       JOIN orders o ON o.id = e.order_id
+       WHERE e.order_id = ?
+       ORDER BY e.created_at DESC`,
+    )
+    .bind(orderId)
+    .all<SnapshotIssueRow>();
+  return results ?? [];
+}
+
+export async function listUnresolvedSnapshotIssues(
+  db: D1Database,
+  limit = 50,
+): Promise<SnapshotIssueRow[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT e.*, o.public_id AS order_public_id
+       FROM order_snapshot_issues e
+       JOIN orders o ON o.id = e.order_id
+       WHERE e.resolved_at IS NULL
+       ORDER BY e.created_at DESC LIMIT ?`,
+    )
+    .bind(limit)
+    .all<SnapshotIssueRow>();
+  return results ?? [];
+}
+
+export async function resolveSnapshotIssue(
+  db: D1Database,
+  orderId: number,
+  resolvedBy: string | null,
+): Promise<boolean> {
+  const result = await db
+    .prepare(
+      `UPDATE order_snapshot_issues
+       SET resolved_at = datetime('now'), resolved_by = ?
+       WHERE order_id = ? AND resolved_at IS NULL`,
+    )
+    .bind(resolvedBy, orderId)
+    .run();
+  return (result.meta.changes ?? 0) > 0;
+}
+
 /** A paid order to persist, in provider-agnostic terms. */
 export interface PaidOrderInput {
   providerSessionId: string;
@@ -181,6 +250,8 @@ export interface PaidOrderInput {
    */
   providerPaymentId?: string | null;
   items?: OrderItemInput[];
+  /** Set when the provider snapshot could not be parsed; persisted with the order. */
+  snapshotIssue?: SnapshotIssue | null;
   /**
    * pending_payments row to mark settled in the same batch as the order insert
    * (saves the separate markPendingSettled round trip — meaningful when the D1
@@ -724,6 +795,25 @@ export async function recordPaidOrder(
         quantity: it.quantity,
       });
     }
+  }
+
+  if (o.snapshotIssue) {
+    stmts.push(
+      db
+        .prepare(
+          `INSERT INTO order_snapshot_issues (order_id, source, reference, raw)
+           SELECT o.id, ?, ?, ? FROM orders o
+            WHERE o.provider_session_id = ? AND o.settlement_token = ?
+           ON CONFLICT(order_id) DO NOTHING`,
+        )
+        .bind(
+          o.snapshotIssue.source,
+          o.snapshotIssue.reference,
+          o.snapshotIssue.raw.slice(0, SNAPSHOT_ISSUE_RAW_MAX),
+          o.providerSessionId,
+          settlementToken,
+        ),
+    );
   }
 
   if (o.reservationId) {

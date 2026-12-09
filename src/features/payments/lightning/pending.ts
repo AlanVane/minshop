@@ -1,6 +1,6 @@
 import type { D1Database } from '@cloudflare/workers-types';
-import type { PaidOrderInput, OrderItemInput, ShippingAddress } from '../../orders/db';
-import { parseCheckoutSnapshot } from '../../orders/checkoutSnapshot.ts';
+import type { PaidOrderInput, OrderItemInput, ShippingAddress, SnapshotIssue } from '../../orders/db';
+import { parseCheckoutSnapshot, SNAPSHOT_ISSUE_RAW_MAX } from '../../orders/checkoutSnapshot.ts';
 
 /**
  * Pending payments — the in-flight state between starting a hosted checkout
@@ -145,11 +145,17 @@ export async function touchPendingExpiry(
  */
 export function pendingToPaidOrder(p: PendingPayment): PaidOrderInput {
   let items: OrderItemInput[] = [];
+  let snapshotIssue: SnapshotIssue | null = null;
   if (p.items) {
     const parsed = parseCheckoutSnapshot(p.items);
     if (parsed) {
       items = parsed;
     } else {
+      snapshotIssue = {
+        source: 'pending_payment',
+        reference: p.public_id,
+        raw: p.items.slice(0, SNAPSHOT_ISSUE_RAW_MAX),
+      };
       // A paid order still needs its header recorded; log the corrupt snapshot
       // so the missing lines are diagnosable instead of silently disappearing.
       console.error(
@@ -182,6 +188,7 @@ export function pendingToPaidOrder(p: PendingPayment): PaidOrderInput {
     shippingAddress,
     currency: p.currency,
     items,
+    snapshotIssue,
     // Settle this pending row inside the order batch — no separate round trip.
     settlePaymentHash: p.payment_hash,
   };

@@ -9,6 +9,7 @@ import {
   recordClickDropPush,
   type ShippingAddress,
   resolveInventoryException,
+  resolveSnapshotIssue,
 } from "../../../../features/orders/db";
 import { getProductsByIds } from "../../../../features/products/db";
 import { getSecret } from "../../../../features/secrets/store";
@@ -118,6 +119,13 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
     return resolved
       ? notice(t("adminOrders.api.inventoryReconciled"))
       : fail(t("adminOrders.api.inventoryAlreadyResolved"));
+  }
+
+  if (action === "resolve_snapshot_issue") {
+    const resolved = await resolveSnapshotIssue(env.DB, id, admin);
+    return resolved
+      ? notice(t("adminOrders.api.snapshotIssueResolved"))
+      : fail(t("adminOrders.api.snapshotIssueAlreadyResolved"));
   }
 
   // Rotate the guest access token and email the customer the replacement link.

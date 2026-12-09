@@ -11,7 +11,7 @@ import {
   reserveInventory,
 } from '../../src/features/orders/reservations.ts';
 import { reservationItems } from '../../src/features/orders/reservationItems.ts';
-import { recordPaidOrder } from '../../src/features/orders/db.ts';
+import { listOrderSnapshotIssues, recordPaidOrder, resolveSnapshotIssue } from '../../src/features/orders/db.ts';
 import { pendingToPaidOrder } from '../../src/features/payments/lightning/pending.ts';
 import {
   claimNotification,
@@ -38,6 +38,7 @@ try {
     "CREATE TABLE checkout_reservations (public_id TEXT PRIMARY KEY, items TEXT NOT NULL, payment_method TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active', expires_at TEXT NOT NULL, terminal_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')))",
     "CREATE TABLE order_item_ids (public_id TEXT PRIMARY KEY, order_public_id TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))",
     "CREATE TABLE order_inventory_exceptions (id INTEGER PRIMARY KEY AUTOINCREMENT, public_id TEXT NOT NULL UNIQUE, order_id INTEGER NOT NULL, product_id INTEGER NOT NULL, variant_id INTEGER, requested_qty INTEGER NOT NULL, consumed_qty INTEGER NOT NULL, shortfall_qty INTEGER NOT NULL, resolved_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')))",
+    "CREATE TABLE order_snapshot_issues (order_id INTEGER PRIMARY KEY, source TEXT NOT NULL, reference TEXT, raw TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')), resolved_at TEXT, resolved_by TEXT)",
     // Just the columns recordPaidOrder's batched settle statement touches.
     "CREATE TABLE pending_payments (payment_hash TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'pending')",
     // Outbox rows are born inside the same batch (0032).
@@ -233,6 +234,33 @@ try {
   );
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM order_items').first()).n, 1);
 
+  // A corrupt provider snapshot still records the paid order; the issue row is
+  // written in the same batch and can be resolved from the admin.
+  const issueSession = 'provider-session-snapshot-issue';
+  assert(
+    await recordPaidOrder(db, {
+      providerSessionId: issueSession,
+      publicId: crypto.randomUUID(),
+      email: 'buyer@example.com',
+      amountTotalCents: 1200,
+      currency: 'usd',
+      items: [],
+      snapshotIssue: { source: 'stripe', reference: 'cs_test_issue', raw: 'not json' },
+    }),
+  );
+  const issueOrder = await db
+    .prepare('SELECT id FROM orders WHERE provider_session_id = ?')
+    .bind(issueSession)
+    .first();
+  assert(issueOrder?.id);
+  const issues = await listOrderSnapshotIssues(db, issueOrder.id);
+  assert.equal(issues.length, 1);
+  assert.equal(issues[0].source, 'stripe');
+  assert.equal(issues[0].reference, 'cs_test_issue');
+  assert.equal(issues[0].raw, 'not json');
+  assert.equal(await resolveSnapshotIssue(db, issueOrder.id, 'admin@example.com'), true);
+  assert.equal(await resolveSnapshotIssue(db, issueOrder.id, 'admin@example.com'), false);
+
   // Demo uses the same hold-and-settle lifecycle: checkout decrements once,
   // approval settles the hold, and settlement cannot decrement a second time.
   await db
@@ -412,9 +440,9 @@ try {
     (await db.prepare("SELECT status FROM pending_payments WHERE payment_hash = 'blocked-payment'").first()).status,
     'pending',
   );
-  // ...and no outbox rows either: no order, no email intent. (6 = the three
+  // ...and no outbox rows either: no order, no email intent. (8 = the four
   // successful orders above × two kinds; the blocked one added none.)
-  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM order_notifications').first()).n, 6);
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM order_notifications').first()).n, 8);
 
   // Outbox state machine against REAL D1 — the exact statements outboxStore.ts
   // ships, not a unit-test interpretation of them: claim exclusivity, expired-

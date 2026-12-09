@@ -10,6 +10,9 @@
  * one place that is actually constrained.
  */
 
+/** Keep a corrupt payload diagnosable without letting one row grow unbounded. */
+export const SNAPSHOT_ISSUE_RAW_MAX = 4000;
+
 export interface CheckoutSnapshotLine {
   product: { id: number };
   variantId: number | null;

@@ -27,6 +27,9 @@ export const adminOrders = {
   },
   'adminOrders.list.inventoryExceptionsHelp':
     'Questi ordini pagati sono arrivati dopo la scadenza della prenotazione delle scorte. Apri ciascun ordine per riconciliare la quantità venduta in eccesso.',
+  'adminOrders.list.snapshotIssuesTitle': 'Gli snapshot del carrello corrotti richiedono attenzione',
+  'adminOrders.list.snapshotIssuesHelp':
+    'Questi ordini pagati sono stati registrati senza righe perché non è stato possibile leggere lo snapshot del provider. Apri ogni ordine per verificarlo e risolverlo.',
   'adminOrders.list.unitsOversold': {
     one: '{count} unità venduta in eccesso',
     many: '{count} unità vendute in eccesso',
@@ -74,6 +77,13 @@ export const adminOrders = {
   'adminOrders.detail.inventoryLine':
     '<strong>{name}</strong>: quantità ordinata {requested}, disponibile al momento del pagamento solo {consumed} (eccedenza: {shortfall}).',
   'adminOrders.detail.inventoryItemFallback': 'Articolo dell’ordine',
+  'adminOrders.detail.snapshotTitle': 'Impossibile leggere lo snapshot del carrello',
+  'adminOrders.detail.snapshotHelp':
+    'Il pagamento e l’intestazione dell’ordine sono stati registrati, ma non è stato possibile ricostruire le righe. Controlla il valore grezzo, poi evadi o rimborsa l’ordine manualmente.',
+  'adminOrders.detail.snapshotSource': 'Origine',
+  'adminOrders.detail.snapshotReference': 'Riferimento',
+  'adminOrders.detail.snapshotRaw': 'Snapshot grezzo',
+  'adminOrders.detail.snapshotResolve': 'Segna come risolto',
   'adminOrders.detail.markReconciled': 'Segna come riconciliato',
   'adminOrders.detail.status': 'Stato',
   'adminOrders.detail.placed': 'Effettuato',
@@ -214,6 +224,9 @@ export const adminOrders = {
   'adminOrders.api.inventoryReconciled': 'Eccezione di inventario segnata come riconciliata.',
   'adminOrders.api.inventoryAlreadyResolved':
     'Questa eccezione di inventario è già stata risolta o non appartiene a questo ordine.',
+  'adminOrders.api.snapshotIssueResolved': 'Problema dello snapshot segnato come risolto.',
+  'adminOrders.api.snapshotIssueAlreadyResolved':
+    'Questo problema dello snapshot è già risolto o non appartiene a questo ordine.',
   'adminOrders.api.reissueNoEmail':
     'Questo ordine non ha un’email del cliente, quindi non è possibile inviare un nuovo link. Non è stato modificato nulla.',
   'adminOrders.api.reissueDemo':

@@ -43,6 +43,9 @@ export const adminOrders = {
   },
   'adminOrders.list.inventoryExceptionsHelp':
     'These paid orders arrived after their stock holds ended. Open each order to reconcile the oversold quantity.',
+  'adminOrders.list.snapshotIssuesTitle': 'Corrupt checkout snapshots need attention',
+  'adminOrders.list.snapshotIssuesHelp':
+    'These paid orders were recorded without line items because the provider snapshot could not be parsed. Open each order to review and resolve it.',
   'adminOrders.list.unitsOversold': {
     one: '{count} unit oversold',
     other: '{count} units oversold',
@@ -89,6 +92,13 @@ export const adminOrders = {
   'adminOrders.detail.inventoryLine':
     '<strong>{name}</strong>: ordered {requested}, only {consumed} available at settlement ({shortfall} oversold).',
   'adminOrders.detail.inventoryItemFallback': 'Order item',
+  'adminOrders.detail.snapshotTitle': 'Checkout snapshot could not be parsed',
+  'adminOrders.detail.snapshotHelp':
+    'The payment and order header were recorded, but no line items could be reconstructed. Review the raw value, then fulfil or refund the order manually.',
+  'adminOrders.detail.snapshotSource': 'Source',
+  'adminOrders.detail.snapshotReference': 'Reference',
+  'adminOrders.detail.snapshotRaw': 'Raw snapshot',
+  'adminOrders.detail.snapshotResolve': 'Mark resolved',
   'adminOrders.detail.markReconciled': 'Mark reconciled',
   'adminOrders.detail.status': 'Status',
   'adminOrders.detail.placed': 'Placed',
@@ -238,6 +248,9 @@ export const adminOrders = {
   'adminOrders.api.inventoryReconciled': 'Inventory exception marked reconciled.',
   'adminOrders.api.inventoryAlreadyResolved':
     'That inventory exception is already resolved or does not belong to this order.',
+  'adminOrders.api.snapshotIssueResolved': 'Snapshot issue marked resolved.',
+  'adminOrders.api.snapshotIssueAlreadyResolved':
+    'That snapshot issue is already resolved or does not belong to this order.',
   'adminOrders.api.reissueNoEmail':
     'This order has no customer email, so a new link cannot be delivered. Nothing was changed.',
   'adminOrders.api.reissueDemo':

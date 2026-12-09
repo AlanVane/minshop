@@ -7,7 +7,8 @@ import type {
 } from './provider';
 import { STRIPE_CHECKOUT_TTL_SECONDS } from './provider';
 import { stripeAllowedCountries } from './stripeCountries.ts';
-import { parseCheckoutSnapshot, type CheckoutSnapshotItem } from '../orders/checkoutSnapshot.ts';
+import { parseCheckoutSnapshot, SNAPSHOT_ISSUE_RAW_MAX, type CheckoutSnapshotItem } from '../orders/checkoutSnapshot.ts';
+import type { SnapshotIssue } from '../orders/db.ts';
 
 /**
  * The delivery mode a chosen Stripe rate encodes. Session creation stamps every
@@ -157,12 +158,18 @@ export function createStripeProvider(
 
         // Recover the line snapshot we stashed at checkout, if present.
         let items: CheckoutSnapshotItem[] | undefined;
+        let snapshotIssue: SnapshotIssue | null = null;
         const raw = session.metadata?.items;
         if (raw) {
           const parsed = parseCheckoutSnapshot(raw);
           if (parsed) {
             items = parsed;
           } else {
+            snapshotIssue = {
+              source: 'stripe',
+              reference: session.id,
+              raw: raw.slice(0, SNAPSHOT_ISSUE_RAW_MAX),
+            };
             // Record the order header without line items, but leave a trace so
             // the missing lines are diagnosable instead of silently vanishing.
             console.error(
@@ -257,6 +264,7 @@ export function createStripeProvider(
             shippingAddress,
             currency: session.currency ?? 'usd',
             items,
+            snapshotIssue,
           },
         };
       }

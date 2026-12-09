@@ -9,6 +9,7 @@ import {
   getOrderByPublicId,
   findOrderPublicIdByReference,
   listUnresolvedInventoryExceptions,
+  listUnresolvedSnapshotIssues,
 } from '../../../features/orders/db';
 import { orderByClause } from '../../../features/orders/sort';
 import { orderReference } from '../../../features/orders/number';
@@ -102,6 +103,7 @@ const arrow = (col: string) => (sort === col ? (dir === 'asc' ? ' ↑' : ' ↓')
 // they surface here rather than sitting silently in a table.
 const unmatched = await listUnmatchedRefundEvents(env.DB);
 const inventoryExceptions = await listUnresolvedInventoryExceptions(env.DB);
+const snapshotIssues = await listUnresolvedSnapshotIssues(env.DB);
 // The conflicting order for each matched event, so the warning can link and
 // label it by public ID + reference (never the row id). Bounded by the queue.
 const conflictOrders = new Map(
@@ -132,6 +134,24 @@ const refundErrorLabel = (code: string) =>
                 {t('adminOrders.detail.title', { ref: orderReference(entry.order_public_id, entry.order_id, onCfg) })}
               </a>{' '}
               — {t('adminOrders.list.unitsOversold', { count: entry.shortfall_qty })}
+            </li>
+          ))}
+        </ul>
+      </section>
+    )
+  }
+  {
+    snapshotIssues.length > 0 && (
+      <section id="snapshot-issues" class="mb-8 rounded-lg border border-red-300 bg-red-50 px-5 py-4">
+        <h2 class="text-sm font-medium text-red-900">{t('adminOrders.list.snapshotIssuesTitle')}</h2>
+        <p class="mt-1 text-xs text-red-800">{t('adminOrders.list.snapshotIssuesHelp')}</p>
+        <ul class="mt-3 space-y-2 text-sm text-red-900">
+          {snapshotIssues.map((issue) => (
+            <li>
+              <a class="font-medium underline" href={`/admin/orders/${issue.order_public_id}`}>
+                {t('adminOrders.detail.title', { ref: orderReference(issue.order_public_id, issue.order_id, onCfg) })}
+              </a>{' '}
+              — <span class="font-mono">{issue.source}</span>
             </li>
           ))}
         </ul>

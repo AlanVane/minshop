@@ -36,6 +36,9 @@ export const adminOrders = {
   },
   'adminOrders.list.inventoryExceptionsHelp':
     'Płatności za te zamówienia wpłynęły po wygaśnięciu rezerwacji towaru. Otwórz każde z nich, aby uzgodnić ilość sprzedaną ponad stan.',
+  'adminOrders.list.snapshotIssuesTitle': 'Uszkodzone migawki koszyka wymagają uwagi',
+  'adminOrders.list.snapshotIssuesHelp':
+    'Te opłacone zamówienia zapisano bez pozycji, ponieważ nie udało się odczytać migawki od dostawcy. Otwórz każde zamówienie, aby je sprawdzić i oznaczyć.',
   'adminOrders.list.unitsOversold': {
     one: 'Sprzedano {count} sztukę ponad stan',
     few: 'Sprzedano {count} sztuki ponad stan',
@@ -86,6 +89,13 @@ export const adminOrders = {
   'adminOrders.detail.inventoryLine':
     '<strong>{name}</strong>: zamówiono {requested}, przy rozliczeniu dostępne tylko {consumed} (sprzedano ponad stan: {shortfall}).',
   'adminOrders.detail.inventoryItemFallback': 'Pozycja zamówienia',
+  'adminOrders.detail.snapshotTitle': 'Nie udało się odczytać migawki koszyka',
+  'adminOrders.detail.snapshotHelp':
+    'Płatność i nagłówek zamówienia zostały zapisane, ale nie udało się odtworzyć pozycji. Sprawdź surową wartość, a następnie zrealizuj lub zwróć zamówienie ręcznie.',
+  'adminOrders.detail.snapshotSource': 'Źródło',
+  'adminOrders.detail.snapshotReference': 'Odwołanie',
+  'adminOrders.detail.snapshotRaw': 'Surowa migawka',
+  'adminOrders.detail.snapshotResolve': 'Oznacz jako rozwiązane',
   'adminOrders.detail.markReconciled': 'Oznacz jako uzgodnione',
   'adminOrders.detail.status': 'Status',
   'adminOrders.detail.placed': 'Złożono',
@@ -228,6 +238,9 @@ export const adminOrders = {
   'adminOrders.api.inventoryReconciled': 'Rozbieżność magazynowa oznaczona jako uzgodniona.',
   'adminOrders.api.inventoryAlreadyResolved':
     'Ta rozbieżność magazynowa została już rozwiązana lub nie dotyczy tego zamówienia.',
+  'adminOrders.api.snapshotIssueResolved': 'Problem migawki oznaczony jako rozwiązany.',
+  'adminOrders.api.snapshotIssueAlreadyResolved':
+    'Ten problem migawki jest już rozwiązany lub nie należy do tego zamówienia.',
   'adminOrders.api.reissueNoEmail':
     'To zamówienie nie ma adresu e-mail klienta, więc nie można wysłać nowego linku. Nic nie zostało zmienione.',
   'adminOrders.api.reissueDemo':
