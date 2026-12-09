@@ -16,7 +16,7 @@
 
 ### 2. OpenNode 废弃结账不释放库存（P1，已修复）
 
-状态：已批准并修复。`createCheckout()` 现在写入 `expires_at`（provider TTL + grace）；新增 `opennodeSweep.ts`，按 provider 的 `paid`/`expired` 状态结算或释放，并在 `worker.ts` 的定时任务中运行。旧的无 `expires_at` 行按 `created_at` 回退处理。新增适配器与 sweep 单测；实际释放路径复用已有的 reservation release 集成覆盖。
+状态：已批准并修复。`createCheckout()` 现在写入 `expires_at`（provider TTL + grace）；新增 `opennodeSweep.ts`，按 provider 的 `paid`、`expired`、`failed`、`underpaid` 状态结算或释放，并在 `worker.ts` 的定时任务中运行。旧的无 `expires_at` 行按 `created_at` 回退处理。新增适配器与 sweep 单测；实际释放路径复用已有的 reservation release 集成覆盖。
 
 ### 3. 魔法链接可重放，且可当作会话 cookie（P1，已修复）
 
@@ -30,9 +30,9 @@
 
 状态：已批准并修复。新增 `src/features/orders/csv.ts`，对 `= + - @`、制表符和回车开头的字段加单引号前缀，再按普通规则处理逗号/引号/换行；`export.csv.ts` 改用该函数。新增 `csv.test.ts` 覆盖普通值、引号、公式前缀和 CR。
 
-### 6. Windows 兼容残留（P3，已修复）
+### 6. Windows 兼容残留（P3，已修复，Windows 未实机验证）
 
-状态：已批准并修复。`vitest.config.ts` 的 alias 改用 `fileURLToPath()`；`deploy.mjs`、`verify-theme.mjs`、`backfill-public-ids.mjs` 在 Windows 下使用 `npx.cmd` 并启用 shell，`verify-theme` 的 node 步骤改用 `process.execPath`。`astro check` 与 scripts 测试通过。
+状态：已批准并修复。`vitest.config.ts` 的 alias 改用 `fileURLToPath()`；`deploy.mjs`、`verify-theme.mjs`、`backfill-public-ids.mjs` 在 Windows 下使用 `npx.cmd` 并启用 shell；`verify-theme` 的 node 步骤改用 `process.execPath` 且不启用 shell，避免路径含空格被拆分。Linux 上的 `astro check` 与 scripts 测试通过；未在 Windows 实机运行。
 
 ## 产品决策
 
@@ -52,7 +52,7 @@
 
 状态：已按语义拆分提交，并合并到本地 `main`，未 push。提交包括 magic-link、webhook、OpenNode sweep、购物车参数、CSV、Windows、索引、产品货币、后台快照、未使用参数和本文档。
 
-### 10. 过期资料与分支清理（已处理）
+### 10. 过期资料与分支清理（部分处理）
 
 - `docs/fork-review-2026-12-07.md`、`docs/pr-review-2026-12-07.md` 基于 `c964bf74`，其中多数 Wave 1/2 项已经合并，继续保留可能误导。
 - 本地 `merge/pr-*` 分支和与 `main` 无独有提交的 `fix/*` 分支可以清理。

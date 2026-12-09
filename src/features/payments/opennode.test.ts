@@ -120,17 +120,20 @@ describe('settleOpenNodeCharge', () => {
     );
   });
 
-  it('releases only an expired charge', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => chargeResponse('expired')));
-    const result = await settleOpenNodeCharge(
-      fakeDb(pendingRow),
-      KEY,
-      'https://api.test',
-      CHARGE_ID,
-    );
-    expect(result.type).toBe('opennode.expired');
-    expect(result.releaseReservationId).toBe(pendingRow.public_id);
-  });
+  it.each(['expired', 'failed', 'underpaid'])(
+    'releases only a terminal non-payment: %s',
+    async (status) => {
+      vi.stubGlobal('fetch', vi.fn(async () => chargeResponse(status)));
+      const result = await settleOpenNodeCharge(
+        fakeDb(pendingRow),
+        KEY,
+        'https://api.test',
+        CHARGE_ID,
+      );
+      expect(result.type).toBe(`opennode.${status}`);
+      expect(result.releaseReservationId).toBe(pendingRow.public_id);
+    },
+  );
 
   it('keeps the hold while the invoice may still be payable', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => chargeResponse('processing')));

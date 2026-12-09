@@ -77,8 +77,10 @@ export async function settleOpenNodeCharge(
       order: pendingToPaidOrder(pending),
     };
   }
-  if (status === 'expired') {
-    return { type: 'opennode.expired', releaseReservationId: pending.public_id };
+  // OpenNode treats these as terminal non-payments. expired is time-based;
+  // failed/underpaid mean the charge will not settle at the expected amount.
+  if (status === 'expired' || status === 'failed' || status === 'underpaid') {
+    return { type: `opennode.${status}`, releaseReservationId: pending.public_id };
   }
   return { type: `opennode.${status || 'unknown'}` };
 }
@@ -183,7 +185,11 @@ export function createOpenNodeProvider(
         throw new Error('OpenNode: bad webhook signature');
       }
       if (status !== 'paid') {
-        const pending = status === 'expired' ? await getPendingByHash(db, id) : null;
+        // Match the sweep: expired, failed, and underpaid are terminal
+        // non-payments and may release the hold. processing/unpaid may still pay.
+        const release =
+          status === 'expired' || status === 'failed' || status === 'underpaid';
+        const pending = release ? await getPendingByHash(db, id) : null;
         return {
           type: `opennode.${status ?? 'unknown'}`,
           releaseReservationId: pending?.public_id,
