@@ -5,7 +5,7 @@ import type {
   CheckoutResult,
   WebhookResult,
 } from './provider';
-import { OPENNODE_CHECKOUT_TTL_SECONDS } from './provider';
+import { OPENNODE_CHECKOUT_TTL_SECONDS, RESERVATION_EXPIRY_GRACE_SECONDS } from './provider';
 import {
   createPendingPayment,
   getPendingByHash,
@@ -24,6 +24,64 @@ import { storeI18n } from '../../i18n/index.ts';
  * Webhooks are verified by HMAC: `hashed_order == HMAC-SHA256(api_key, id)`.
  */
 const DEFAULT_BASE = 'https://api.opennode.com';
+
+interface OpenNodeCharge {
+  id?: string;
+  status?: string;
+}
+
+async function retrieveCharge(
+  base: string,
+  apiKey: string,
+  chargeId: string,
+): Promise<OpenNodeCharge> {
+  const res = await fetch(`${base}/v1/charge/${encodeURIComponent(chargeId)}`, {
+    headers: { Authorization: apiKey },
+  });
+  if (!res.ok) throw new Error(`OpenNode charge lookup failed: ${res.status}`);
+  const j = (await res.json()) as { data?: OpenNodeCharge };
+  if (!j.data) throw new Error('OpenNode: malformed charge response');
+  return j.data;
+}
+
+/**
+ * Re-fetch a charge the webhook never reported. Only OpenNode's own terminal
+ * "expired" status releases the inventory hold; processing/unpaid keeps it.
+ */
+export async function settleOpenNodeCharge(
+  db: D1Database,
+  apiKey: string,
+  baseUrl: string | undefined,
+  chargeId: string,
+): Promise<WebhookResult> {
+  const pending = await getPendingByHash(db, chargeId);
+  if (!pending || pending.backend !== 'opennode') return { type: 'opennode.unknown' };
+  if (pending.status === 'settled') {
+    return {
+      type: 'opennode.paid',
+      settlePendingPaymentId: chargeId,
+      order: pendingToPaidOrder(pending),
+    };
+  }
+
+  const charge = await retrieveCharge(
+    (baseUrl ?? DEFAULT_BASE).replace(/\/+$/, ''),
+    apiKey,
+    chargeId,
+  );
+  const status = (charge.status ?? '').toLowerCase();
+  if (status === 'paid') {
+    return {
+      type: 'opennode.paid',
+      settlePendingPaymentId: chargeId,
+      order: pendingToPaidOrder(pending),
+    };
+  }
+  if (status === 'expired') {
+    return { type: 'opennode.expired', releaseReservationId: pending.public_id };
+  }
+  return { type: `opennode.${status || 'unknown'}` };
+}
 
 async function hmacSha256Hex(key: string, message: string): Promise<string> {
   const k = await crypto.subtle.importKey(
@@ -82,7 +140,12 @@ export function createOpenNodeProvider(
       const url = j.data?.hosted_checkout_url;
       if (!id || !url) throw new Error('OpenNode: malformed charge response');
 
-      // Stash the cart snapshot — OpenNode's webhook won't return it.
+      // Stash the cart snapshot — OpenNode's webhook won't return it. The TTL
+      // matches the reservation hold (provider TTL + grace) so a lost callback
+      // becomes visible to the sweep at the same time stock is due back.
+      const expiresAt = new Date(
+        Date.now() + (OPENNODE_CHECKOUT_TTL_SECONDS + RESERVATION_EXPIRY_GRACE_SECONDS) * 1000,
+      ).toISOString();
       await createPendingPayment(db, {
         publicId,
         paymentHash: id, // charge id is the settlement key for OpenNode
@@ -101,7 +164,7 @@ export function createOpenNodeProvider(
           ? JSON.stringify(params.selectedShipping.address)
           : null,
         reservationId: params.metadata?.reservation_id ?? null,
-        expiresAt: null,
+        expiresAt,
       });
 
       return { url };

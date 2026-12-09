@@ -6,6 +6,7 @@ import { getSecret } from './features/secrets/store';
 import { getSetting } from './features/settings/db';
 import { syncPendingClickDropOrders } from './features/shipping/clickDropSync';
 import { sweepExpiredSumUpCheckouts } from './features/payments/sumupSweep';
+import { sweepExpiredOpenNodeCharges } from './features/payments/opennodeSweep';
 import { sweepExpiredPayPalOrders } from './features/payments/paypalSweep';
 import { sweepExpiredChipPurchases } from './features/payments/chipSweep';
 import { sweepExpiredPaystackTransactions } from './features/payments/paystackSweep';
@@ -54,6 +55,15 @@ async function runScheduledSweeps(): Promise<void> {
     }
   } catch (err) {
     console.error('Scheduled notification sweep failed:', err);
+  }
+
+  // OpenNode settlement/expiry is webhook-only. Re-fetch expired charges so a
+  // lost callback cannot hold inventory forever; only OpenNode's "expired"
+  // answer releases the reservation.
+  try {
+    await sweepExpiredOpenNodeCharges(db, origin);
+  } catch (err) {
+    console.error('Scheduled OpenNode sweep failed:', err);
   }
 
   // SumUp releases stock only from a return/webhook nudge. Re-fetch expired

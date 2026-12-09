@@ -1,6 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import type { D1Database } from '@cloudflare/workers-types';
-import { createOpenNodeProvider } from './opennode';
+import { createOpenNodeProvider, settleOpenNodeCharge } from './opennode';
 
 const KEY = 'opennode-api-key';
 const CHARGE_ID = 'charge-123';
@@ -53,6 +53,97 @@ function fakeDb(row: unknown): D1Database {
 function webhookBody(fields: Record<string, string>): string {
   return new URLSearchParams(fields).toString();
 }
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('OpenNode provider — createCheckout', () => {
+  it('records the expiry used by the stale-charge sweep', async () => {
+    const binds: unknown[][] = [];
+    const db = {
+      prepare() {
+        return {
+          bind(...args: unknown[]) {
+            binds.push(args);
+            return { run: async () => ({}) };
+          },
+        };
+      },
+    } as unknown as D1Database;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              data: { id: CHARGE_ID, hosted_checkout_url: 'https://pay.test' },
+            }),
+            { status: 200 },
+          ),
+      ),
+    );
+
+    const provider = createOpenNodeProvider(db, KEY);
+    await provider.createCheckout({
+      lineItems: [{ name: 'Mug', amountCents: 4200, currency: 'usd', quantity: 1 }],
+      successUrl: 'https://shop.test/order/ord_x',
+      cancelUrl: 'https://shop.test/cart',
+      metadata: { public_id: 'ord_x', reservation_id: 'res-1' },
+    });
+
+    expect(binds).toHaveLength(1);
+    // Columns: … ship_address, expires_at, reservation_id.
+    const expiresAt = binds[0][14];
+    expect(typeof expiresAt).toBe('string');
+    expect(Date.parse(expiresAt as string)).toBeGreaterThan(Date.now());
+  });
+});
+
+describe('settleOpenNodeCharge', () => {
+  const chargeResponse = (status: string) =>
+    new Response(JSON.stringify({ data: { status } }), { status: 200 });
+
+  it('settles a charge OpenNode reports paid', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => chargeResponse('paid')));
+    const result = await settleOpenNodeCharge(
+      fakeDb(pendingRow),
+      KEY,
+      'https://api.test/',
+      CHARGE_ID,
+    );
+    expect(result.type).toBe('opennode.paid');
+    expect(result.order?.providerSessionId).toBe(CHARGE_ID);
+    expect(fetch).toHaveBeenCalledWith(
+      `https://api.test/v1/charge/${CHARGE_ID}`,
+      expect.objectContaining({ headers: { Authorization: KEY } }),
+    );
+  });
+
+  it('releases only an expired charge', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => chargeResponse('expired')));
+    const result = await settleOpenNodeCharge(
+      fakeDb(pendingRow),
+      KEY,
+      'https://api.test',
+      CHARGE_ID,
+    );
+    expect(result.type).toBe('opennode.expired');
+    expect(result.releaseReservationId).toBe(pendingRow.public_id);
+  });
+
+  it('keeps the hold while the invoice may still be payable', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => chargeResponse('processing')));
+    const result = await settleOpenNodeCharge(
+      fakeDb(pendingRow),
+      KEY,
+      'https://api.test',
+      CHARGE_ID,
+    );
+    expect(result.type).toBe('opennode.processing');
+    expect(result.releaseReservationId).toBeUndefined();
+  });
+});
 
 describe('OpenNode provider — verifyWebhook', () => {
   it('accepts a correctly-signed paid webhook and returns the order from pending', async () => {
