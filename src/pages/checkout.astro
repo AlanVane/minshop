@@ -35,6 +35,7 @@ import {
   releaseInventoryReservation,
 } from '../features/orders/reservations';
 import { reservationItems } from '../features/orders/reservationItems.ts';
+import { encodeCheckoutSnapshot } from '../features/orders/checkoutSnapshot.ts';
 import { purgeStockProductCache } from '../features/cache/purge';
 
 const cfg = getConfig();
@@ -356,9 +357,7 @@ if (submitted && errors.length === 0 && (!requiresShipping || selectedShipping))
     await deleteGuestAccessIfUnsettled(env.DB, publicId);
     errors.push(t('checkout.error.reservationFailed'));
   } else {
-    const itemsJson = JSON.stringify(
-      lines.map((l) => ({ id: l.product.id, v: l.variantId, q: l.qty, n: l.name, p: l.unitPriceCents })),
-    );
+    const itemsJson = encodeCheckoutSnapshot(lines);
     try {
       // OpenNode, PayPal, SumUp, CHIP and Paystack reach their adapters with the
       // rate ALREADY chosen, so they charge and snapshot the merchant's real

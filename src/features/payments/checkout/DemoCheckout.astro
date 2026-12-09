@@ -1,6 +1,7 @@
 ---
 import { getConfig, formatPrice } from '../../../config';
 import type { PendingPayment } from '../lightning/pending';
+import { parseCheckoutSnapshot } from '../../../features/orders/checkoutSnapshot';
 
 // Simulated checkout view. Rendered by /pay/[publicId] for demo-backed payments.
 // The form posts back to that same route, which calls settleDemoCheckout().
@@ -23,14 +24,8 @@ const shipping = pending.shipping_cents
   ? formatPrice(pending.shipping_cents, pending.currency)
   : null;
 
-// Parse the cart snapshot for a line summary (same shape checkout stored).
-type Snap = { id: number; q: number; n: string; p: number };
-let items: Snap[] = [];
-try {
-  items = pending.items ? (JSON.parse(pending.items) as Snap[]) : [];
-} catch {
-  items = [];
-}
+// Parse the compact cart snapshot for a line summary.
+const items = parseCheckoutSnapshot(pending.items) ?? [];
 ---
 
 <div class="mx-auto max-w-md">
@@ -50,9 +45,9 @@ try {
       {items.map((it) => (
         <li class="flex items-center justify-between gap-3 py-2">
           <span class="min-w-0 truncate">
-            {it.n} <span class="text-faint">× {it.q}</span>
+            {it.name} <span class="text-faint">× {it.quantity}</span>
           </span>
-          <span class="shrink-0 tabular-nums">{formatPrice(it.p * it.q, pending.currency)}</span>
+          <span class="shrink-0 tabular-nums">{formatPrice(it.priceCents * it.quantity, pending.currency)}</span>
         </li>
       ))}
     </ul>

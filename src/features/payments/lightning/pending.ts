@@ -1,5 +1,6 @@
 import type { D1Database } from '@cloudflare/workers-types';
 import type { PaidOrderInput, OrderItemInput, ShippingAddress } from '../../orders/db';
+import { parseCheckoutSnapshot } from '../../orders/checkoutSnapshot.ts';
 
 /**
  * Pending payments — the in-flight state between starting a hosted checkout
@@ -18,7 +19,7 @@ export interface PendingPayment {
   amount_total_cents: number;
   currency: string;
   email: string | null;
-  items: string | null; // JSON: [{ id, q, n, p }]
+  items: string | null; // compact checkout snapshot (orders/checkoutSnapshot)
   shipping_cents: number;
   /** Which service was chosen, and what the shipment weighed when it was priced.
    *  Under weight bands the amount alone no longer explains itself. */
@@ -137,7 +138,7 @@ export async function touchPendingExpiry(
 }
 
 /**
- * Build a PaidOrderInput from a settled pending row (pure). The cart snapshot was
+ * Build a PaidOrderInput from a settled pending row (no bindings). The cart snapshot was
  * stored as the compact checkout snapshot shape: [{ id, q, n, p }].
  * Lives here (not in a provider) so it stays free of `cloudflare:workers` imports
  * and is unit-testable. Shared by the Lightning and OpenNode providers.
@@ -145,23 +146,19 @@ export async function touchPendingExpiry(
 export function pendingToPaidOrder(p: PendingPayment): PaidOrderInput {
   let items: OrderItemInput[] = [];
   if (p.items) {
-    try {
-      const raw = JSON.parse(p.items) as {
-        id: number;
-        q: number;
-        n: string;
-        p: number;
-        v?: number | null;
-      }[];
-      items = raw.map((r) => ({
-        productId: r.id,
-        variantId: r.v ?? null,
-        name: r.n,
-        priceCents: r.p,
-        quantity: r.q,
-      }));
-    } catch {
-      items = [];
+    const parsed = parseCheckoutSnapshot(p.items);
+    if (parsed) {
+      items = parsed;
+    } else {
+      // A paid order still needs its header recorded; log the corrupt snapshot
+      // so the missing lines are diagnosable instead of silently disappearing.
+      console.error(
+        JSON.stringify({
+          event: 'checkout_snapshot_parse_failed',
+          source: 'pending_payment',
+          publicId: p.public_id,
+        }),
+      );
     }
   }
   let shippingAddress: ShippingAddress | null = null;

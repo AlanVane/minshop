@@ -7,6 +7,7 @@ import type {
 } from './provider';
 import { STRIPE_CHECKOUT_TTL_SECONDS } from './provider';
 import { stripeAllowedCountries } from './stripeCountries.ts';
+import { parseCheckoutSnapshot, type CheckoutSnapshotItem } from '../orders/checkoutSnapshot.ts';
 
 /**
  * The delivery mode a chosen Stripe rate encodes. Session creation stamps every
@@ -155,26 +156,23 @@ export function createStripeProvider(
         }
 
         // Recover the line snapshot we stashed at checkout, if present.
-        let items;
+        let items: CheckoutSnapshotItem[] | undefined;
         const raw = session.metadata?.items;
         if (raw) {
-          try {
-            const parsed = JSON.parse(raw) as Array<{
-              id: number;
-              q: number;
-              n: string;
-              p: number;
-              v?: number | null;
-            }>;
-            items = parsed.map((x) => ({
-              productId: x.id,
-              variantId: x.v ?? null,
-              name: x.n,
-              priceCents: x.p,
-              quantity: x.q,
-            }));
-          } catch {
-            // Malformed metadata — record the order header without line items.
+          const parsed = parseCheckoutSnapshot(raw);
+          if (parsed) {
+            items = parsed;
+          } else {
+            // Record the order header without line items, but leave a trace so
+            // the missing lines are diagnosable instead of silently vanishing.
+            console.error(
+              JSON.stringify({
+                event: 'checkout_snapshot_parse_failed',
+                source: 'stripe',
+                session: session.id,
+                publicId: session.metadata?.public_id ?? null,
+              }),
+            );
           }
         }
 

@@ -64,6 +64,7 @@ import {
   reservationItems,
   type LineDraft,
 } from "../../features/orders/reservationItems.ts";
+import { encodeCheckoutSnapshot } from "../../features/orders/checkoutSnapshot.ts";
 import { purgeStockProductCache } from "../../features/cache/purge";
 import { lifecycleActive } from "../../features/digitalDelivery/rollout.ts";
 import { mintLightningOrder } from "../../features/payments/lightning-provider";
@@ -555,15 +556,7 @@ export const POST: APIRoute = async ({
       shipping,
       allowPromotionCodes: settings.discountsEnabled ?? cfg.discounts.enabled,
       automaticTax: settings.taxEnabled ?? cfg.tax.enabled,
-      orderItemsJson: JSON.stringify(
-        lines.map((l) => ({
-          id: l.product.id,
-          q: l.qty,
-          n: l.name,
-          p: l.unitPriceCents,
-          v: l.variantId,
-        })),
-      ),
+      orderItemsJson: encodeCheckoutSnapshot(lines),
       // Provider metadata stays bounded (and NEVER carries the access token);
       // the cart snapshot is held in D1.
       metadata: {
@@ -1110,15 +1103,7 @@ async function handleJsonCheckout(
           shippingLabel: chosen.label,
           shippingWeightGrams: inAppQuote.shipmentWeightGrams,
           deliveryMethod: chosen.pickup ? "pickup" : "shipping",
-          itemsJson: JSON.stringify(
-            lines.map((l) => ({
-              id: l.product.id,
-              v: l.variantId,
-              q: l.qty,
-              n: l.name,
-              p: l.unitPriceCents,
-            })),
-          ),
+          itemsJson: encodeCheckoutSnapshot(lines),
           email: shipTo.email,
           shippingAddress: {
             name: shipTo.name,
@@ -1249,15 +1234,7 @@ async function handleJsonCheckout(
       allowPromotionCodes:
         jsonSettings.discountsEnabled ?? cfg.discounts.enabled,
       automaticTax: jsonSettings.taxEnabled ?? cfg.tax.enabled,
-      orderItemsJson: JSON.stringify(
-        lines.map((l) => ({
-          id: l.product.id,
-          q: l.qty,
-          n: l.name,
-          p: l.unitPriceCents,
-          v: l.variantId,
-        })),
-      ),
+      orderItemsJson: encodeCheckoutSnapshot(lines),
       metadata: {
         public_id: publicId,
         reservation_id: publicId,
