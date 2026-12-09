@@ -24,14 +24,17 @@ const { id, source } = resolveTheme();
 const tsconfig = relative(process.cwd(), themeTsconfigPath(id));
 console.log(`verify:theme — ${id} (from ${source})`);
 
+// Windows resolves npx through npx.cmd; spawnSync needs the shell there.
+const npx = process.platform === 'win32' ? 'npx.cmd' : 'npx';
+const useShell = process.platform === 'win32';
 const steps = [
-  ['npx', ['vitest', 'run', 'test/storefront']],
-  ['npx', ['astro', 'check', '--tsconfig', tsconfig]],
-  ['npx', ['astro', 'build']],
-  ['node', ['scripts/check-built-css.mjs']],
+  [npx, ['vitest', 'run', 'test/storefront']],
+  [npx, ['astro', 'check', '--tsconfig', tsconfig]],
+  [npx, ['astro', 'build']],
+  [process.execPath, ['scripts/check-built-css.mjs']],
 ];
 
 for (const [cmd, args] of steps) {
-  const { status } = spawnSync(cmd, args, { stdio: 'inherit' });
+  const { status } = spawnSync(cmd, args, { stdio: 'inherit', shell: useShell });
   if (status !== 0) process.exit(status ?? 1);
 }

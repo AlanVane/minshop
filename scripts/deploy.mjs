@@ -10,6 +10,9 @@ import { executeDeployPlan } from './deploy-plan.mjs';
 const root = resolve(import.meta.dirname, '..');
 const args = process.argv.slice(2);
 const skipBuild = args.includes('--skip-build');
+// Windows resolves npx through npx.cmd; spawnSync needs the shell there.
+const npx = process.platform === 'win32' ? 'npx.cmd' : 'npx';
+const useShell = process.platform === 'win32';
 const preflightOnly = args.includes('--preflight-only');
 const generatedConfigPath = resolve(root, 'dist/server/wrangler.json');
 const stampPath = resolve(root, 'dist/theme.json');
@@ -26,6 +29,7 @@ function run(command, args) {
     cwd: root,
     env: process.env,
     stdio: 'inherit',
+    shell: useShell,
   });
   if (result.error) throw result.error;
   if (result.status !== 0) process.exit(result.status ?? 1);
@@ -146,10 +150,10 @@ async function purgeAfterDeploy(origin, secret) {
 const ops = {
   expectedTheme: theme.id,
   readStamp: () => (existsSync(stampPath) ? readFileSync(stampPath, 'utf8') : null),
-  build: () => run('npx', ['astro', 'build']),
+  build: () => run(npx, ['astro', 'build']),
   loadCacheConfig: () => deploymentCacheConfig(),
-  migrate: () => run('npx', ['wrangler', 'd1', 'migrations', 'apply', 'DB', '--remote']),
-  deploy: () => run('npx', ['wrangler', 'deploy']),
+  migrate: () => run(npx, ['wrangler', 'd1', 'migrations', 'apply', 'DB', '--remote']),
+  deploy: () => run(npx, ['wrangler', 'deploy']),
   purge: (cacheConfig) => purgeAfterDeploy(cacheConfig.origin, cacheConfig.secret),
 };
 

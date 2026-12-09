@@ -67,10 +67,16 @@ const TABLES = [
 ];
 
 function d1(sql) {
+  // Windows resolves npx through npx.cmd; execFileSync needs the shell there.
+  const npx = process.platform === 'win32' ? 'npx.cmd' : 'npx';
   const out = execFileSync(
-    'npx',
+    npx,
     ['wrangler', 'd1', 'execute', 'DB', mode, '--json', '--command', sql],
-    { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
+    {
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+      shell: process.platform === 'win32',
+    },
   );
   const parsed = JSON.parse(out);
   // wrangler --json returns an array of result sets, one per statement.
