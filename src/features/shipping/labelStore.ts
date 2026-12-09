@@ -13,6 +13,11 @@
  *   risk-bearing override is required.
  * - Every settled submitted attempt is copied to shipping_label_attempts before
  *   the mutable active row can be reused or removed.
+ *
+ * One order = one package is a deliberate model, not a missing feature: the
+ * tracking fields live on `orders` and `shipping_labels.order_id` is the primary
+ * key. Do NOT add a second tracking column or a shipments table as a shortcut;
+ * read docs/fulfillment-multi-shipment.md (the multi-shipment design) first.
  */
 
 import type { D1Database } from '@cloudflare/workers-types';

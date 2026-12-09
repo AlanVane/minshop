@@ -29,7 +29,10 @@ export interface Order {
   discount_cents: number;
   tax_cents: number;
   currency: string;
-  status: string; // payment status (e.g. 'paid' | 'refunded')
+  /** Settlement state only: 'pending' | 'paid' | 'refunded'. Refund progress is
+   *  derived from the refund amounts, so a partial refund still reads 'paid';
+   *  never treat this as the complete refund state. */
+  status: string;
   payment_method: string | null; // 'stripe' | 'lightning' | 'opennode' (NULL = legacy/default)
   provider_payment_id: string | null; // Stripe PaymentIntent (NULL = pre-0025 order)
   provider_refunded_cents: number; // absolute total confirmed by the provider
@@ -421,7 +424,11 @@ export async function getOrderByProviderSessionId(
     .first<Order>();
 }
 
-/** Mark an order fulfilled (shipped) with tracking details. */
+/** Mark an order fulfilled (shipped) with tracking details.
+ *
+ * The tracking fields sit on `orders` on purpose: one order is one package. A
+ * second tracking number or a per-line shipment model needs the design in
+ * docs/fulfillment-multi-shipment.md, not another column. */
 export async function fulfillOrder(
   db: D1Database,
   id: number,
