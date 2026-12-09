@@ -57,9 +57,9 @@
 
 状态：已按语义拆分提交到本地分支 `fix/pending-tasks`，未 push。提交包括 magic-link、webhook、OpenNode sweep、购物车参数、CSV、Windows、索引、产品货币、后台快照、未使用参数和本文档。
 
-### 10. 过期资料与分支清理（可选）
+### 10. 过期资料与分支清理（可选，已跳过）
 
 - `docs/fork-review-2026-12-07.md`、`docs/pr-review-2026-12-07.md` 基于 `c964bf74`，其中多数 Wave 1/2 项已经合并，继续保留可能误导。
 - 本地 `merge/pr-*` 分支和与 `main` 无独有提交的 `fix/*` 分支可以清理。
 
-清理不是功能任务，确认后再执行。
+当前决定：保留全部历史评审文档、worktree 和分支，不做清理。
