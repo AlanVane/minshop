@@ -4,6 +4,7 @@ import {
   type StockTransitionPurger,
 } from '../products/stock.ts';
 import { generatePublicId } from '../ids/publicId.ts';
+import { normalizeOrderEmail } from './email.ts';
 
 export interface ShippingAddress {
   name: string | null;
@@ -234,11 +235,10 @@ export async function listOrdersByEmail(
   limit = 20,
   offset = 0,
 ): Promise<Order[]> {
+  const normalized = normalizeOrderEmail(email) ?? '';
   const { results } = await db
-    .prepare(
-      'SELECT * FROM orders WHERE lower(trim(email)) = ? ORDER BY created_at DESC LIMIT ? OFFSET ?',
-    )
-    .bind(email.trim().toLowerCase(), limit, offset)
+    .prepare('SELECT * FROM orders WHERE email = ? ORDER BY created_at DESC LIMIT ? OFFSET ?')
+    .bind(normalized, limit, offset)
     .all<Order>();
   return results ?? [];
 }
@@ -246,8 +246,8 @@ export async function listOrdersByEmail(
 /** Total orders belonging to one normalized customer email. */
 export async function countOrdersByEmail(db: D1Database, email: string): Promise<number> {
   const row = await db
-    .prepare('SELECT COUNT(*) AS n FROM orders WHERE lower(trim(email)) = ?')
-    .bind(email.trim().toLowerCase())
+    .prepare('SELECT COUNT(*) AS n FROM orders WHERE email = ?')
+    .bind(normalizeOrderEmail(email) ?? '')
     .first<{ n: number }>();
   return row?.n ?? 0;
 }
@@ -498,7 +498,7 @@ export async function recordPaidOrder(
   const orderValues = [
     o.providerSessionId,
     publicId,
-    o.email?.trim().toLowerCase() ?? null,
+    normalizeOrderEmail(o.email),
     o.amountTotalCents,
     o.shippingCents ?? 0,
     o.shippingLabel ?? null,

@@ -5,6 +5,7 @@ import { getSetting } from '../settings/db';
 import { getEmailProvider } from '../email';
 import { loginLinkEmail } from '../email/loginLink';
 import { signToken, verifyToken } from './token';
+import { normalizeOrderEmail } from '../orders/email.ts';
 
 /**
  * Passwordless customer auth (magic-link). Default adapter for the storefront
@@ -18,7 +19,6 @@ const SESSION_TTL = 30 * 24 * 3600; // session cookie valid 30 days
 const COOKIE = 'customer_session';
 
 const now = () => Date.now() / 1000;
-const normalize = (email: string) => email.trim().toLowerCase();
 
 /**
  * Accounts are usable only when the feature is on AND the signing secret is set.
@@ -45,7 +45,7 @@ export function isValidEmail(email: string): boolean {
 export async function requestLogin(email: string, origin: string): Promise<void> {
   const secret = env.AUTH_SECRET;
   if (!secret) return;
-  const addr = normalize(email);
+  const addr = normalizeOrderEmail(email) ?? '';
   const token = await signToken(addr, secret, MAGIC_TTL, now());
   const link = `${origin}/account/verify?token=${encodeURIComponent(token)}`;
 
