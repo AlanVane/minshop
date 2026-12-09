@@ -84,6 +84,31 @@ try {
   assert.equal(await reserveInventory(db, manyId, manyItems, 600, 'demo'), true);
   assert.equal(await releaseInventoryReservation(db, manyId), true);
 
+  // 50 distinct products cross the old per-target bind count (2 per target plus
+  // the reservation columns). The JSON-packed check must stay under D1's
+  // 100-parameter cap and still claim the whole cart atomically.
+  const distinctItems = [];
+  for (let index = 0; index < 50; index++) {
+    const slug = `distinct-${index}`;
+    await db
+      .prepare(
+        `INSERT INTO products (public_id, name, slug, description, price_cents, currency, stock, active)
+         VALUES (?, ?, ?, '', 1, 'usd', 1, 1)`,
+      )
+      .bind(`prod_distinct${index}`, `Distinct ${index}`, slug)
+      .run();
+    const row = await db.prepare('SELECT id FROM products WHERE slug = ?').bind(slug).first();
+    distinctItems.push({
+      productId: row.id,
+      name: `Distinct ${index}`,
+      priceCents: 1,
+      quantity: 1,
+    });
+  }
+  const distinctId = crypto.randomUUID();
+  assert.equal(await reserveInventory(db, distinctId, distinctItems, 600, 'demo'), true);
+  assert.equal(await releaseInventoryReservation(db, distinctId), true);
+
   // A status read can expire a locally authoritative self-rendered hold
   // immediately; hosted rails remain untouched by this helper.
   const statusExpiryId = crypto.randomUUID();
