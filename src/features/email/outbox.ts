@@ -7,7 +7,9 @@ import {
   markNotificationFailed as markFailed,
   listUndeliveredKinds,
   isGuestLinkReissueKind,
+  isShipmentShippedKind,
   reissueGeneration,
+  SHIPMENT_SHIPPED_PREFIX,
   type NotificationKind,
 } from './outboxStore';
 
@@ -15,6 +17,7 @@ export { NOTIFICATION_KINDS, type NotificationKind } from './outboxStore';
 import { getConfig } from '../../config';
 import { getSetting, setSetting, getStoreSettings, type StoreSettings } from '../settings/db';
 import { getOrder, listOrderItemsWithImages } from '../orders/db';
+import { getShipmentByPublicId, listShipments } from '../shipments/db.ts';
 import { getEmailProvider } from './index';
 import { orderConfirmationEmail, orderNotificationEmail, orderShippedEmail } from './orderConfirmation';
 import { guestLinkReissueEmail } from './guestLinkReissue';
@@ -90,7 +93,9 @@ export async function deliverOrderNotifications(
   const undelivered = await listUndeliveredKinds(db, orderId);
   const kinds = undelivered.filter(
     (k): k is NotificationKind =>
-      (NOTIFICATION_KINDS as readonly string[]).includes(k) || isGuestLinkReissueKind(k),
+      (NOTIFICATION_KINDS as readonly string[]).includes(k) ||
+      isGuestLinkReissueKind(k) ||
+      isShipmentShippedKind(k),
   );
 
   for (const kind of kinds) {
@@ -144,20 +149,68 @@ export async function deliverOrderNotifications(
         continue;
       }
 
-      // Shipped notice: queued at fulfillment (label purchase or manual). An
-      // order that got UNfulfilled before delivery is skipped, not sent — the
-      // promise it makes ("on its way") would be false.
+      // Shipped notice is per package. The versioned kind names the shipment so
+      // one order can deliver several without colliding on (order_id, kind).
+      if (isShipmentShippedKind(kind)) {
+        const shipmentPublicId = kind.slice(SHIPMENT_SHIPPED_PREFIX.length);
+        const shipment = await getShipmentByPublicId(db, shipmentPublicId);
+        if (
+          !shipment ||
+          shipment.order_id !== orderId ||
+          shipment.status !== 'shipped' ||
+          !order.email ||
+          !shouldSendCustomerOrderEmail(order.payment_method)
+        ) {
+          await markSkipped(db, orderId, kind, attempts);
+          continue;
+        }
+        const msg = orderShippedEmail(
+          order,
+          storeName,
+          await guestOrderUrl(db, order.public_id, origin),
+          undefined,
+          {
+            carrier: shipment.carrier,
+            number: shipment.tracking_number,
+          },
+        );
+        await emailer.send({
+          ...msg,
+          idempotencyKey: `${kind}/${shipment.public_id}`,
+        });
+        await markSent(db, orderId, kind, attempts);
+        continue;
+      }
+
+      // Legacy fixed kind, queued before the cutover. There was exactly one
+      // package then; pickup and digital orders fall back to the order fields.
       if (kind === 'order-shipped') {
+        const shipments = await listShipments(db, orderId);
+        const shipped = shipments.find((s) => s.status === 'shipped');
         const applicable =
           Boolean(order.email) &&
           shouldSendCustomerOrderEmail(order.payment_method) &&
-          order.fulfillment_status === 'fulfilled';
+          (shipped != null || order.fulfillment_status === 'fulfilled');
         if (!applicable) {
           await markSkipped(db, orderId, kind, attempts);
           continue;
         }
-        const msg = orderShippedEmail(order, storeName, await guestOrderUrl(db, order.public_id, origin));
-        await emailer.send({ ...msg, idempotencyKey: `${kind}/${order.public_id ?? orderId}` });
+        const msg = orderShippedEmail(
+          order,
+          storeName,
+          await guestOrderUrl(db, order.public_id, origin),
+          undefined,
+          shipped
+            ? {
+                carrier: shipped.carrier,
+                number: shipped.tracking_number,
+              }
+            : undefined,
+        );
+        await emailer.send({
+          ...msg,
+          idempotencyKey: `${kind}/${order.public_id ?? orderId}`,
+        });
         await markSent(db, orderId, kind, attempts);
         continue;
       }

@@ -226,35 +226,39 @@ export function orderShippedEmail(
   /** Tokenized guest link (allowlisted email position); null = omit the link. */
   guestOrderUrl?: string | null,
   i18n: I18n = storeI18n(),
+  /** Package tracking; defaults to the order-level compatibility projection. */
+  tracking?: { carrier: string | null; number: string | null },
 ): EmailMessage {
   const { t, th } = i18n;
   const cfg = getConfig();
   const num = orderReference(order.public_id, order.id, cfg.orderNumber);
-  const url = trackingUrl(order.tracking_carrier, order.tracking_number);
+  const carrierCode = tracking ? tracking.carrier : order.tracking_carrier;
+  const trackingNumber = tracking ? tracking.number : order.tracking_number;
+  const url = trackingUrl(carrierCode, trackingNumber);
   const orderUrl = guestOrderUrl ?? null;
-  const carrier = carrierName(order.tracking_carrier, i18n);
+  const carrier = carrierName(carrierCode, i18n);
 
   const text = [
     t('email.shipped.textShipped', { num }),
-    ...(order.tracking_number
+    ...(trackingNumber
       ? [
           ``,
           t('email.shipped.textCarrier', { carrier }),
-          t('email.shipped.textTracking', { number: order.tracking_number }),
+          t('email.shipped.textTracking', { number: trackingNumber }),
           ...(url ? [t('email.shipped.textTrackIt', { url })] : []),
         ]
       : []),
     ...(orderUrl ? [``, t('email.text.viewOrder', { url: orderUrl })] : []),
   ].join('\n');
 
-  const trackingHtml = order.tracking_number
+  const trackingHtml = trackingNumber
     ? emailLabel(t('email.shipped.tracking')) +
       `<p style="margin:0;font-size:14px;line-height:1.6;">
         ${escapeHtml(carrier)}<br>
         ${
           url
-            ? `<a href="${url}" style="color:${PALETTE.brand};font-weight:600;">${escapeHtml(order.tracking_number)}</a>`
-            : escapeHtml(order.tracking_number)
+            ? `<a href="${url}" style="color:${PALETTE.brand};font-weight:600;">${escapeHtml(trackingNumber)}</a>`
+            : escapeHtml(trackingNumber)
         }
       </p>`
     : '';

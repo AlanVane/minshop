@@ -39,6 +39,7 @@ export const reservationItems = (lines: ReservationLine[]): ReservationItem[] =>
     name: line.name,
     priceCents: line.unitPriceCents,
     quantity: line.qty,
+    requiresShipping: line.product.requires_shipping !== 0,
     ...(entitlementWriterActive() && line.product.file_key
       ? {
           fileKey: line.product.file_key,

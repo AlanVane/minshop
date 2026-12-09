@@ -30,6 +30,10 @@ import {
 } from "../../../../features/shipping/clickDrop.ts";
 import { syncOneClickDropOrder } from "../../../../features/shipping/clickDropSync.ts";
 import {
+  listRemainingOrderItems,
+  listShipments,
+} from "../../../../features/shipments/db.ts";
+import {
   claimPurchase,
   discardLabelAttempt,
   forceDiscardLabelAttempt,
@@ -41,7 +45,6 @@ import {
   recordQuote,
   recordRefundedAttempt,
 } from "../../../../features/shipping/labelStore";
-import { queueNotification } from "../../../../features/email/outboxStore";
 import {
   recordExternalRefund,
   syncProviderRefund,
@@ -385,6 +388,18 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
     if (existing.status !== "paid" || existing.delivery_method === "pickup") {
       return fail(t("adminOrders.clickDrop.onlyPaid"));
     }
+    const orderShipments = await listShipments(env.DB, id);
+    if (orderShipments.length > 1) {
+      return fail(t("adminOrders.clickDrop.multiPackageUnsupported"));
+    }
+    // A single partial package would make Click & Drop print a label for the
+    // whole order while minshop still thinks some units are on the bench.
+    if (
+      orderShipments.length === 1 &&
+      (await listRemainingOrderItems(env.DB, id)).length > 0
+    ) {
+      return fail(t("adminOrders.clickDrop.partiallyPacked"));
+    }
     if (!existing.ship_address)
       return fail(t("adminOrders.api.noShippingAddress"));
     let shipTo: ShippingAddress;
@@ -445,9 +460,7 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
       );
     }
     if (outcome.status === "pending") {
-      return fail(
-        t("adminOrders.clickDrop.syncPending"),
-      );
+      return fail(t("adminOrders.clickDrop.syncPending"));
     }
     if (outcome.status === "already_fulfilled") {
       return notice(t("adminOrders.clickDrop.alreadyFulfilled"));
@@ -507,7 +520,7 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
 
     // Provider/service/amount come from the shipment's own rate list — the
     // transaction record does not carry them.
-    const rates = await labels.getRates(record.shipment_id, i18n);
+    const rates = await labels.getRates(record.provider_shipment_id, i18n);
     const rate = rates.ok
       ? rates.value.find((r) => r.rateId === record.rate_id)
       : null;
@@ -677,20 +690,23 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
             },
           ]),
         );
-        const built = buildCustomsDeclaration({
-          lines: orderItems.map((i) => ({
-            name: i.name,
-            price_cents: i.price_cents,
-            quantity: i.quantity,
-            product_id: i.product_id,
-          })),
-          productsById,
-          currency: existing.currency,
-          parcelWeightGrams: parsed.parcel.weightGrams,
-          eori: eori || undefined,
-          vatNumber: vatNumber || undefined,
-          certifySigner: from.name,
-        }, i18n);
+        const built = buildCustomsDeclaration(
+          {
+            lines: orderItems.map((i) => ({
+              name: i.name,
+              price_cents: i.price_cents,
+              quantity: i.quantity,
+              product_id: i.product_id,
+            })),
+            productsById,
+            currency: existing.currency,
+            parcelWeightGrams: parsed.parcel.weightGrams,
+            eori: eori || undefined,
+            vatNumber: vatNumber || undefined,
+            certifySigner: from.name,
+          },
+          i18n,
+        );
         if (!built.ok) {
           return fail(
             t("adminOrders.api.customsIncomplete", {
@@ -841,10 +857,9 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
     return fail(t("adminOrders.api.fulfillBlocked"));
   }
 
-  // Durable shipped notice: queue + attempt now; a failed send is retried by
-  // the outbox sweep instead of vanishing into a log line. Demo orders and
-  // orders without an email are marked skipped by the deliverer itself.
-  await queueNotification(env.DB, id, "order-shipped");
+  // The shipped notice was queued inside fulfillOrder (per-package for a
+  // shipment, the legacy fixed kind for pickup/digital). Attempt now; a failed
+  // send is retried by the outbox sweep instead of vanishing into a log line.
   try {
     await deliverOrderNotifications(env.DB, id, new URL(request.url).origin);
   } catch (err) {

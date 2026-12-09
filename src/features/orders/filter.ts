@@ -11,7 +11,7 @@ import { enI18n, type I18n, type MessageKey } from "../../i18n/core.ts";
 
 export interface OrderFilters {
   status: OrderStatusFilter | null;
-  fulfillment: "fulfilled" | "unfulfilled" | null;
+  fulfillment: "fulfilled" | "partially_fulfilled" | "unfulfilled" | null;
   method: string | null;
   /** Only orders still needing refund reconciliation. */
   review: boolean;
@@ -84,7 +84,9 @@ export function parseOrderFilters(params: URLSearchParams): OrderFilters {
   return {
     status: isStatus(status) ? status : null,
     fulfillment:
-      fulfillment === "fulfilled" || fulfillment === "unfulfilled"
+      fulfillment === "fulfilled" ||
+      fulfillment === "partially_fulfilled" ||
+      fulfillment === "unfulfilled"
         ? fulfillment
         : null,
     method:

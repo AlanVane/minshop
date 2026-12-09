@@ -9,16 +9,19 @@ import {
 describe('fulfillmentStatusLabel', () => {
   it('uses collection wording for pickup orders', () => {
     expect(fulfillmentStatusLabel('unfulfilled', 'pickup')).toBe('Ready for collection');
+    expect(fulfillmentStatusLabel('partially_fulfilled', 'pickup')).toBe('Partially collected');
     expect(fulfillmentStatusLabel('fulfilled', 'pickup')).toBe('Collected');
   });
 
   it('uses dispatch wording for postage orders', () => {
     expect(fulfillmentStatusLabel('unfulfilled', 'shipping')).toBe('Awaiting dispatch');
+    expect(fulfillmentStatusLabel('partially_fulfilled', 'shipping')).toBe('Partially dispatched');
     expect(fulfillmentStatusLabel('fulfilled', 'shipping')).toBe('Dispatched');
   });
 
   it('falls back for unknown delivery methods', () => {
     expect(fulfillmentStatusLabel('unfulfilled', null)).toBe('Unfulfilled');
+    expect(fulfillmentStatusLabel('partially_fulfilled', null)).toBe('Partially fulfilled');
     expect(fulfillmentStatusLabel('fulfilled', 'mystery')).toBe('Fulfilled');
   });
 });

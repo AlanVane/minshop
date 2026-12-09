@@ -28,6 +28,13 @@ import {
   isPurchaseStale,
   listLabelAttempts,
 } from '../../../features/shipping/labelStore';
+import {
+  listRemainingOrderItems,
+  listShipments,
+  listShipmentItemsForOrder,
+  orderShipmentSummary,
+  type ShipmentItemLine,
+} from '../../../features/shipments/db';
 import { shouldSendCustomerOrderEmail } from '../../../features/email/orderPolicy';
 import RefundPanel from '../../../features/refunds/RefundPanel.astro';
 import { formatWeight } from '../../../features/shipping/weight';
@@ -88,6 +95,25 @@ const outcomeLabel = (outcome: string) =>
     : outcome.charAt(0).toUpperCase() + outcome.slice(1);
 const timeZone = Astro.locals.settings?.timeZone ?? getConfig().timeZone;
 const items = await listOrderItemsWithImages(env.DB, order.id);
+const shipments = await listShipments(env.DB, order.id);
+const shipmentLines = await listShipmentItemsForOrder(env.DB, order.id);
+const linesByShipment = new Map<number, ShipmentItemLine[]>();
+for (const line of shipmentLines) {
+  const group = linesByShipment.get(line.shipment_id) ?? [];
+  group.push(line);
+  linesByShipment.set(line.shipment_id, group);
+}
+const remainingItems = await listRemainingOrderItems(env.DB, order.id);
+const shipmentSummary = await orderShipmentSummary(env.DB, order.id);
+const singlePackage = shipments.length <= 1;
+const packageStatusLabel = (status: string) =>
+  t(
+    status === 'shipped'
+      ? 'adminOrders.shipment.shipped'
+      : status === 'cancelled'
+        ? 'adminOrders.shipment.cancelled'
+        : 'adminOrders.shipment.pending',
+  );
 const inventoryExceptions = await listOrderInventoryExceptions(env.DB, order.id);
 const snapshotIssues = await listOrderSnapshotIssues(env.DB, order.id);
 const fulfilled = order.fulfillment_status === 'fulfilled';
@@ -108,7 +134,10 @@ const canPushClickDrop =
   !clickDropUrl &&
   !!order.ship_address &&
   order.status === 'paid' &&
-  order.delivery_method === 'shipping';
+  order.delivery_method === 'shipping' &&
+  // Click & Drop pushes one whole order. Until it understands packages, it
+  // must not be offered on an order that already has several.
+  singlePackage;
 // canLabel gates QUOTING AND BUYING only. The label record itself is loaded
 // unconditionally: a purchased label whose order refused fulfillment (refund
 // mid-purchase, forced manual fulfil) is money already spent, and it must stay
@@ -119,6 +148,9 @@ const canLabel =
   !!labelProvider &&
   !!order.ship_address &&
   !fulfilled &&
+  // With several packages the label form lives on each package page; the
+  // order-level form cannot know which one to buy for.
+  singlePackage &&
   order.status === 'paid' &&
   // Exactly 'shipping': pickup orders have no parcel, and 'unknown' (a Stripe
   // settlement that lost the rate lookup) must be reconciled, not guessed at.
@@ -127,7 +159,7 @@ const canLabel =
 let labelRates: LabelRate[] = [];
 let labelRatesError: string | null = null;
 if (canLabel && labelRecord?.status === 'quoted' && labelProvider) {
-  const rates = await labelProvider.getRates(labelRecord.shipment_id, i18n);
+  const rates = await labelProvider.getRates(labelRecord.provider_shipment_id, i18n);
   if (rates.ok) labelRates = rates.value;
   else labelRatesError = rates.error;
 }
@@ -397,8 +429,103 @@ const willEmailCustomer =
 
   <div class="mb-8 rounded-lg border border-line p-5">
     <h2 class="mb-3 text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.fulfillment')}</h2>
+
+    {(shipments.length > 0 ||
+      (order.delivery_method !== 'pickup' && shipmentSummary.shippable_units > 0)) && (
+    <div id="packages" class="mb-5 rounded-md border border-line bg-white/60 p-4 text-sm">
+      <div class="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+        <p class="text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.packages')}</p>
+        <p class="text-xs text-gray-500">
+          {t('adminOrders.list.unitsShipped', {
+            shipped: shipmentSummary.shipped_units,
+            total: shipmentSummary.shippable_units,
+          })}
+        </p>
+      </div>
+      <p class="mb-3 text-xs text-gray-500">{t('adminOrders.detail.packagesHelp')}</p>
+      {shipments.length === 0 ? (
+        <p class="text-gray-500">{t('adminOrders.detail.noPackages')}</p>
+      ) : (
+        <ul class="space-y-2">
+          {shipments.map((shipment, index) => {
+            const lines = linesByShipment.get(shipment.id) ?? [];
+            return (
+              <li class="flex flex-wrap items-start justify-between gap-3 rounded-md border border-line bg-paper px-3 py-2">
+                <div>
+                  <a
+                    href={`/admin/orders/${order.public_id}/shipments/${shipment.public_id}`}
+                    class="font-medium text-accent hover:underline"
+                  >
+                    {t('adminOrders.detail.package')} {index + 1}
+                  </a>
+                  <span class="ml-2 font-mono text-xs text-gray-400">{shipment.public_id}</span>
+                  <span class="ml-2 text-xs text-gray-500">
+                    {packageStatusLabel(shipment.status)}
+                  </span>
+                  <p class="mt-1 text-xs text-gray-500">
+                    {lines.map((line) => `${line.name} × ${line.quantity}`).join(', ')}
+                  </p>
+                </div>
+                <div class="text-right text-xs text-gray-500">
+                  {shipment.tracking_number && (
+                    <p>
+                      {carrierName(shipment.carrier, i18n)} · {shipment.tracking_number}
+                    </p>
+                  )}
+                  <a
+                    href={`/admin/orders/${order.public_id}/shipments/${shipment.public_id}`}
+                    class="text-accent hover:underline"
+                  >
+                    {t('adminOrders.detail.packageOpen')}
+                  </a>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {remainingItems.length > 0 &&
+        !fulfilled &&
+        order.status === 'paid' &&
+        order.delivery_method !== 'pickup' && (
+        <div class="mt-4 border-t border-line pt-3">
+          <p class="mb-1 text-xs uppercase tracking-widest text-gray-400">
+            {t('adminOrders.detail.createPackage')}
+          </p>
+          <p class="mb-2 text-xs text-gray-500">{t('adminOrders.detail.createPackageHelp')}</p>
+          <form
+            method="POST"
+            action={`/api/admin/orders/${order.public_id}/shipments`}
+            class="space-y-2"
+          >
+            <input type="hidden" name="_action" value="create_package" />
+            {remainingItems.map((line) => (
+              <label class="flex items-center justify-between gap-3">
+                <span>{line.name}</span>
+                <span class="flex items-center gap-2 text-xs text-gray-500">
+                  {t('adminOrders.detail.packageRemaining')} ({line.remaining_quantity})
+                  <input
+                    type="number"
+                    name={`quantity_${line.order_item_id}`}
+                    min="0"
+                    max={line.remaining_quantity}
+                    value={line.remaining_quantity}
+                    class="w-20 rounded-md border border-line bg-paper px-2 py-1 text-right tabular-nums"
+                  />
+                </span>
+              </label>
+            ))}
+            <button class="rounded-md bg-brand px-4 py-2 text-xs font-medium uppercase tracking-wider text-white hover:bg-brand-hover">
+              {t('adminOrders.detail.createPackage')}
+            </button>
+          </form>
+        </div>
+      )}
+    </div>
+    )}
+
     {
-      (clickDropUrl || canPushClickDrop) && (
+      singlePackage && (clickDropUrl || canPushClickDrop) && (
         <div class="mb-4 rounded-md border border-line bg-white/60 p-4 text-sm">
           <p class="mb-2 text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.clickDropTitle')}</p>
           {
@@ -535,12 +662,14 @@ const willEmailCustomer =
               </a>
             </p>
           )}
-          <form method="POST" action={`/api/admin/orders/${order.public_id}`}>
-            <input type="hidden" name="_action" value="unfulfill" />
-            <button type="submit" class="text-xs uppercase tracking-widest text-gray-400 hover:text-red-600">
-              {unfulfillActionLabel(order.delivery_method, i18n)}
-            </button>
-          </form>
+          {singlePackage && (
+            <form method="POST" action={`/api/admin/orders/${order.public_id}`}>
+              <input type="hidden" name="_action" value="unfulfill" />
+              <button type="submit" class="text-xs uppercase tracking-widest text-gray-400 hover:text-red-600">
+                {unfulfillActionLabel(order.delivery_method, i18n)}
+              </button>
+            </form>
+          )}
         </div>
       ) : (
         <div class="space-y-6">
@@ -739,35 +868,37 @@ const willEmailCustomer =
               )}
             </div>
           )}
-        <form
-          method="POST"
-          action={`/api/admin/orders/${order.public_id}`}
-          class="flex flex-wrap items-end gap-3 text-sm"
-        >
-          <input type="hidden" name="_action" value="fulfill" />
-          <label class="block">
-            <span class="block text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.carrier')}</span>
-            <select name="carrier" class="mt-1 rounded-md border border-line bg-paper px-3 py-2">
-              {CARRIERS.map((c) => (
-                <option value={c.code}>{carrierName(c.code, i18n)}</option>
-              ))}
-            </select>
-          </label>
-          <label class="block">
-            <span class="block text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.trackingNumber')}</span>
-            <input
-              name="tracking_number"
-              type="text"
-              class="mt-1 rounded-md border border-line bg-paper px-3 py-2"
-            />
-          </label>
-          <button
-            type="submit"
-            class="rounded-md bg-brand px-5 py-2 font-medium text-white hover:bg-brand-hover"
+        {singlePackage && (
+          <form
+            method="POST"
+            action={`/api/admin/orders/${order.public_id}`}
+            class="flex flex-wrap items-end gap-3 text-sm"
           >
-            {fulfillActionLabel(order.delivery_method, i18n)}
-          </button>
-        </form>
+            <input type="hidden" name="_action" value="fulfill" />
+            <label class="block">
+              <span class="block text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.carrier')}</span>
+              <select name="carrier" class="mt-1 rounded-md border border-line bg-paper px-3 py-2">
+                {CARRIERS.map((c) => (
+                  <option value={c.code}>{carrierName(c.code, i18n)}</option>
+                ))}
+              </select>
+            </label>
+            <label class="block">
+              <span class="block text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.trackingNumber')}</span>
+              <input
+                name="tracking_number"
+                type="text"
+                class="mt-1 rounded-md border border-line bg-paper px-3 py-2"
+              />
+            </label>
+            <button
+              type="submit"
+              class="rounded-md bg-brand px-5 py-2 font-medium text-white hover:bg-brand-hover"
+            >
+              {fulfillActionLabel(order.delivery_method, i18n)}
+            </button>
+          </form>
+        )}
         </div>
       )
     }

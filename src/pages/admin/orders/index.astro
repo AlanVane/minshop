@@ -295,6 +295,7 @@ const refundErrorLabel = (code: string) =>
         value: filters.fulfillment,
         options: [
           { value: 'unfulfilled', label: t('adminOrders.fulfillment.unfulfilled') },
+          { value: 'partially_fulfilled', label: t('adminOrders.fulfillment.partiallyFulfilled') },
           { value: 'fulfilled', label: t('adminOrders.fulfillment.fulfilled') },
         ],
       },
@@ -383,12 +384,22 @@ const refundErrorLabel = (code: string) =>
                 class={`rounded-full px-2 py-0.5 text-xs uppercase tracking-wide ring-1 ${
                   o.fulfillment_status === 'fulfilled'
                     ? 'bg-green-50 text-green-700 ring-green-200'
-                    : 'bg-white text-gray-500 ring-line'
+                    : o.fulfillment_status === 'partially_fulfilled'
+                      ? 'bg-amber-50 text-amber-800 ring-amber-200'
+                      : 'bg-white text-gray-500 ring-line'
                 }`}
                 title={deliveryMethodLabel(o.delivery_method, i18n)}
               >
                 {fulfillmentStatusLabel(o.fulfillment_status, o.delivery_method, i18n)}
               </span>
+              {o.fulfillment_status === 'partially_fulfilled' && (
+                <span class="ml-1 text-xs tabular-nums text-gray-500">
+                  {t('adminOrders.list.unitsShipped', {
+                    shipped: o.shipped_units ?? 0,
+                    total: o.shippable_units ?? 0,
+                  })}
+                </span>
+              )}
             </td>
             <td data-label={t('adminOrders.list.colWhen')} class="py-3 text-gray-500">{formatDate(o.created_at, undefined, timeZone, intl)}</td>
           </tr>

@@ -8,10 +8,10 @@
 import type { D1Database } from "@cloudflare/workers-types";
 import { enI18n, type I18n } from "../../i18n/core.ts";
 import { deliverOrderNotifications } from "../email/outbox.ts";
-import { queueNotification } from "../email/outboxStore.ts";
 import { shouldSendCustomerOrderEmail } from "../email/orderPolicy.ts";
 import { getEmailProvider } from "../email";
 import { fulfillOrder, getOrder, type Order } from "../orders/db.ts";
+import { listRemainingOrderItems, listShipments } from "../shipments/db.ts";
 import { getStoreSettings } from "../settings/db.ts";
 import {
   clickDropLooksDespatched,
@@ -69,6 +69,22 @@ export async function syncOneClickDropOrder(
       reason: i18n.t("adminOrders.clickDrop.skippedNotPushed"),
     };
   }
+  const shipments = await listShipments(db, order.id);
+  if (shipments.length > 1) {
+    return {
+      status: "skipped",
+      reason: i18n.t("adminOrders.clickDrop.skippedMultiPackage"),
+    };
+  }
+  if (
+    shipments.length === 1 &&
+    (await listRemainingOrderItems(db, order.id)).length > 0
+  ) {
+    return {
+      status: "skipped",
+      reason: i18n.t("adminOrders.clickDrop.skippedPartiallyPacked"),
+    };
+  }
   if (order.status !== "paid") {
     return {
       status: "skipped",
@@ -107,7 +123,8 @@ export async function syncOneClickDropOrder(
     };
   }
 
-  await queueNotification(db, order.id, "order-shipped");
+  // fulfillOrder queues the shipped notice (per-package when a shipment exists,
+  // the legacy fixed kind for pickup/digital).
   const origin = opts?.origin?.trim() || null;
   if (origin) {
     try {

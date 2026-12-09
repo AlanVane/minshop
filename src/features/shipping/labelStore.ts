@@ -1,50 +1,60 @@
 /**
- * The label-purchase state machine (see migration 0034). Dependency-free on
- * purpose, matching outboxStore: the D1 integration script exercises this SQL
+ * The label-purchase state machine, now scoped to a shipment. Dependency-free
+ * on purpose, matching outboxStore: the D1 integration script exercises this SQL
  * against a real database, where the claim semantics actually live.
  *
  * The invariants, in one place:
- * - One row per order (PRIMARY KEY) — the claim that stops double purchases.
- * - Quoting and claiming are CONDITIONAL writes gated on the order still being
- *   paid, unfulfilled, and a delivery (not pickup) order — the page's display
- *   logic is convenience, these guards are the enforcement.
+ * - One row per shipment (PRIMARY KEY) — the claim that stops double purchases.
+ * - Quoting and claiming are CONDITIONAL writes gated on the shipment still
+ *   being pending and the order still being paid, shipping, and not already
+ *   fulfilled. A partially fulfilled order can still label its next package.
  * - An ambiguous provider outcome parks the row in 'uncertain' and nothing
  *   retries it automatically; provider reconciliation or an explicit
  *   risk-bearing override is required.
  * - Every settled submitted attempt is copied to shipping_label_attempts before
  *   the mutable active row can be reused or removed.
  *
- * One order = one package is a deliberate model, not a missing feature: the
- * tracking fields live on `orders` and `shipping_labels.order_id` is the primary
- * key. Do NOT add a second tracking column or a shipments table as a shortcut;
- * read docs/fulfillment-multi-shipment.md (the multi-shipment design) first.
+ * The old provider `shipment_id` column is now `provider_shipment_id`. The
+ * local package id is `shipment_id`. Never pass one where the other is meant.
  */
 
-import type { D1Database } from '@cloudflare/workers-types';
+import type { D1Database } from "@cloudflare/workers-types";
+import {
+  ensureSingleShipment,
+  getSingleShipmentForOrder,
+} from "../shipments/db.ts";
+import { orderProjectionStatement } from "../shipments/projection.ts";
 
-export type LabelStatus = 'quoted' | 'purchasing' | 'purchased' | 'failed' | 'uncertain';
+export type LabelStatus =
+  "quoted" | "purchasing" | "purchased" | "failed" | "uncertain";
 
 /**
  * How long a 'purchasing' row is presumed to have a live request behind it.
  * This is a UI signal ONLY — "show progress" vs "offer reconciliation". It
- * never reopens the order: a submitted purchase may still complete at Shippo
- * long after any local timeout, so the only thing that can settle it is
- * Shippo's own answer (reconcileWithProvider in the route), not a lease.
+ * never reopens the shipment: a submitted purchase may still complete at the
+ * provider long after any local timeout, so the only thing that can settle it
+ * is the provider's own answer, not a lease.
  */
 export const PURCHASE_LEASE_SECONDS = 120;
 
 /** A purchasing row whose lease has expired — probably crashed, POSSIBLY still
  *  completing. Reconcile against the provider; never assume. */
-export function isPurchaseStale(record: Pick<LabelRecord, 'status' | 'updated_at'>): boolean {
-  if (record.status !== 'purchasing') return false;
-  const updated = Date.parse(`${record.updated_at.replace(' ', 'T')}Z`);
-  return !Number.isFinite(updated) || Date.now() - updated >= PURCHASE_LEASE_SECONDS * 1000;
+export function isPurchaseStale(
+  record: Pick<LabelRecord, "status" | "updated_at">,
+): boolean {
+  if (record.status !== "purchasing") return false;
+  const updated = Date.parse(`${record.updated_at.replace(" ", "T")}Z`);
+  return (
+    !Number.isFinite(updated) ||
+    Date.now() - updated >= PURCHASE_LEASE_SECONDS * 1000
+  );
 }
 
 export interface LabelRecord {
-  order_id: number;
+  shipment_id: number;
   status: LabelStatus;
-  shipment_id: string;
+  /** The provider's opaque quote/shipment id (Shippo shipment, TGE quote). */
+  provider_shipment_id: string;
   rate_id: string | null;
   transaction_id: string | null;
   provider: string | null;
@@ -57,14 +67,15 @@ export interface LabelRecord {
   updated_at: string;
 }
 
-export type LabelAttemptOutcome = 'purchased' | 'refunded' | 'failed' | 'force_discarded';
+export type LabelAttemptOutcome =
+  "purchased" | "refunded" | "failed" | "force_discarded";
 
 export interface LabelAttemptRecord {
   id: number;
-  order_id: number;
+  shipment_id: number;
   claim_token: string;
   outcome: LabelAttemptOutcome;
-  shipment_id: string;
+  provider_shipment_id: string;
   rate_id: string | null;
   transaction_id: string | null;
   provider: string | null;
@@ -77,20 +88,53 @@ export interface LabelAttemptRecord {
   settled_at: string;
 }
 
-/** The order must still be worth labelling: paid, unfulfilled, not a pickup. */
-const ORDER_ELIGIBLE = `EXISTS (
-  SELECT 1 FROM orders
-   WHERE id = ?1 AND status = 'paid' AND fulfillment_status = 'unfulfilled'
-     AND delivery_method = 'shipping'
+/** The shipment must still be worth labelling: pending, paid, shipping order. */
+const SHIPMENT_ELIGIBLE = `EXISTS (
+  SELECT 1 FROM shipments s
+    JOIN orders o ON o.id = s.order_id
+   WHERE s.id = ?1 AND s.status = 'pending' AND o.status = 'paid'
+     AND o.delivery_method = 'shipping'
+     AND o.fulfillment_status IN ('unfulfilled', 'partially_fulfilled')
 )`;
 
-export async function getLabelRecord(db: D1Database, orderId: number): Promise<LabelRecord | null> {
+export async function getLabelRecordByShipment(
+  db: D1Database,
+  shipmentId: number,
+): Promise<LabelRecord | null> {
   return db
-    .prepare('SELECT * FROM shipping_labels WHERE order_id = ?')
-    .bind(orderId)
+    .prepare("SELECT * FROM shipping_labels WHERE shipment_id = ?")
+    .bind(shipmentId)
     .first<LabelRecord>();
 }
 
+/** Order-level compatibility reader: the order's only shipment. */
+export async function getLabelRecord(
+  db: D1Database,
+  orderId: number,
+): Promise<LabelRecord | null> {
+  const shipment = await getSingleShipmentForOrder(db, orderId);
+  return shipment ? getLabelRecordByShipment(db, shipment.id) : null;
+}
+
+export async function listLabelAttemptsByShipment(
+  db: D1Database,
+  shipmentId: number,
+  limit = 25,
+): Promise<LabelAttemptRecord[]> {
+  const result = await db
+    .prepare(
+      `SELECT *
+         FROM shipping_label_attempts
+        WHERE shipment_id = ?1
+        ORDER BY settled_at DESC, id DESC
+        LIMIT ?2`,
+    )
+    .bind(shipmentId, limit)
+    .all<LabelAttemptRecord>();
+  return result.results ?? [];
+}
+
+/** Order-wide audit trail, joined through the order's shipments. */
 export async function listLabelAttempts(
   db: D1Database,
   orderId: number,
@@ -98,15 +142,16 @@ export async function listLabelAttempts(
 ): Promise<LabelAttemptRecord[]> {
   const result = await db
     .prepare(
-      `SELECT *
-         FROM shipping_label_attempts
-        WHERE order_id = ?1
-        ORDER BY settled_at DESC, id DESC
+      `SELECT a.*
+         FROM shipping_label_attempts a
+         JOIN shipments s ON s.id = a.shipment_id
+        WHERE s.order_id = ?1
+        ORDER BY a.settled_at DESC, a.id DESC
         LIMIT ?2`,
     )
     .bind(orderId, limit)
     .all<LabelAttemptRecord>();
-  return result.results;
+  return result.results ?? [];
 }
 
 /**
@@ -114,17 +159,17 @@ export async function listLabelAttempts(
  * an existing quoted/failed row is replaced (new rates supersede old), but a
  * purchasing/uncertain/purchased row refuses — those represent money.
  */
-export async function recordQuote(
+export async function recordQuoteForShipment(
   db: D1Database,
-  orderId: number,
-  shipmentId: string,
+  shipmentId: number,
+  providerShipmentId: string,
 ): Promise<boolean> {
   const row = await db
     .prepare(
-      `INSERT INTO shipping_labels (order_id, status, shipment_id)
-       SELECT ?1, 'quoted', ?2 WHERE ${ORDER_ELIGIBLE}
-       ON CONFLICT(order_id) DO UPDATE SET
-         shipment_id = excluded.shipment_id,
+      `INSERT INTO shipping_labels (shipment_id, status, provider_shipment_id)
+       SELECT ?1, 'quoted', ?2 WHERE ${SHIPMENT_ELIGIBLE}
+       ON CONFLICT(shipment_id) DO UPDATE SET
+         provider_shipment_id = excluded.provider_shipment_id,
          status = 'quoted',
          rate_id = NULL,
          transaction_id = NULL,
@@ -137,38 +182,81 @@ export async function recordQuote(
          error = NULL,
          updated_at = datetime('now')
        WHERE shipping_labels.status IN ('quoted', 'failed')
-       RETURNING order_id`,
+       RETURNING shipment_id`,
     )
-    .bind(orderId, shipmentId)
+    .bind(shipmentId, providerShipmentId)
     .first();
   return row != null;
+}
+
+/** Order-level compatibility wrapper: create or use the order's one shipment. */
+export async function recordQuote(
+  db: D1Database,
+  orderId: number,
+  providerShipmentId: string,
+): Promise<boolean> {
+  const shipment = await ensureSingleShipment(db, orderId);
+  if (!shipment) return false;
+  return recordQuoteForShipment(db, shipment.id, providerShipmentId);
 }
 
 /**
  * Claim the purchase BEFORE the provider call. Exactly one concurrent submit
  * can flip quoted → purchasing; the loser's conditional UPDATE matches nothing.
- * Returns the shipment to buy from — never the one posted by the browser.
+ * Returns the provider quote id to buy from — never the one posted by the
+ * browser.
+ */
+export async function claimPurchaseForShipment(
+  db: D1Database,
+  shipmentId: number,
+  rateId: string,
+): Promise<{ providerShipmentId: string; claimToken: string } | null> {
+  // A fresh random token per claim: status alone cannot fence attempts across
+  // time. A claim that outlives its lease, gets discarded, and completes late
+  // must find that its token no longer matches the (recreated) row — writing
+  // its label into a newer attempt's row would fulfil the package twice over.
+  const claimToken = crypto.randomUUID();
+  const row = await db
+    .prepare(
+      `UPDATE shipping_labels
+          SET status = 'purchasing', rate_id = ?2, claim_token = ?3,
+              updated_at = datetime('now')
+        WHERE shipment_id = ?1 AND status = 'quoted' AND ${SHIPMENT_ELIGIBLE}
+        RETURNING provider_shipment_id`,
+    )
+    .bind(shipmentId, rateId, claimToken)
+    .first<{ provider_shipment_id: string }>();
+  return row
+    ? { providerShipmentId: row.provider_shipment_id, claimToken }
+    : null;
+}
+
+/**
+ * Order-level compatibility wrapper. `shipmentId` in the return value is the
+ * provider quote id, matching the old route contract; `localShipmentId` is the
+ * package row.
  */
 export async function claimPurchase(
   db: D1Database,
   orderId: number,
   rateId: string,
-): Promise<{ shipmentId: string; claimToken: string } | null> {
-  // A fresh random token per claim: status alone cannot fence attempts across
-  // time. A claim that outlives its lease, gets discarded, and completes late
-  // must find that its token no longer matches the (recreated) row — writing
-  // its label into a newer attempt's row would fulfil the order twice over.
-  const claimToken = crypto.randomUUID();
-  const row = await db
-    .prepare(
-      `UPDATE shipping_labels
-          SET status = 'purchasing', rate_id = ?2, claim_token = ?3, updated_at = datetime('now')
-        WHERE order_id = ?1 AND status = 'quoted' AND ${ORDER_ELIGIBLE}
-        RETURNING shipment_id`,
-    )
-    .bind(orderId, rateId, claimToken)
-    .first<{ shipment_id: string }>();
-  return row ? { shipmentId: row.shipment_id, claimToken } : null;
+): Promise<{
+  shipmentId: string;
+  providerShipmentId: string;
+  localShipmentId: number;
+  claimToken: string;
+} | null> {
+  const shipment = await getSingleShipmentForOrder(db, orderId);
+  if (!shipment) return null;
+  const claim = await claimPurchaseForShipment(db, shipment.id, rateId);
+  return claim
+    ? {
+        shipmentId: claim.providerShipmentId,
+        providerShipmentId: claim.providerShipmentId,
+        localShipmentId: shipment.id,
+        claimToken: claim.claimToken,
+      }
+    : null;
 }
 
 export interface PurchasedRecord {
@@ -183,101 +271,144 @@ export interface PurchasedRecord {
 
 /**
  * The confirmed charge lands atomically: active label row, append-only audit
- * row, guarded order fulfillment, label URL, and shipped-notification outbox.
+ * row, guarded shipment dispatch, order projection, and shipped-notification
+ * outbox. The shipment update refuses if another path already dispatched it or
+ * the order stopped being a paid shipping order mid-purchase; the label is
+ * still recorded so the money is visible for reconciliation.
  *
  * Accepts 'uncertain' as well as 'purchasing': provider reconciliation settles
- * a parked attempt with the same fencing (its stored claim token) — which is
- * how a LATE success becomes durable instead of living only in the dashboard.
+ * a parked attempt with the same fencing (its stored claim token).
  */
-export async function recordPurchased(
+export async function recordPurchasedForShipment(
   db: D1Database,
+  shipmentId: number,
   orderId: number,
   claimToken: string,
   p: PurchasedRecord,
-): Promise<{ recorded: boolean; orderFulfilled: boolean }> {
+): Promise<{
+  recorded: boolean;
+  orderFulfilled: boolean;
+  shipmentShipped: boolean;
+}> {
   const results = await db.batch([
-    // Only THIS attempt's row: a claim that was discarded and superseded finds
-    // its token gone and writes nothing, anywhere.
     db
       .prepare(
         `UPDATE shipping_labels
-            SET status = 'purchased', transaction_id = ?2, provider = ?3, service = ?4,
-                amount_cents = ?5, tracking_number = ?6, label_url = ?7, error = NULL,
-                updated_at = datetime('now')
-          WHERE order_id = ?1 AND status IN ('purchasing', 'uncertain') AND claim_token = ?8`,
+            SET status = 'purchased', transaction_id = ?2, provider = ?3,
+                service = ?4, amount_cents = ?5, tracking_number = ?6,
+                label_url = ?7, error = NULL, updated_at = datetime('now')
+          WHERE shipment_id = ?1 AND status IN ('purchasing', 'uncertain')
+            AND claim_token = ?8`,
       )
-      .bind(orderId, p.transactionId, p.provider, p.service, p.amountCents, p.trackingNumber, p.labelUrl, claimToken),
+      .bind(
+        shipmentId,
+        p.transactionId,
+        p.provider,
+        p.service,
+        p.amountCents,
+        p.trackingNumber,
+        p.labelUrl,
+        claimToken,
+      ),
     // The active row is mutable; this append-only copy is the durable money
     // trail and survives replacement quotes and later label purchases.
     db
       .prepare(
         `INSERT OR IGNORE INTO shipping_label_attempts (
-           order_id, claim_token, outcome, shipment_id, rate_id, transaction_id,
-           provider, service, amount_cents, tracking_number, label_url, error,
-           created_at
+           shipment_id, claim_token, outcome, provider_shipment_id, rate_id,
+           transaction_id, provider, service, amount_cents, tracking_number,
+           label_url, error, created_at
          )
-         SELECT order_id, claim_token, 'purchased', shipment_id, rate_id,
-                transaction_id, provider, service, amount_cents, tracking_number,
-                label_url, error, created_at
+         SELECT shipment_id, claim_token, 'purchased', provider_shipment_id,
+                rate_id, transaction_id, provider, service, amount_cents,
+                tracking_number, label_url, error, created_at
            FROM shipping_labels
-          WHERE order_id = ?1 AND status = 'purchased'
+          WHERE shipment_id = ?1 AND status = 'purchased'
             AND claim_token = ?2 AND transaction_id = ?3`,
       )
-      .bind(orderId, claimToken, p.transactionId),
-    // Fulfillment repeats the FULL eligibility, not just 'unfulfilled': the
-    // order may have been refunded while the provider call was in flight, and a
-    // refunded order must not become fulfilled-with-tracking. It is also
-    // conditional on statement 1 having recorded THIS attempt (same
-    // transaction, sequential), so a superseded attempt cannot fulfil.
+      .bind(shipmentId, claimToken, p.transactionId),
+    // Only a pending package can be dispatched by this purchase. A manual
+    // fulfillment or a refund that landed during the provider call wins; the
+    // label row above still records the spent money.
     db
       .prepare(
-        `UPDATE orders
-            SET fulfillment_status = 'fulfilled', tracking_carrier = ?2, tracking_number = ?3,
-                fulfilled_at = datetime('now'), label_url = ?4
-          WHERE id = ?1 AND status = 'paid' AND fulfillment_status = 'unfulfilled'
-            AND delivery_method = 'shipping'
+        `UPDATE shipments
+            SET status = 'shipped', carrier = ?2, tracking_number = ?3,
+                label_url = ?4, shipped_at = datetime('now'),
+                updated_at = datetime('now')
+          WHERE id = ?1 AND status = 'pending'
             AND EXISTS (
-              SELECT 1 FROM shipping_labels
-               WHERE order_id = ?1 AND status = 'purchased' AND claim_token = ?5
+              SELECT 1 FROM shipping_labels l
+               WHERE l.shipment_id = shipments.id
+                 AND l.status = 'purchased' AND l.claim_token = ?5
+            )
+            AND EXISTS (
+              SELECT 1 FROM orders o
+               WHERE o.id = shipments.order_id AND o.status = 'paid'
+                 AND o.delivery_method = 'shipping'
+                 AND o.fulfillment_status IN ('unfulfilled', 'partially_fulfilled')
             )`,
       )
-      .bind(orderId, p.carrierCode, p.trackingNumber, p.labelUrl, claimToken),
-    // Same INSERT OR IGNORE contract as outboxStore.queueNotification, inlined so
-    // it joins this batch — and conditional on the guarded transition above
-    // having landed OUR tracking, so a shipped email can neither carry another
-    // path's number nor go out for an order that refused fulfillment.
+      .bind(
+        shipmentId,
+        p.carrierCode,
+        p.trackingNumber,
+        p.labelUrl,
+        claimToken,
+      ),
+    orderProjectionStatement(db, orderId),
+    // Same INSERT OR IGNORE contract as outboxStore.queueNotification, inlined
+    // so it joins this batch and carries THIS shipment's tracking.
     db
       .prepare(
         `INSERT OR IGNORE INTO order_notifications (order_id, kind)
-         SELECT ?1, 'order-shipped'
-          WHERE EXISTS (
-            SELECT 1 FROM orders
-             WHERE id = ?1 AND fulfillment_status = 'fulfilled' AND tracking_number = ?2
-          )
+         SELECT order_id, 'order-shipped:' || public_id
+           FROM shipments
+          WHERE id = ?1 AND status = 'shipped'
             AND EXISTS (
-              SELECT 1 FROM shipping_labels
-               WHERE order_id = ?1 AND status = 'purchased' AND claim_token = ?3
+              SELECT 1 FROM shipping_labels l
+               WHERE l.shipment_id = shipments.id
+                 AND l.status = 'purchased' AND l.claim_token = ?2
             )`,
       )
-      .bind(orderId, p.trackingNumber, claimToken),
+      .bind(shipmentId, claimToken),
   ]);
   // Zero-row transitions are reconciliation signals, not success. `recorded`
-  // false = this attempt was superseded; its label exists only at Shippo.
-  return {
-    recorded: (results[0]?.meta?.changes ?? 0) > 0,
-    orderFulfilled: (results[2]?.meta?.changes ?? 0) > 0,
-  };
+  // false = this attempt was superseded; its label exists only at the provider.
+  const recorded = (results[0]?.meta?.changes ?? 0) > 0;
+  const shipmentShipped = (results[2]?.meta?.changes ?? 0) > 0;
+  let orderFulfilled = false;
+  if (shipmentShipped) {
+    const row = await db
+      .prepare("SELECT fulfillment_status FROM orders WHERE id = ?")
+      .bind(orderId)
+      .first<{ fulfillment_status: string }>();
+    orderFulfilled = row?.fulfillment_status === "fulfilled";
+  }
+  return { recorded, orderFulfilled, shipmentShipped };
 }
 
-/** Shippo said no. Safe to quote again. */
-/**
- * Shippo said no — either to the live request, or to a reconciliation query
- * that proved the submitted attempt never bought anything. Only THEN does the
- * order reopen for quoting.
- */
-export async function markLabelFailed(
+/** Order-level compatibility wrapper. */
+export async function recordPurchased(
   db: D1Database,
   orderId: number,
+  claimToken: string,
+  p: PurchasedRecord,
+): Promise<{
+  recorded: boolean;
+  orderFulfilled: boolean;
+  shipmentShipped: boolean;
+}> {
+  const shipment = await getSingleShipmentForOrder(db, orderId);
+  if (!shipment)
+    return { recorded: false, orderFulfilled: false, shipmentShipped: false };
+  return recordPurchasedForShipment(db, shipment.id, orderId, claimToken, p);
+}
+
+/** The provider said no. Safe to quote again. */
+export async function markLabelFailedForShipment(
+  db: D1Database,
+  shipmentId: number,
   claimToken: string,
   error: string,
 ): Promise<boolean> {
@@ -286,32 +417,45 @@ export async function markLabelFailed(
       .prepare(
         `UPDATE shipping_labels
             SET status = 'failed', error = ?2, updated_at = datetime('now')
-          WHERE order_id = ?1 AND status IN ('purchasing', 'uncertain') AND claim_token = ?3`,
+          WHERE shipment_id = ?1 AND status IN ('purchasing', 'uncertain')
+            AND claim_token = ?3`,
       )
-      .bind(orderId, error, claimToken),
+      .bind(shipmentId, error, claimToken),
     db
       .prepare(
         `INSERT OR IGNORE INTO shipping_label_attempts (
-           order_id, claim_token, outcome, shipment_id, rate_id, transaction_id,
-           provider, service, amount_cents, tracking_number, label_url, error,
-           created_at
+           shipment_id, claim_token, outcome, provider_shipment_id, rate_id,
+           transaction_id, provider, service, amount_cents, tracking_number,
+           label_url, error, created_at
          )
-         SELECT order_id, claim_token, 'failed', shipment_id, rate_id,
-                transaction_id, provider, service, amount_cents, tracking_number,
-                label_url, error, created_at
+         SELECT shipment_id, claim_token, 'failed', provider_shipment_id,
+                rate_id, transaction_id, provider, service, amount_cents,
+                tracking_number, label_url, error, created_at
            FROM shipping_labels
-          WHERE order_id = ?1 AND status = 'failed' AND claim_token = ?2
+          WHERE shipment_id = ?1 AND status = 'failed' AND claim_token = ?2
             AND error = ?3`,
       )
-      .bind(orderId, claimToken, error),
+      .bind(shipmentId, claimToken, error),
   ]);
   return (results[0]?.meta?.changes ?? 0) > 0;
 }
 
-/** The outcome is unknown — park it; a human resolves it against the dashboard. */
-export async function markLabelUncertain(
+export async function markLabelFailed(
   db: D1Database,
   orderId: number,
+  claimToken: string,
+  error: string,
+): Promise<boolean> {
+  const shipment = await getSingleShipmentForOrder(db, orderId);
+  return shipment
+    ? markLabelFailedForShipment(db, shipment.id, claimToken, error)
+    : false;
+}
+
+/** The outcome is unknown — park it; a human resolves it against the provider. */
+export async function markLabelUncertainForShipment(
+  db: D1Database,
+  shipmentId: number,
   claimToken: string,
   error: string,
 ): Promise<void> {
@@ -319,41 +463,60 @@ export async function markLabelUncertain(
     .prepare(
       `UPDATE shipping_labels
           SET status = 'uncertain', error = ?2, updated_at = datetime('now')
-        WHERE order_id = ?1 AND status = 'purchasing' AND claim_token = ?3`,
+        WHERE shipment_id = ?1 AND status = 'purchasing' AND claim_token = ?3`,
     )
-    .bind(orderId, error, claimToken)
+    .bind(shipmentId, error, claimToken)
     .run();
+}
+
+export async function markLabelUncertain(
+  db: D1Database,
+  orderId: number,
+  claimToken: string,
+  error: string,
+): Promise<void> {
+  const shipment = await getSingleShipmentForOrder(db, orderId);
+  if (shipment) {
+    await markLabelUncertainForShipment(db, shipment.id, claimToken, error);
+  }
 }
 
 /**
  * Abandon a quote or a definitively-failed attempt. NOTHING ELSE: a purchase
  * that was submitted ('purchasing', however old) or answered ambiguously
  * ('uncertain') may still have moved money, and locally deleting it would let
- * a second real purchase start while the first completes — the double-charge
- * the whole machine exists to prevent. Those states are settled exclusively by
- * asking Shippo (reconciliation), which either records the late success
- * durably or proves no purchase happened and marks the row failed.
+ * a second real purchase start while the first completes.
  */
-export async function discardLabelAttempt(db: D1Database, orderId: number): Promise<boolean> {
+export async function discardLabelAttemptForShipment(
+  db: D1Database,
+  shipmentId: number,
+): Promise<boolean> {
   const result = await db
     .prepare(
       `DELETE FROM shipping_labels
-        WHERE order_id = ?1 AND status IN ('quoted', 'failed')`,
+        WHERE shipment_id = ?1 AND status IN ('quoted', 'failed')`,
     )
-    .bind(orderId)
+    .bind(shipmentId)
     .run();
   return (result.meta?.changes ?? 0) > 0;
 }
 
-/**
- * Shippo confirms the attempt bought a label that was then REFUNDED. Record the
- * original transaction for audit FIRST — only that recording reopens quoting
- * (status 'failed'), so the money trail survives even though no usable label
- * exists.
- */
-export async function recordRefundedAttempt(
+export async function discardLabelAttempt(
   db: D1Database,
   orderId: number,
+): Promise<boolean> {
+  const shipment = await getSingleShipmentForOrder(db, orderId);
+  return shipment ? discardLabelAttemptForShipment(db, shipment.id) : false;
+}
+
+/**
+ * The provider confirms the attempt bought a label that was then REFUNDED.
+ * Record the original transaction for audit FIRST — only that recording
+ * reopens quoting (status 'failed'), so the money trail survives.
+ */
+export async function recordRefundedAttemptForShipment(
+  db: D1Database,
+  shipmentId: number,
   claimToken: string,
   p: PurchasedRecord,
 ): Promise<boolean> {
@@ -361,62 +524,98 @@ export async function recordRefundedAttempt(
     db
       .prepare(
         `UPDATE shipping_labels
-            SET status = 'failed', transaction_id = ?2, provider = ?3, service = ?4,
-                amount_cents = ?5, tracking_number = ?6, label_url = ?7,
+            SET status = 'failed', transaction_id = ?2, provider = ?3,
+                service = ?4, amount_cents = ?5, tracking_number = ?6,
+                label_url = ?7,
                 error = 'Purchased then refunded at the label provider (transaction ' || ?2 || ').',
                 updated_at = datetime('now')
-          WHERE order_id = ?1 AND status IN ('purchasing', 'uncertain') AND claim_token = ?8`,
+          WHERE shipment_id = ?1 AND status IN ('purchasing', 'uncertain')
+            AND claim_token = ?8`,
       )
-      .bind(orderId, p.transactionId, p.provider, p.service, p.amountCents, p.trackingNumber, p.labelUrl, claimToken),
+      .bind(
+        shipmentId,
+        p.transactionId,
+        p.provider,
+        p.service,
+        p.amountCents,
+        p.trackingNumber,
+        p.labelUrl,
+        claimToken,
+      ),
     db
       .prepare(
         `INSERT OR IGNORE INTO shipping_label_attempts (
-           order_id, claim_token, outcome, shipment_id, rate_id, transaction_id,
-           provider, service, amount_cents, tracking_number, label_url, error,
-           created_at
+           shipment_id, claim_token, outcome, provider_shipment_id, rate_id,
+           transaction_id, provider, service, amount_cents, tracking_number,
+           label_url, error, created_at
          )
-         SELECT order_id, claim_token, 'refunded', shipment_id, rate_id,
-                transaction_id, provider, service, amount_cents, tracking_number,
-                label_url, error, created_at
+         SELECT shipment_id, claim_token, 'refunded', provider_shipment_id,
+                rate_id, transaction_id, provider, service, amount_cents,
+                tracking_number, label_url, error, created_at
            FROM shipping_labels
-          WHERE order_id = ?1 AND status = 'failed' AND claim_token = ?2
-            AND transaction_id = ?3`,
+          WHERE shipment_id = ?1 AND status = 'failed'
+            AND claim_token = ?2 AND transaction_id = ?3`,
       )
-      .bind(orderId, claimToken, p.transactionId),
+      .bind(shipmentId, claimToken, p.transactionId),
   ]);
   return (results[0]?.meta?.changes ?? 0) > 0;
 }
 
+export async function recordRefundedAttempt(
+  db: D1Database,
+  orderId: number,
+  claimToken: string,
+  p: PurchasedRecord,
+): Promise<boolean> {
+  const shipment = await getSingleShipmentForOrder(db, orderId);
+  return shipment
+    ? recordRefundedAttemptForShipment(db, shipment.id, claimToken, p)
+    : false;
+}
+
 /**
  * The MANUAL RISK-BEARING OVERRIDE for an attempt whose POST plausibly never
- * reached Shippo. Deleting a submitted attempt abandons the single-shot
- * guarantee for this order: if the lost request completes after all, its label
- * exists only at Shippo. The route puts that in the merchant's own words
- * before offering this; nothing calls it automatically.
+ * reached the provider. Deleting a submitted attempt abandons the single-shot
+ * guarantee for this package: if the lost request completes after all, its
+ * label exists only at the provider. Nothing calls it automatically.
  */
-export async function forceDiscardLabelAttempt(db: D1Database, orderId: number): Promise<boolean> {
+export async function forceDiscardLabelAttemptForShipment(
+  db: D1Database,
+  shipmentId: number,
+): Promise<boolean> {
   const results = await db.batch([
     db
       .prepare(
         `INSERT OR IGNORE INTO shipping_label_attempts (
-           order_id, claim_token, outcome, shipment_id, rate_id, transaction_id,
-           provider, service, amount_cents, tracking_number, label_url, error,
-           created_at
+           shipment_id, claim_token, outcome, provider_shipment_id, rate_id,
+           transaction_id, provider, service, amount_cents, tracking_number,
+           label_url, error, created_at
          )
-         SELECT order_id, claim_token, 'force_discarded', shipment_id, rate_id,
-                transaction_id, provider, service, amount_cents, tracking_number,
-                label_url, error, created_at
+         SELECT shipment_id, claim_token, 'force_discarded',
+                provider_shipment_id, rate_id, transaction_id, provider,
+                service, amount_cents, tracking_number, label_url, error,
+                created_at
            FROM shipping_labels
-          WHERE order_id = ?1 AND status IN ('purchasing', 'uncertain')
+          WHERE shipment_id = ?1 AND status IN ('purchasing', 'uncertain')
             AND claim_token IS NOT NULL`,
       )
-      .bind(orderId),
+      .bind(shipmentId),
     db
       .prepare(
         `DELETE FROM shipping_labels
-          WHERE order_id = ?1 AND status IN ('purchasing', 'uncertain')`,
+          WHERE shipment_id = ?1 AND status IN ('purchasing', 'uncertain')`,
       )
-      .bind(orderId),
+      .bind(shipmentId),
   ]);
   return (results[1]?.meta?.changes ?? 0) > 0;
+}
+
+export async function forceDiscardLabelAttempt(
+  db: D1Database,
+  orderId: number,
+): Promise<boolean> {
+  const shipment = await getSingleShipmentForOrder(db, orderId);
+  return shipment
+    ? forceDiscardLabelAttemptForShipment(db, shipment.id)
+    : false;
 }

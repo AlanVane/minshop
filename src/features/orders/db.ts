@@ -1,11 +1,18 @@
-import type { D1Database } from '@cloudflare/workers-types';
+import type { D1Database } from "@cloudflare/workers-types";
 import {
   visibleStockChanged,
   type StockTransitionPurger,
-} from '../products/stock.ts';
-import { generatePublicId } from '../ids/publicId.ts';
-import { normalizeOrderEmail } from './email.ts';
-import { SNAPSHOT_ISSUE_RAW_MAX } from './checkoutSnapshot.ts';
+} from "../products/stock.ts";
+import { generatePublicId } from "../ids/publicId.ts";
+import {
+  ensureSingleShipment,
+  getSingleShipmentForOrder,
+  listShipments,
+  shipShipment,
+  unshShipment,
+} from "../shipments/db.ts";
+import { normalizeOrderEmail } from "./email.ts";
+import { SNAPSHOT_ISSUE_RAW_MAX } from "./checkoutSnapshot.ts";
 
 export interface ShippingAddress {
   name: string | null;
@@ -41,7 +48,7 @@ export interface Order {
   refund_reviewed_at: string | null;
   refund_reviewed_by: string | null;
   refunded_cents: number; // total refunded (0 = none; = amount_total_cents when fully refunded)
-  fulfillment_status: string; // 'unfulfilled' | 'fulfilled'
+  fulfillment_status: string; // 'unfulfilled' | 'partially_fulfilled' | 'fulfilled'
   tracking_carrier: string | null;
   tracking_number: string | null;
   fulfilled_at: string | null;
@@ -54,6 +61,11 @@ export interface Order {
   delivery_method: string | null;
   ship_address: string | null; // JSON snapshot (ShippingAddress) or null
   created_at: string;
+  /** List/CSV summary, filled by listOrders; not stored on the order row. */
+  shipment_count?: number;
+  shipped_units?: number;
+  shippable_units?: number;
+  tracking_numbers?: string | null;
 }
 
 export interface OrderItemInput {
@@ -67,6 +79,11 @@ export interface OrderItemInput {
   fileName?: string | null;
   fileMime?: string | null;
   fileSizeBytes?: number | null;
+  /**
+   * Whether this line occupies a parcel. Snapshotted from the product at
+   * checkout; legacy settlement paths that lack it fall back to the file key.
+   */
+  requiresShipping?: boolean;
 }
 
 /** A persisted order_items row. */
@@ -84,6 +101,7 @@ export interface OrderItem {
   file_mime: string | null;
   file_size_bytes: number | null;
   downloads: number;
+  requires_shipping: number;
 }
 
 export interface InventoryException {
@@ -99,9 +117,13 @@ export interface InventoryException {
   resolved_at: string | null;
 }
 
-export async function countUnresolvedInventoryExceptions(db: D1Database): Promise<number> {
+export async function countUnresolvedInventoryExceptions(
+  db: D1Database,
+): Promise<number> {
   const row = await db
-    .prepare('SELECT COUNT(*) AS n FROM order_inventory_exceptions WHERE resolved_at IS NULL')
+    .prepare(
+      "SELECT COUNT(*) AS n FROM order_inventory_exceptions WHERE resolved_at IS NULL",
+    )
     .first<{ n: number }>();
   return row?.n ?? 0;
 }
@@ -231,7 +253,7 @@ export interface PaidOrderInput {
   publicId?: string;
   /** Inventory reservation already holding this order's stock. */
   reservationId?: string;
-  reservationStatus?: 'active' | 'payment_pending' | 'expired' | 'failed';
+  reservationStatus?: "active" | "payment_pending" | "expired" | "failed";
   email: string | null;
   amountTotalCents: number;
   shippingCents?: number;
@@ -239,7 +261,7 @@ export interface PaidOrderInput {
    *  Snapshotted so later catalog or rate edits cannot rewrite history. */
   shippingLabel?: string | null;
   shippingWeightGrams?: number | null;
-  deliveryMethod?: 'pickup' | 'shipping' | 'unknown' | null;
+  deliveryMethod?: "pickup" | "shipping" | "unknown" | null;
   discountCents?: number;
   taxCents?: number;
   shippingAddress?: ShippingAddress | null;
@@ -273,18 +295,43 @@ export interface OrderFilter {
   where: string;
   params: string[];
 }
-const EMPTY_FILTER: OrderFilter = { where: '', params: [] };
+const EMPTY_FILTER: OrderFilter = { where: "", params: [] };
 
 /** Recent orders for the admin view, newest first. */
 export async function listOrders(
   db: D1Database,
   limit = 50,
-  orderBy = 'created_at DESC',
+  orderBy = "created_at DESC",
   offset = 0,
   filter: OrderFilter = EMPTY_FILTER,
 ): Promise<Order[]> {
   const { results } = await db
-    .prepare(`SELECT * FROM orders ${filter.where} ORDER BY ${orderBy} LIMIT ? OFFSET ?`)
+    .prepare(
+      `SELECT orders.*,
+              (
+                SELECT COUNT(*) FROM shipments s WHERE s.order_id = orders.id
+              ) AS shipment_count,
+              (
+                SELECT COALESCE(SUM(si.quantity), 0)
+                  FROM shipment_items si
+                  JOIN shipments s ON s.id = si.shipment_id
+                 WHERE s.order_id = orders.id AND s.status = 'shipped'
+              ) AS shipped_units,
+              (
+                SELECT COALESCE(SUM(oi.quantity), 0)
+                  FROM order_items oi
+                 WHERE oi.order_id = orders.id AND oi.requires_shipping = 1
+              ) AS shippable_units,
+              (
+                SELECT GROUP_CONCAT(s.tracking_number, '; ')
+                  FROM shipments s
+                 WHERE s.order_id = orders.id AND s.status = 'shipped'
+                   AND s.tracking_number IS NOT NULL
+              ) AS tracking_numbers
+         FROM orders ${filter.where}
+        ORDER BY ${orderBy}
+        LIMIT ? OFFSET ?`,
+    )
     .bind(...filter.params, limit, offset)
     .all<Order>();
   return results ?? [];
@@ -309,19 +356,24 @@ export async function listOrdersByEmail(
   limit = 20,
   offset = 0,
 ): Promise<Order[]> {
-  const normalized = normalizeOrderEmail(email) ?? '';
+  const normalized = normalizeOrderEmail(email) ?? "";
   const { results } = await db
-    .prepare('SELECT * FROM orders WHERE email = ? ORDER BY created_at DESC LIMIT ? OFFSET ?')
+    .prepare(
+      "SELECT * FROM orders WHERE email = ? ORDER BY created_at DESC LIMIT ? OFFSET ?",
+    )
     .bind(normalized, limit, offset)
     .all<Order>();
   return results ?? [];
 }
 
 /** Total orders belonging to one normalized customer email. */
-export async function countOrdersByEmail(db: D1Database, email: string): Promise<number> {
+export async function countOrdersByEmail(
+  db: D1Database,
+  email: string,
+): Promise<number> {
   const row = await db
-    .prepare('SELECT COUNT(*) AS n FROM orders WHERE email = ?')
-    .bind(normalizeOrderEmail(email) ?? '')
+    .prepare("SELECT COUNT(*) AS n FROM orders WHERE email = ?")
+    .bind(normalizeOrderEmail(email) ?? "")
     .first<{ n: number }>();
   return row?.n ?? 0;
 }
@@ -337,7 +389,10 @@ export interface DailyTotal {
  * zero-filled gaps so the series is continuous for charting. Net = total minus
  * any refunds, so a refunded order stops inflating the day it was placed.
  */
-export async function dailyOrderTotals(db: D1Database, days: number): Promise<DailyTotal[]> {
+export async function dailyOrderTotals(
+  db: D1Database,
+  days: number,
+): Promise<DailyTotal[]> {
   const { results } = await db
     .prepare(
       `SELECT date(created_at) AS day,
@@ -356,7 +411,11 @@ export async function dailyOrderTotals(db: D1Database, days: number): Promise<Da
   for (let i = days - 1; i >= 0; i--) {
     const day = new Date(now - i * 86_400_000).toISOString().slice(0, 10);
     const row = byDay.get(day);
-    out.push({ day, orders: row?.orders ?? 0, total_cents: row?.total_cents ?? 0 });
+    out.push({
+      day,
+      orders: row?.orders ?? 0,
+      total_cents: row?.total_cents ?? 0,
+    });
   }
   return out;
 }
@@ -384,8 +443,14 @@ export async function orderStats(
 }
 
 /** Single order by id, or null if missing. */
-export async function getOrder(db: D1Database, id: number): Promise<Order | null> {
-  return db.prepare('SELECT * FROM orders WHERE id = ?').bind(id).first<Order>();
+export async function getOrder(
+  db: D1Database,
+  id: number,
+): Promise<Order | null> {
+  return db
+    .prepare("SELECT * FROM orders WHERE id = ?")
+    .bind(id)
+    .first<Order>();
 }
 
 // Refund writes live in features/refunds/db.ts. They cannot happen here any
@@ -394,8 +459,14 @@ export async function getOrder(db: D1Database, id: number): Promise<Order | null
 // provider_refunded_cents / external_refunded_cents components.
 
 /** Single order by its public token, or null if missing (customer-facing). */
-export async function getOrderByPublicId(db: D1Database, publicId: string): Promise<Order | null> {
-  return db.prepare('SELECT * FROM orders WHERE public_id = ?').bind(publicId).first<Order>();
+export async function getOrderByPublicId(
+  db: D1Database,
+  publicId: string,
+): Promise<Order | null> {
+  return db
+    .prepare("SELECT * FROM orders WHERE public_id = ?")
+    .bind(publicId)
+    .first<Order>();
 }
 
 /**
@@ -407,7 +478,9 @@ export async function findOrderPublicIdByReference(
   reference: string,
 ): Promise<string | null> {
   const row = await db
-    .prepare('SELECT order_public_id FROM order_reference_aliases WHERE reference = ?')
+    .prepare(
+      "SELECT order_public_id FROM order_reference_aliases WHERE reference = ?",
+    )
     .bind(reference)
     .first<{ order_public_id: string }>();
   return row?.order_public_id ?? null;
@@ -419,47 +492,73 @@ export async function getOrderByProviderSessionId(
   providerSessionId: string,
 ): Promise<Order | null> {
   return db
-    .prepare('SELECT * FROM orders WHERE provider_session_id = ?')
+    .prepare("SELECT * FROM orders WHERE provider_session_id = ?")
     .bind(providerSessionId)
     .first<Order>();
 }
 
-/** Mark an order fulfilled (shipped) with tracking details.
+/**
+ * Mark an order fulfilled (shipped) with tracking details.
  *
- * The tracking fields sit on `orders` on purpose: one order is one package. A
- * second tracking number or a per-line shipment model needs the design in
- * docs/fulfillment-multi-shipment.md, not another column. */
+ * This is the single-package compatibility facade. A shipping order with a
+ * physical line operates on its one shipment; a pickup or digital order keeps
+ * the order-level path. The order columns are a projection and are never
+ * written directly when a shipment exists.
+ */
 export async function fulfillOrder(
   db: D1Database,
   id: number,
   carrier: string | null,
   trackingNumber: string | null,
 ): Promise<boolean> {
-  // Refuses while a label purchase is in flight ('purchasing') or unresolved
-  // ('uncertain'): the purchase path requires an unfulfilled order to claim, so
-  // D1's serialization lets exactly one of the two fulfillment routes win —
-  // without this, a manual fulfil could land mid-purchase and the paid label's
-  // tracking would silently lose to the hand-typed one.
-  const result = await db
-    .prepare(
-      `UPDATE orders
-         SET fulfillment_status = 'fulfilled', tracking_carrier = ?, tracking_number = ?,
-             fulfilled_at = datetime('now')
-       WHERE id = ?
-         AND NOT EXISTS (
-           SELECT 1 FROM shipping_labels
-            WHERE order_id = orders.id AND status IN ('purchasing', 'uncertain')
-         )`,
-    )
-    .bind(carrier, trackingNumber, id)
-    .run();
-  return (result.meta?.changes ?? 0) > 0;
-}
+  const order = await getOrder(db, id);
+  if (!order) return false;
 
-/** Revert an order to unfulfilled, clearing tracking. */
-/** Attach a purchased label's document URL (fulfillOrder records the tracking). */
-export async function setOrderLabelUrl(db: D1Database, id: number, url: string): Promise<void> {
-  await db.prepare('UPDATE orders SET label_url = ? WHERE id = ?').bind(url, id).run();
+  const existing = await getSingleShipmentForOrder(db, id);
+  if (existing) {
+    return shipShipment(db, existing.id, id, carrier, trackingNumber);
+  }
+
+  if (order.delivery_method !== "pickup") {
+    const created = await ensureSingleShipment(db, id);
+    if (created)
+      return shipShipment(db, created.id, id, carrier, trackingNumber);
+  }
+
+  // Never fall through to the order-level write when the order already has
+  // packages. A multi-package order has no single order-level meaning, and the
+  // direct write would claim fulfillment while every package is still pending.
+  if ((await listShipments(db, id)).length > 0) return false;
+
+  // Legacy order-level path: pickup, all-digital, or an order that has no
+  // physical line to pack. A label purchase in flight still wins, exactly as
+  // before, so the two fulfillment routes cannot both land.
+  const results = await db.batch([
+    db
+      .prepare(
+        `UPDATE orders
+           SET fulfillment_status = 'fulfilled', tracking_carrier = ?,
+               tracking_number = ?, fulfilled_at = datetime('now')
+         WHERE id = ?
+           AND NOT EXISTS (
+             SELECT 1 FROM shipping_labels l
+             JOIN shipments s ON s.id = l.shipment_id
+             WHERE s.order_id = orders.id AND l.status IN ('purchasing', 'uncertain')
+           )`,
+      )
+      .bind(carrier, trackingNumber, id),
+    // Pickup and digital orders have no shipment, so the legacy fixed kind is
+    // the only notification row they can carry. Shipment paths queue their own
+    // per-package kind in shipShipment.
+    db
+      .prepare(
+        `INSERT OR IGNORE INTO order_notifications (order_id, kind)
+         SELECT id, 'order-shipped' FROM orders
+          WHERE id = ? AND fulfillment_status = 'fulfilled'`,
+      )
+      .bind(id),
+  ]);
+  return (results[0]?.meta?.changes ?? 0) > 0;
 }
 
 /**
@@ -482,7 +581,19 @@ export async function recordClickDropPush(
   return (result.meta?.changes ?? 0) > 0;
 }
 
-export async function unfulfillOrder(db: D1Database, id: number): Promise<void> {
+export async function unfulfillOrder(
+  db: D1Database,
+  id: number,
+): Promise<void> {
+  const shipments = await listShipments(db, id);
+  if (shipments.length === 1) {
+    await unshShipment(db, shipments[0]!.id, id);
+    return;
+  }
+  // More than one package has no single order-level meaning; the multi-package
+  // UI unfulfills a chosen shipment instead of silently reverting all of them.
+  if (shipments.length > 1) return;
+
   await db
     .prepare(
       `UPDATE orders
@@ -495,9 +606,12 @@ export async function unfulfillOrder(db: D1Database, id: number): Promise<void> 
 }
 
 /** Line items for an order, in insertion order. */
-export async function listOrderItems(db: D1Database, orderId: number): Promise<OrderItem[]> {
+export async function listOrderItems(
+  db: D1Database,
+  orderId: number,
+): Promise<OrderItem[]> {
   const { results } = await db
-    .prepare('SELECT * FROM order_items WHERE order_id = ? ORDER BY id')
+    .prepare("SELECT * FROM order_items WHERE order_id = ? ORDER BY id")
     .bind(orderId)
     .all<OrderItem>();
   return results ?? [];
@@ -560,10 +674,12 @@ export async function recordPaidOrder(
   const pendingExceptionIds = new Set<string>();
   const mintInventoryExceptionId = async (): Promise<string> => {
     for (let attempt = 0; attempt < 3; attempt++) {
-      const candidate = generatePublicId('inventoryException');
+      const candidate = generatePublicId("inventoryException");
       if (pendingExceptionIds.has(candidate)) continue;
       const exists = await db
-        .prepare('SELECT public_id FROM order_inventory_exceptions WHERE public_id = ?')
+        .prepare(
+          "SELECT public_id FROM order_inventory_exceptions WHERE public_id = ?",
+        )
         .bind(candidate)
         .first<{ public_id: string }>();
       if (!exists) {
@@ -571,7 +687,7 @@ export async function recordPaidOrder(
         return candidate;
       }
     }
-    throw new Error('inventory exception identity collision retry exhausted');
+    throw new Error("inventory exception identity collision retry exhausted");
   };
   const orderValues = [
     o.providerSessionId,
@@ -591,7 +707,8 @@ export async function recordPaidOrder(
     // but not the session, so this is what charge.refunded resolves an order by.
     o.providerPaymentId ?? null,
   ] as const;
-  const settlementStatuses = "('active', 'payment_pending', 'expired', 'failed')";
+  const settlementStatuses =
+    "('active', 'payment_pending', 'expired', 'failed')";
   const insertOrder = o.reservationId
     ? db
         .prepare(
@@ -632,20 +749,27 @@ export async function recordPaidOrder(
     quantity: number;
   }> = [];
 
-  const items = (o.items ?? []).map((item) => ({ ...item, needsClaim: !item.publicId }));
+  const items = (o.items ?? []).map((item) => ({
+    ...item,
+    needsClaim: !item.publicId,
+  }));
   for (const item of items) {
     if (item.publicId) {
       const claim = await db
-        .prepare('SELECT order_public_id FROM order_item_ids WHERE public_id = ?')
+        .prepare(
+          "SELECT order_public_id FROM order_item_ids WHERE public_id = ?",
+        )
         .bind(item.publicId)
         .first<{ order_public_id: string }>();
       if (!claim || claim.order_public_id !== publicId) {
-        throw new Error(`Order item identity ${item.publicId} is not claimed by ${publicId}.`);
+        throw new Error(
+          `Order item identity ${item.publicId} is not claimed by ${publicId}.`,
+        );
       }
       continue;
     }
     for (let attempt = 0; attempt < 3; attempt++) {
-      const candidate = generatePublicId('orderItem');
+      const candidate = generatePublicId("orderItem");
       const exists = await db
         .prepare(
           `SELECT public_id FROM order_item_ids WHERE public_id = ?
@@ -658,14 +782,16 @@ export async function recordPaidOrder(
         break;
       }
     }
-    if (!item.publicId) throw new Error('order item identity collision retry exhausted');
+    if (!item.publicId)
+      throw new Error("order item identity collision retry exhausted");
   }
-  const lateReservation = o.reservationStatus === 'expired' || o.reservationStatus === 'failed';
+  const lateReservation =
+    o.reservationStatus === "expired" || o.reservationStatus === "failed";
   const skipStock = Boolean(o.reservationId) && !lateReservation;
   for (const it of items) {
     const variantId = it.variantId ?? null;
     if (!it.publicId) {
-      throw new Error('A settled order item must have a public identity.');
+      throw new Error("A settled order item must have a public identity.");
     }
     if (it.needsClaim) {
       stmts.push(
@@ -679,13 +805,15 @@ export async function recordPaidOrder(
           .bind(it.publicId, publicId, o.providerSessionId, settlementToken),
       );
     }
+    const requiresShipping = it.requiresShipping ?? !it.fileKey;
     stmts.push(
       db
         .prepare(
           `INSERT INTO order_items
              (order_id, product_id, variant_id, name, price_cents, quantity,
-              public_id, file_key, file_name, file_mime, file_size_bytes)
-           SELECT id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM orders
+              public_id, file_key, file_name, file_mime, file_size_bytes,
+              requires_shipping)
+           SELECT id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM orders
             WHERE provider_session_id = ? AND settlement_token = ?`,
         )
         .bind(
@@ -699,6 +827,7 @@ export async function recordPaidOrder(
           it.fileName ?? null,
           it.fileMime ?? null,
           it.fileSizeBytes ?? null,
+          requiresShipping ? 1 : 0,
           o.providerSessionId,
           settlementToken,
         ),
@@ -793,7 +922,12 @@ export async function recordPaidOrder(
               ) AND stock > 0
               RETURNING stock`,
           )
-          .bind(it.quantity, it.productId, o.providerSessionId, settlementToken),
+          .bind(
+            it.quantity,
+            it.productId,
+            o.providerSessionId,
+            settlementToken,
+          ),
       );
       stockUpdates.push({
         statementIndex: stmts.length - 1,
@@ -844,7 +978,7 @@ export async function recordPaidOrder(
   // non-applicable row resolves to 'skipped'. Guarded on this invocation's
   // settlement-token claim like everything else in the batch; ON CONFLICT is
   // belt-and-braces for a re-run against an already-claimed order.
-  for (const kind of ['customer-receipt', 'owner-notification'] as const) {
+  for (const kind of ["customer-receipt", "owner-notification"] as const) {
     stmts.push(
       db
         .prepare(
@@ -881,7 +1015,7 @@ export async function recordPaidOrder(
 
   const changedProductIds = stockUpdates.flatMap((update) => {
     const after = results[update.statementIndex]?.results[0]?.stock;
-    if (typeof after !== 'number') return [];
+    if (typeof after !== "number") return [];
     // A clamped legacy decrement returning zero started above zero because the
     // update guard excludes an already-empty row. Any positive result can
     // reconstruct the exact prior quantity.
@@ -892,14 +1026,14 @@ export async function recordPaidOrder(
   });
   if (stockPurger && changedProductIds.length > 0) {
     const unique = [...new Set(changedProductIds)];
-    const placeholders = unique.map(() => '?').join(',');
+    const placeholders = unique.map(() => "?").join(",");
     const { results: products } = await db
       .prepare(`SELECT public_id FROM products WHERE id IN (${placeholders})`)
       .bind(...unique)
       .all<{ public_id: string | null }>();
     const publicIds = (products ?? [])
       .map((product) => product.public_id)
-      .filter((publicId): publicId is string => typeof publicId === 'string');
+      .filter((publicId): publicId is string => typeof publicId === "string");
     if (publicIds.length > 0) await stockPurger(publicIds);
   }
   return claimed.id;

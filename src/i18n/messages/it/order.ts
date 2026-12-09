@@ -30,4 +30,6 @@ export const order = {
   'order.download.refunded': 'I download non sono disponibili per un ordine rimborsato per intero.',
   'order.download.fileUnavailable': 'File non disponibile',
   'order.carrier.other': 'Altro',
+  "order.shipments.heading": "Shipments",
+  "order.shipments.package": "Package {number}",
 } satisfies Catalog;

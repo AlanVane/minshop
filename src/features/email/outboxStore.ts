@@ -12,6 +12,26 @@ import type { D1Database } from '@cloudflare/workers-types';
 export const NOTIFICATION_KINDS = ['customer-receipt', 'owner-notification', 'order-shipped'] as const;
 
 /**
+ * Shipped mail is per package. The versioned kind carries the shipment public
+ * id, so two packages on one order get two rows instead of colliding on the
+ * (order_id, kind) primary key. The legacy fixed kind stays readable for rows
+ * queued before the cutover.
+ */
+export const SHIPMENT_SHIPPED_PREFIX = 'order-shipped:';
+export type ShipmentShippedKind = `${typeof SHIPMENT_SHIPPED_PREFIX}${string}`;
+
+export function isShipmentShippedKind(kind: string): kind is ShipmentShippedKind {
+  return (
+    kind.startsWith(SHIPMENT_SHIPPED_PREFIX) &&
+    kind.length > SHIPMENT_SHIPPED_PREFIX.length
+  );
+}
+
+export function shipmentShippedKind(publicId: string): ShipmentShippedKind {
+  return `${SHIPMENT_SHIPPED_PREFIX}${publicId}`;
+}
+
+/**
  * Versioned-kind family for guest-link reissue (see the public-ID plan): each
  * reissue queues `guest-link-reissue:<generation>` so a repeat reissue gets its
  * own row and idempotency key instead of colliding with the first. The
@@ -21,7 +41,10 @@ export const NOTIFICATION_KINDS = ['customer-receipt', 'owner-notification', 'or
 export const GUEST_LINK_REISSUE_PREFIX = 'guest-link-reissue:';
 export type GuestLinkReissueKind = `${typeof GUEST_LINK_REISSUE_PREFIX}${number}`;
 
-export type NotificationKind = (typeof NOTIFICATION_KINDS)[number] | GuestLinkReissueKind;
+export type NotificationKind =
+  | (typeof NOTIFICATION_KINDS)[number]
+  | GuestLinkReissueKind
+  | ShipmentShippedKind;
 
 export function isGuestLinkReissueKind(kind: string): kind is GuestLinkReissueKind {
   return kind.startsWith(GUEST_LINK_REISSUE_PREFIX) && reissueGeneration(kind) !== null;

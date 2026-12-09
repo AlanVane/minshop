@@ -178,6 +178,24 @@ for table in media page_media pages; do
   fi
 done
 
+# Shipments are the fulfillment authority; the label tables must point at the
+# local shipment, not back at the order, and keep the provider id separately.
+shipment_rows="$(npx wrangler d1 execute DB --local --persist-to "$state_dir" \
+  --command "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('shipments','shipment_items') ORDER BY name;")"
+for table in shipment_items shipments; do
+  if [[ "$shipment_rows" != *"$table"* ]]; then
+    echo "D1 integration failed: missing table $table" >&2
+    exit 1
+  fi
+done
+label_columns="$(npx wrangler d1 execute DB --local --persist-to "$state_dir" --json \
+  --command "SELECT COUNT(*) AS n FROM pragma_table_info('shipping_labels') WHERE name IN ('shipment_id','provider_shipment_id');" |
+  node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(String(JSON.parse(s)[0].results[0].n)))')"
+if [[ "$label_columns" != "2" ]]; then
+  echo "D1 integration failed: shipping_labels lost its shipment/provider id columns" >&2
+  exit 1
+fi
+
 backfill="$(npx wrangler d1 execute DB --local --persist-to "$state_dir" \
   --command "SELECT COUNT(*) AS missing FROM (SELECT image_key FROM product_images UNION SELECT image_key FROM products WHERE image_key IS NOT NULL AND image_key != '') refs LEFT JOIN media m ON m.image_key = refs.image_key WHERE m.id IS NULL;")"
 if [[ "$backfill" != *"0"* ]]; then
