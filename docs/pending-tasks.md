@@ -57,4 +57,4 @@
 - `docs/fork-review-2026-12-07.md`、`docs/pr-review-2026-12-07.md` 基于 `c964bf74`，其中多数 Wave 1/2 项已经合并，继续保留可能误导。
 - 本地 `merge/pr-*` 分支和与 `main` 无独有提交的 `fix/*` 分支可以清理。
 
-状态：保留三份历史评审文档。功能分支 `fix/pending-tasks` 合并后删除；与 `main` 无独有提交的 `fix/*` 和 `merge/pr-*` worktree/分支一并清理。
+状态：保留三份历史评审文档。`fix/pending-tasks` 已合并到 `main` 并删除；`fix/astro-file-url`、`fix/zip-mime` 已删除；干净的 `merge/pr-*` worktree 和分支已删除。其余 23 个 worktree 有 staged 变更，未强制删除，对应分支保留。
