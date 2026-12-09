@@ -197,4 +197,19 @@ describe('OpenNode provider — verifyWebhook', () => {
     expect(result.order).toBeUndefined();
     expect(result.type).toBe('opennode.processing');
   });
+
+  it.each(['expired', 'failed', 'underpaid'])(
+    'releases the hold on a terminal %s status',
+    async (status) => {
+      const provider = createOpenNodeProvider(fakeDb(pendingRow), KEY);
+      const payload = webhookBody({
+        id: CHARGE_ID,
+        status,
+        hashed_order: await hmacHex(KEY, CHARGE_ID),
+      });
+      const result = await provider.verifyWebhook(payload, new Headers());
+      expect(result.order).toBeUndefined();
+      expect(result.releaseReservationId).toBe(pendingRow.public_id);
+    },
+  );
 });
