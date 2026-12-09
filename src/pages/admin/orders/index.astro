@@ -35,7 +35,7 @@ import {
   deliveryMethodLabel,
   fulfillmentStatusLabel,
 } from '../../../features/orders/fulfillmentLabels';
-import { orderStatusLabel } from '../../../features/orders/statusLabels';
+import { orderStatusLabel, snapshotSourceLabel } from '../../../features/orders/statusLabels';
 
 const i18n = Astro.locals.i18n;
 const { t, th, intl } = i18n;
@@ -151,7 +151,7 @@ const refundErrorLabel = (code: string) =>
               <a class="font-medium underline" href={`/admin/orders/${issue.order_public_id}`}>
                 {t('adminOrders.detail.title', { ref: orderReference(issue.order_public_id, issue.order_id, onCfg) })}
               </a>{' '}
-              — <span class="font-mono">{issue.source}</span>
+              — <span>{snapshotSourceLabel(issue.source, i18n)}</span>
             </li>
           ))}
         </ul>

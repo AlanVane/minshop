@@ -104,7 +104,10 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
     const n = toMinorUnits(Number(raw), existing.currency);
     return Number.isFinite(n) ? n : NaN;
   };
-  const admin = String(form.get("_admin") ?? "") || null;
+  // The identity is server-owned: Access supplies the verified email, while a
+  // password session has no identity, so fall back to a stable label rather than
+  // a hidden form field the page could omit (which left resolved_by NULL).
+  const admin = locals.adminEmail ?? "admin";
   const note = String(form.get("note") ?? "").trim() || null;
   const reason = String(form.get("reason") ?? "").trim() || null;
 

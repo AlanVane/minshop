@@ -62,6 +62,8 @@ export const adminOrders = {
   "adminOrders.detail.snapshotReference": "參照",
   "adminOrders.detail.snapshotRaw": "原始快照",
   "adminOrders.detail.snapshotResolve": "標記為已處理",
+  "adminOrders.snapshotSource.stripe": "Stripe 結帳",
+  "adminOrders.snapshotSource.pendingPayment": "閃電網路待付款",
   "adminOrders.detail.markReconciled": "標記為已核對",
   "adminOrders.detail.status": "狀態",
   "adminOrders.detail.placed": "下單時間",

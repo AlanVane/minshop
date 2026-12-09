@@ -38,7 +38,7 @@ import {
   fulfillmentStatusLabel,
   unfulfillActionLabel,
 } from '../../../features/orders/fulfillmentLabels';
-import { orderStatusLabel } from '../../../features/orders/statusLabels';
+import { orderStatusLabel, snapshotSourceLabel } from '../../../features/orders/statusLabels';
 import type { MessageKey } from '../../../i18n';
 
 const i18n = Astro.locals.i18n;
@@ -297,7 +297,7 @@ const willEmailCustomer =
         <div class="mt-4 space-y-3">
           {snapshotIssues.filter((issue) => !issue.resolved_at).map((issue) => (
             <div class="rounded border border-red-200 bg-white/60 p-3">
-              <p><span class="font-medium">{t('adminOrders.detail.snapshotSource')}:</span> {issue.source}</p>
+              <p><span class="font-medium">{t('adminOrders.detail.snapshotSource')}:</span> {snapshotSourceLabel(issue.source, i18n)}</p>
               {issue.reference && (
                 <p class="mt-1"><span class="font-medium">{t('adminOrders.detail.snapshotReference')}:</span> <span class="break-all font-mono">{issue.reference}</span></p>
               )}

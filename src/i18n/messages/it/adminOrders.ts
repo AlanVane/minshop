@@ -84,6 +84,8 @@ export const adminOrders = {
   'adminOrders.detail.snapshotReference': 'Riferimento',
   'adminOrders.detail.snapshotRaw': 'Snapshot grezzo',
   'adminOrders.detail.snapshotResolve': 'Segna come risolto',
+  'adminOrders.snapshotSource.stripe': 'Pagamento Stripe',
+  'adminOrders.snapshotSource.pendingPayment': 'Pagamento Lightning in attesa',
   'adminOrders.detail.markReconciled': 'Segna come riconciliato',
   'adminOrders.detail.status': 'Stato',
   'adminOrders.detail.placed': 'Effettuato',

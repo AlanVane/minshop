@@ -99,6 +99,9 @@ export const adminOrders = {
   'adminOrders.detail.snapshotReference': 'Reference',
   'adminOrders.detail.snapshotRaw': 'Raw snapshot',
   'adminOrders.detail.snapshotResolve': 'Mark resolved',
+  // Snapshot source codes, shared by the order list and detail.
+  'adminOrders.snapshotSource.stripe': 'Stripe checkout',
+  'adminOrders.snapshotSource.pendingPayment': 'Lightning pending payment',
   'adminOrders.detail.markReconciled': 'Mark reconciled',
   'adminOrders.detail.status': 'Status',
   'adminOrders.detail.placed': 'Placed',

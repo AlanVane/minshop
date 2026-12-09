@@ -85,7 +85,9 @@ export const POST: APIRoute = async ({ request, redirect, locals }) => {
     const dismissed = await dismissRefundEvent(
       env.DB,
       eventId,
-      String(form.get('_admin') ?? '') || null,
+      // Same identity rule as the order actions: verified Access email when
+      // available, otherwise the password session's shared label.
+      locals.adminEmail ?? 'admin',
     );
     if (!dismissed) {
       // Two very different reasons for the same empty result: the event was

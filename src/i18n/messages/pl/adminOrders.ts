@@ -96,6 +96,8 @@ export const adminOrders = {
   'adminOrders.detail.snapshotReference': 'Odwołanie',
   'adminOrders.detail.snapshotRaw': 'Surowa migawka',
   'adminOrders.detail.snapshotResolve': 'Oznacz jako rozwiązane',
+  'adminOrders.snapshotSource.stripe': 'Płatność Stripe',
+  'adminOrders.snapshotSource.pendingPayment': 'Oczekująca płatność Lightning',
   'adminOrders.detail.markReconciled': 'Oznacz jako uzgodnione',
   'adminOrders.detail.status': 'Status',
   'adminOrders.detail.placed': 'Złożono',
