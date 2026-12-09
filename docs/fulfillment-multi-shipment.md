@@ -21,6 +21,15 @@
 - 不允许 `tracking_number_2` 或第二套事实来源。
 - 退款、退货、丢件理赔 v1 仍按订单处理，后续再拆到 shipment。
 
+### 子系统边界（2026-12-09）
+
+多包裹履约是模块化单体里的一个子系统，不是独立部署：
+
+- `src/features/shipments/` 拥有 shipments、shipment_items 和履约状态机；admin routes 是唯一写入口。
+- storefront 不 import 该模块；顾客订单页如展示包裹，只读一个只读 projection。
+- 面单继续走 `LabelProvider` port，邮件继续走 outbox port。
+- 是否拆成独立服务，等出现多渠道共用履约、3PL/WMS、仓库独立应用或独立扩缩容需求时再评估。
+
 ### v1 范围
 
 - 只覆盖 `delivery_method = 'shipping'` 的实体订单。pickup 和数字商品继续用订单级履约，不强行造 shipment。
@@ -164,5 +173,24 @@
 - [x] v1 范围：实体 shipping 订单；`shipments` + `shipment_items`；按订单行拆数量；不跨订单合箱。
 - [ ] 确定 pickup/数字订单的长期模型。
 - [ ] 确定部分发货的列表/CSV 形状和邮件节奏。
-- [ ] 写 migration 与老订单回填实现。
-- [ ] 实现后台、邮件、CSV 的展示变化。
+- [x] 写 migration 与老订单回填实现。
+- [x] 实现后台、邮件、CSV 的展示变化。
+
+## 实现状态（2026-12-09）
+
+阶段 1 到 3 已实现，`npm run verify` 通过：
+
+- `migrations/0052_shipments.sql` 到 `0054_shipment_projection.sql`：shipments、shipment_items、面单迁移、订单投影、老订单回填。
+- `src/features/shipments/`：数据访问、纯状态派生、分配校验、唯一投影写入。
+- `src/features/shipping/labelStore.ts`：面单状态机改为 shipment 维度，旧供应商 `shipment_id` 改名 `provider_shipment_id`。
+- 后台订单详情显示包裹、已发/总量、创建包裹入口；每个包裹有独立页面购买面单或填写 tracking。
+- 发货邮件每个 shipment 一封（`order-shipped:<shp_id>`）；列表和 CSV 读派生状态，CSV 一行一单并附加包裹摘要列。
+- 单包裹店铺保留原有“一键发货/买面单”路径。
+
+v1 采用的产品默认：
+
+- CSV 一行一单，附加 `shipments`、`shipped units`、`total units`、`all tracking numbers`。
+- 发货邮件每个 shipment 一封；短窗口合并以后再做。
+- pickup 和数字订单保持订单级履约。
+- 退款/退货仍按订单处理。
+- Click & Drop 只支持单包裹订单；多包裹订单在包裹页处理。

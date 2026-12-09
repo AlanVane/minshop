@@ -226,6 +226,11 @@ To swap/add a provider, write one adapter file + wire the factory:
   passwords) — reuses `token.ts` (signed HMAC) + the `EmailProvider`. Pages live
   under `pages/account/`. Swap to OAuth by replacing that module. Orders are keyed
   by email, so "my orders" = `listOrdersByEmail` (no per-user join needed).
+- **A package action:** use `features/shipments/db.ts` for create/ship/unshipped
+  and `features/shipping/labelStore.ts` for the shipment-scoped label state
+  machine. Admin routes are the only write entry; storefront reads only a
+  projection. Never resolve a shipment from a form field without checking it
+  belongs to the order in the URL.
 - **A search backend:** implement `SearchProvider` in `features/search/<name>.ts`;
   add a branch to `getSearchProvider()`. Semantic (`vector`) keeps the index in
   sync via `indexProduct`/`unindexProduct` called from the admin product routes.
@@ -234,6 +239,13 @@ To swap/add a provider, write one adapter file + wire the factory:
     through the translator, and prices/dates through `formatPrice` /
     `formatDate` (locale-aware). English output must stay byte-identical to the
     catalog's English.
+
+13. **Shipments own fulfillment.** `shipments` and `shipment_items` are the
+    authoritative package facts; `orders.tracking_*` and
+    `orders.fulfillment_status` are projections written only by
+    `features/shipments/projection.ts` in the same D1 batch. Never add a second
+    tracking column or write the projection directly. pickup and digital orders
+    stay order-level.
 
 ## Gotchas — preflight checklist
 
