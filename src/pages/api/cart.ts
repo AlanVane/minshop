@@ -68,7 +68,7 @@ export const POST: APIRoute = async ({ request, cookies, url, redirect, locals }
     (await productRequiresMemberAccess(env.DB, product.id))
   ) {
     if (partial) return new Response(null, { status: 401 });
-    return redirect(memberLoginRedirect(url, `/products/${product.slug}`), 303);
+    return redirect(memberLoginRedirect(`/products/${product.slug}`), 303);
   }
   // Variant is required when the product has any.
   const variants = await listVariants(env.DB, product.id);

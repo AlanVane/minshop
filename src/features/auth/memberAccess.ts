@@ -41,7 +41,7 @@ export function hideMembersOnlyProducts(
   return memberAccessMode(settings) === 'selective' && !memberAuthenticated;
 }
 
-export function memberLoginRedirect(requestUrl: URL, nextPath?: string): string {
+export function memberLoginRedirect(nextPath?: string): string {
   const next = nextPath && nextPath.startsWith('/') && !nextPath.startsWith('//') ? nextPath : '';
   return next ? `/login?next=${encodeURIComponent(next)}` : '/login';
 }
