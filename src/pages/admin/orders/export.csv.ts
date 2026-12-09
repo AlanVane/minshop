@@ -4,14 +4,10 @@ import { listOrders } from '../../../features/orders/db';
 import { parseOrderFilters, orderFilterClause } from '../../../features/orders/filter';
 import { getConfig, toMajorUnits, currencyDecimals } from '../../../config';
 import { orderReference } from '../../../features/orders/number';
+import { csvField } from '../../../features/orders/csv';
 
 export const prerender = false;
 
-// Quote a CSV field only when it contains a comma, quote, or newline.
-const esc = (v: unknown): string => {
-  const s = v == null ? '' : String(v);
-  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-};
 // Minor units → major-unit string, scaled by the order's own currency.
 const money = (cents: number, currency: string): string =>
   toMajorUnits(cents, currency).toFixed(currencyDecimals(currency));
@@ -80,7 +76,7 @@ export const GET: APIRoute = async ({ url, locals }) => {
     o.tracking_number ?? '',
   ]);
 
-  const csv = [header, ...rows].map((r) => r.map(esc).join(',')).join('\r\n') + '\r\n';
+  const csv = [header, ...rows].map((r) => r.map(csvField).join(',')).join('\r\n') + '\r\n';
   return new Response(csv, {
     headers: {
       'content-type': 'text/csv; charset=utf-8',
