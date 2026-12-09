@@ -431,7 +431,6 @@ export class StoreMcp extends McpAgent<Env, Record<string, never>, SessionProps>
           slug,
           description: description ?? null,
           price_cents,
-          currency: STORE_CURRENCY,
           image_key: null,
           stock,
           active: active ? 1 : 0,

@@ -16,7 +16,6 @@ describe("parseProductForm", () => {
         name: "Tee",
         price: "25.00",
         stock: "10",
-        currency: "USD",
         active: "on",
       }),
     );
@@ -25,9 +24,16 @@ describe("parseProductForm", () => {
       expect(r.data.name).toBe("Tee");
       expect(r.data.price_cents).toBe(2500);
       expect(r.data.stock).toBe(10);
-      expect(r.data.currency).toBe("usd");
       expect(r.data.active).toBe(1);
     }
+  });
+
+  it("scales by the supplied store currency", () => {
+    const r = parseProductForm(
+      form({ name: "X", price: "1000", stock: "1" }),
+      { currency: "jpy" },
+    );
+    if ("data" in r) expect(r.data.price_cents).toBe(1000);
   });
 
   it("treats an absent checkbox as active=0", () => {

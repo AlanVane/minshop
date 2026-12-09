@@ -112,9 +112,6 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
   const id = existing.id;
 
   const form = await request.formData();
-  // The store currency is server-owned; overwrite anything the browser sent
-  // before the parser scales the major-unit price.
-  form.set('currency', getConfig().currency);
   const storage = getStorage();
 
   if (String(form.get('_action')) === 'delete') {
@@ -142,6 +139,7 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
     form,
     {
       unit: weightUnit,
+      currency: getConfig().currency,
       requireWeight: zonesRequireWeight(shippingFor(locals.settings).config),
     },
     i18n,
@@ -225,7 +223,7 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
     env.DB,
     id,
     form,
-    parsed.data.currency,
+    getConfig().currency,
     weightUnit,
     i18n,
   );

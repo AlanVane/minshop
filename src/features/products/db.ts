@@ -35,8 +35,11 @@ export interface Product {
   file_name: string | null;
   file_mime: string | null;
   file_size_bytes: number | null;
-  /** Precomputed semantic neighbours as a JSON id array; null = not computed yet
-   *  (see migration 0024 / features/search relatedIds). */
+  /** Cache of precomputed semantic neighbours as a JSON id array; null = not
+   *  computed yet (see migration 0024 / features/search relatedIds). There is no
+   *  TTL: catalog writes refresh it, so it can go stale after a product edit until
+   *  the next reindex. Readers must tolerate missing/inactive ids and treat a null
+   *  as "recompute", never as authoritative data. */
   related_ids: string | null;
   created_at: string;
 }
@@ -46,7 +49,6 @@ export interface ProductFields {
   name: string;
   description: string | null;
   price_cents: number;
-  currency: string;
   stock: number;
   active: number;
   weight_grams: number | null;
@@ -190,7 +192,9 @@ export function parseRelatedIds(raw: string | null): number[] | null {
   }
 }
 
-/** Persist a product's precomputed semantic neighbours (see migration 0024). */
+/** Persist a product's precomputed semantic neighbours (see migration 0024).
+ *  This column is a cache with no expiry: it is refreshed on catalog writes and
+ *  may be stale in between, so it must never be treated as authoritative. */
 export async function setRelatedIds(
   db: D1Database,
   productId: number,
@@ -427,8 +431,8 @@ export async function createProduct(db: D1Database, p: ProductInput): Promise<nu
   return withPublicId('product', async (publicId) => {
     const row = await db
       .prepare(
-        `INSERT INTO products (name, slug, description, price_cents, currency, image_key, stock, active, weight_grams, requires_shipping, hs_code, country_of_origin, customs_description, members_only, public_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO products (name, slug, description, price_cents, image_key, stock, active, weight_grams, requires_shipping, hs_code, country_of_origin, customs_description, members_only, public_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          RETURNING id`,
       )
       .bind(
@@ -436,7 +440,6 @@ export async function createProduct(db: D1Database, p: ProductInput): Promise<nu
         p.slug,
         p.description,
         p.price_cents,
-        p.currency,
         p.image_key,
         p.stock,
         p.active,
@@ -461,7 +464,6 @@ const PRODUCT_UPDATE_FIELDS = [
   'slug',
   'description',
   'price_cents',
-  'currency',
   'image_key',
   'stock',
   'active',
