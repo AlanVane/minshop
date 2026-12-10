@@ -13,7 +13,7 @@ The initializer clones the current public template, removes its Git history and
 package-release files, initializes a new repository, and installs the storefront
 and MCP dependencies.
 
-Requires Node 22.12 or newer and Git.
+Requires Node 26 or newer and Git.
 
 ## Options
 

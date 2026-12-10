@@ -8,7 +8,7 @@ recipes, and the traps.
 ## The loop (run this constantly)
 
 ```sh
-nvm use 22         # REQUIRED — the supported toolchain runs on Node 22
+nvm use 26         # REQUIRED — the supported toolchain runs on Node 26
 npm run verify     # complete storefront + D1 + MCP green/red gate
 ```
 
@@ -251,13 +251,16 @@ To swap/add a provider, write one adapter file + wire the factory:
 
 These cost afternoons. Most are in the README "Gotchas" section too.
 
-- **Node ≥ 22.12** (`nvm use 22`). Use Node 22 (the tested/supported release line).
+- **Node ≥ 26** (`nvm use 26`). Use Node 26 (the tested/supported release line).
 - **Bare `<` / `<=` in an Astro `{expression}`** parses as a tag open → a
   misleading "Unable to assign attributes when using <> Fragment shorthand"
   error. Fix: flip operands (`0 >= x`), use `!==`, or compute the boolean in
   frontmatter. (`>` is fine; only `<` bites.)
-- **No `main`/`assets` in `wrangler.jsonc`** — the adapter supplies the worker
-  entry; setting `main` breaks a clean build.
+- **`main` stays in `wrangler.jsonc`; `assets` does not.** `main` points at
+  `src/worker.ts`, the custom entrypoint that re-exports Astro's handler and adds
+  the `scheduled` cron handler — removing it drops every scheduled sweep. `assets`
+  must stay unset because @astrojs/cloudflare supplies it; setting it breaks a
+  clean build.
 - **CSRF on POST:** Astro rejects cross-origin form POSTs (403). Browsers send
   `Origin` automatically; `curl` needs `-H "Origin: http://localhost:4321"` +
   `-H "Content-Type: application/x-www-form-urlencoded"`.

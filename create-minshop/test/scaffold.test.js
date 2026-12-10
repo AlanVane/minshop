@@ -84,13 +84,13 @@ test('parses the npm create options', () => {
 });
 
 test('accepts supported Node release lines', () => {
-  assert.doesNotThrow(() => assertSupportedNodeVersion('22.12.0'));
-  assert.doesNotThrow(() => assertSupportedNodeVersion('24.0.0'));
+  assert.doesNotThrow(() => assertSupportedNodeVersion('26.0.0'));
+  assert.doesNotThrow(() => assertSupportedNodeVersion('26.13.0'));
 });
 
 test('rejects unsupported Node release lines', () => {
-  assert.throws(() => assertSupportedNodeVersion('22.11.0'), /unsupported/);
-  assert.throws(() => assertSupportedNodeVersion('23.4.0'), /unsupported/);
+  assert.throws(() => assertSupportedNodeVersion('24.21.0'), /unsupported/);
+  assert.throws(() => assertSupportedNodeVersion('25.9.0'), /unsupported/);
 });
 
 test('scaffolds a clean storefront repository', () => {

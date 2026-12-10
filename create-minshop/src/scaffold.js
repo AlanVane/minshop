@@ -77,11 +77,9 @@ export function resolveThemeId(requested, directory) {
 }
 
 export function assertSupportedNodeVersion(version = process.versions.node) {
-  const [major, minor] = version.split('.').map(Number);
-  if ((major === 22 && minor >= 12) || major >= 24) return;
-  throw new Error(
-    `Node ${version} is unsupported. Use Node 22.12 or newer on the Node 22 line, or Node 24+.`,
-  );
+  const major = Number(version.split('.')[0]);
+  if (major >= 26) return;
+  throw new Error(`Node ${version} is unsupported. Use Node 26 or newer.`);
 }
 
 export function parseArguments(args) {
