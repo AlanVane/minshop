@@ -4,6 +4,20 @@
 
 处理方式：逐项确认后修复。未确认的条目不改代码。
 
+## 2026-12-10 P1 修复批次
+
+`docs/review-2026-12-09.md` 的 7 个 P1 已修复并通过完整 `npm run verify`，逐项修复与回归证据见该报告的“P1 修复状态”。3.2-3、4.1-2、4.2-2、B-F2 随本批关闭。
+
+P2 也已在 2026-12-10 全部处理，详见报告的“P2 处理结果”：A1-2、A1-3、A2-4、A2-5、2.3-1、2.3-2、3.2-2、4.2-1、5.2-2、5.2-3 修复；A2-3、B-F1 接受；B-F2、3.2-3、4.1-2、4.2-2 随 P1 关闭。完整 `npm run verify` 通过。
+
+接受的风险：SumUp Checkout webhook 官方没有签名，匿名请求仍可触发一次 API 复核；管理员恢复码一次性但不过期，改密即清除。部署前注意：A2-1 只覆盖修复后新产生的 Stripe hold；历史无 pending marker 的废弃 reservation 仍需手工检查。
+
+P3 同日处理 62/62：57 项修复、5 项接受，逐项见 `docs/review-2026-12-09.md` 的“P3 处理结果”。第四批补了 purchased label 本地退款、reship 通知复活、0052/0053 部分应用守卫、迁移哈希基线、cron 15s 超时、C&D 申报字段/重量/格式 band、C&D deleted-order terminal；随后补了 C&D 原产国 ISO-3 转换、已有数据库的迁移升级演练和 `css-what` override。完整 `npm run verify` 通过（136 文件 / 1406 测试）。
+
+残留：生产 audit 已归零（`css-what` 通过 `overrides` 升到 8.1.0）；完整依赖树也已归零：`miniflare` 升到 5.20261208.0，14 个使用 Miniflare 的测试文件改到新的 `workers[].config` API，公共 fixture 在 `test/helpers/miniflare.ts`；`wrangler` 升到 4.173.0。sharp/ws/undici override 已移除，只保留 css-what。4.2-4 的原产国编码已在 C&D 适配器转成 ISO-3，未知值不发送；C&D live API 的字段要求仍需真实订单验证。等 `svgo` 升级到依赖 `css-select 7` 后可移除 css-what override。
+
+2026-12-10 工具链：Node 支持线从 22 升到 26。`.nvmrc`、verify/publish workflows、AGENTS/README/CONTRIBUTING、根 `engines` 和 `create-minshop` 的 `engines`/门槛已同步；完整 `npm run verify` 在 Node 26.13.0 通过（136 文件 / 1406 测试），日志 `/tmp/opencode/minshop-verify-node26-final.log`。`create-minshop` 仍是 0.2.0，发布时按 breaking change 升版本。
+
 ## 缺陷
 
 ### 1. OpenNode webhook 被 origin guard 拒绝（P1，已修复）
@@ -38,19 +52,19 @@
 
 ### 7. 单包裹还是多包裹履约（已决定：方案 B）
 
-状态：已选方案 B，方案 A 作为单包裹兼容模式保留。v1 范围、迁移阶段和仍待确认的产品问题已写入 `docs/fulfillment-multi-shipment.md`。实现尚未开始，建议在新会话按文档的阶段 1 开始。
+状态：已选方案 B，方案 A 作为单包裹兼容模式保留。v1 范围、迁移阶段和仍待确认的产品问题已写入 `docs/fulfillment-multi-shipment.md`。实现已完成（`09adf47`）；2026-12-10 修复了 C-F1、order-level partial 标签等 P1，详见 `docs/review-2026-12-09.md`。
 
 ## 发布与收尾
 
 ### 8. 远端 D1 迁移（部署前必须，暂不执行）
 
-`0048_normalize_order_emails.sql`、`0049_order_snapshot_issues.sql`、`0050_query_indexes.sql`、`0051_customer_login_nonces.sql` 尚未应用到远程 D1。
+`0048_normalize_order_emails.sql` 到 `0056_click_drop_sync_dead.sql` 尚未应用到远程 D1。
 
-执行：`npm run db:migrate:remote`。这不是代码修改，需要明确批准后才能运行。当前决定：暂不执行，部署时再应用 0048–0051。
+执行：`npm run db:migrate:remote`。这不是代码修改，需要明确批准后才能运行。当前决定：暂不执行，部署时按顺序应用 0048–0056。C-F1 已在本批修复，因此修复后的 0052–0056 可以一起应用；`0055` 必须先于产品编辑 CAS 的代码部署，`0056` 必须先于 C&D terminal 状态的代码部署。`bash test/integration/migration-upgrade.sh` 已在本地演练“已有数据的库升级”，首次部署步骤见 README 的 Database migrations 一节。
 
-### 9. 当前工作区未提交（已完成）
+### 9. 当前工作区未提交（P1–P3 评审修复）
 
-状态：已按语义拆分提交，并合并到本地 `main`，未 push。提交包括 magic-link、webhook、OpenNode sweep、购物车参数、CSV、Windows、索引、产品货币、后台快照、未使用参数和本文档。
+状态：2026-12-10 的 P1/P2/P3 修复仍在工作区，未提交、未 push、未部署；当前有 162 个变更（125 modified、36 untracked、1 deleted）。此前 magic-link、webhook、OpenNode sweep 等批次已按语义提交并合并到本地 `main`；本轮修复需要单独按语义分组提交。
 
 ### 10. 过期资料与分支清理（部分处理）
 
