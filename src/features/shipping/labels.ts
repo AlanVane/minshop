@@ -29,6 +29,7 @@ export type {
 export {
   defaultCarrierCodeFor as carrierCodeFor,
   distanceUnitFor,
+  labelReference,
   parseDimension,
   parseParcelForm,
 } from './labelProvider.ts';

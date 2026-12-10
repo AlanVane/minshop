@@ -11,7 +11,13 @@ import type { RefundSyncInput } from '../payments/provider';
 // test/integration/refunds.mjs under node's type stripping, which does not resolve
 // extensionless relative paths. allowImportingTsExtensions is on, so Vite and
 // astro check both accept it.
-import { syncProviderRefund, openRefundReview, openReviewIfOverRefunded } from './db.ts';
+import {
+  syncProviderRefund,
+  correctProviderRefund,
+  openRefundReview,
+  openReviewIfOverRefunded,
+  PROVIDER_REFUND_DECREASED,
+} from './db.ts';
 
 export type SyncOutcome =
   /** Applied; `deltaCents` is how much the provider total advanced by. */
@@ -153,6 +159,33 @@ export async function applyRefundEvent(
     await openRefundReview(db, order.id, reason);
     await markEvent(db, input.eventId, 'failed', reason);
     return { status: 'review', orderId: order.id, reason };
+  }
+
+  // A provider refund-STATE event may LOWER the total: Stripe reports a refund
+  // when it is created and a smaller amount_refunded again if it later fails.
+  // Only such an event carries `allowDecrease`; an ordinary charge.refunded is
+  // monotonic, so its lower replay must stay a no-op. If the correction cannot
+  // apply (a duplicate, or another writer got there first) this falls through
+  // to the monotonic sync below, which is likewise a no-op.
+  if (
+    input.allowDecrease &&
+    order.provider_refunded_cents > input.cumulativeRefundedCents
+  ) {
+    const corrected = await correctProviderRefund(db, {
+      orderId: order.id,
+      cumulativeRefundedCents: input.cumulativeRefundedCents,
+      provider,
+      idempotencyKey: `${provider}:event:${input.eventId}`,
+      reason: 'Provider refund total decreased',
+    });
+    if (corrected.ok && corrected.corrected) {
+      await markEvent(db, input.eventId, 'processed');
+      return {
+        status: 'review',
+        orderId: order.id,
+        reason: PROVIDER_REFUND_DECREASED,
+      };
+    }
   }
 
   const result = await syncProviderRefund(db, {

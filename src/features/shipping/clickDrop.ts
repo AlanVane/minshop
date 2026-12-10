@@ -15,14 +15,55 @@
 
 import { enI18n, type I18n } from "../../i18n/core.ts";
 import { toMajorUnits } from "../../money.ts";
+import { toIso3 } from "./iso3.ts";
 import type { Order, OrderItem, ShippingAddress } from "../orders/db.ts";
 
 const API_BASE = "https://api.parcel.royalmail.com/api/v1";
 /** C&D merchant UI — order detail path uses the numeric orderIdentifier. */
 const DASHBOARD_ORDER = "https://business.parcel.royalmail.com/orders";
 
+/**
+ * How long a local push claim fences the remote create. Long enough to cover a
+ * slow POST, short enough that a crashed request self-heals without an admin
+ * clearing anything by hand.
+ */
+export const CLICK_DROP_PUSH_LEASE_SECONDS = 10 * 60;
+
+/** Royal Mail's per-item ceiling for a Click & Drop order. */
+export const CLICK_DROP_MAX_WEIGHT_GRAMS = 30_000;
+
+/** Parse D1's naive UTC `YYYY-MM-DD HH:MM:SS` (or ISO) as epoch milliseconds. */
+function parseUtcTimestamp(value: string): number {
+  const normalized = value.includes("T") ? value : value.replace(" ", "T");
+  return Date.parse(
+    /Z$|[+-]\d{2}:\d{2}$/.test(normalized) ? normalized : `${normalized}Z`,
+  );
+}
+
+/**
+ * True while another request holds an unexpired push claim: a push is in
+ * flight and the UI must not offer a second one. A recorded C&D id is not a
+ * claim — that order is already pushed, which the caller checks separately.
+ */
+export function isClickDropPushClaimActive(
+  pushedAt: string | null,
+  now = Date.now(),
+): boolean {
+  if (!pushedAt) return false;
+  const claimedAt = parseUtcTimestamp(pushedAt);
+  if (Number.isNaN(claimedAt)) return false;
+  return now - claimedAt < CLICK_DROP_PUSH_LEASE_SECONDS * 1000;
+}
+
 export type ClickDropResult<T> =
-  { ok: true; value: T } | { ok: false; error: string; uncertain?: boolean };
+  | { ok: true; value: T }
+  | {
+      ok: false;
+      error: string;
+      uncertain?: boolean;
+      /** The remote order no longer exists; retrying cannot help. */
+      notFound?: boolean;
+    };
 
 export interface ClickDropPushResult {
   orderIdentifier: number;
@@ -42,9 +83,10 @@ export function clickDropOrdersListUrl(): string {
 }
 
 export function packageFormatForWeightGrams(grams: number): string {
-  if (grams <= 100) return "largeLetter";
+  if (grams <= 100) return "letter";
+  if (grams <= 750) return "largeLetter";
   if (grams <= 2000) return "smallParcel";
-  if (grams <= 10000) return "mediumParcel";
+  if (grams <= 20000) return "mediumParcel";
   return "largeParcel";
 }
 
@@ -62,7 +104,16 @@ export interface ClickDropPushInput {
     | "created_at"
   >;
   shipTo: ShippingAddress;
-  items: Array<Pick<OrderItem, "name" | "price_cents" | "quantity">>;
+  items: Array<
+    Pick<OrderItem, "name" | "price_cents" | "quantity"> & {
+      /** Per-unit product weight; falls back to a share of the packed weight. */
+      weightGrams?: number | null;
+      hsCode?: string | null;
+      originCountryCode?: string | null;
+      customsDescription?: string | null;
+      sku?: string | null;
+    }
+  >;
 }
 
 /** Pure: CreateOrdersRequest body (no credentials). */
@@ -90,20 +141,42 @@ export function buildClickDropCreatePayload(
       "Click & Drop requires a packed weight before a label can be bought.",
     );
   }
-  const weightGrams = Math.max(1, Math.min(30000, order.shipping_weight_grams));
+  const weightGrams = Math.max(1, order.shipping_weight_grams);
+  if (weightGrams > CLICK_DROP_MAX_WEIGHT_GRAMS) {
+    throw new Error(
+      `Click & Drop cannot create a label above ${CLICK_DROP_MAX_WEIGHT_GRAMS} g.`,
+    );
+  }
   const ref = (order.public_id ?? `order-${order.created_at}`).slice(0, 40);
+
+  // No per-item weights: spread the packed weight across every unit, not every
+  // line, so quantity 3 of one product still splits into three.
+  const totalUnits = items.reduce((s, it) => s + Math.max(1, it.quantity), 0);
+  const fallbackUnitWeight = Math.max(
+    1,
+    Math.round(weightGrams / Math.max(1, totalUnits)),
+  );
 
   const contents =
     items.length > 0
-      ? items.map((it) => ({
-          name: it.name.slice(0, 800),
-          quantity: it.quantity,
-          unitValue: toMajorUnits(it.price_cents, currency),
-          unitWeightInGrams: Math.max(
-            1,
-            Math.round(weightGrams / Math.max(1, items.length)),
-          ),
-        }))
+      ? items.map((it) => {
+          const originCountryCode = toIso3(it.originCountryCode);
+          return {
+            name: it.name.slice(0, 800),
+            quantity: it.quantity,
+            unitValue: toMajorUnits(it.price_cents, currency),
+            unitWeightInGrams: Math.max(
+              1,
+              Math.round(it.weightGrams ?? fallbackUnitWeight),
+            ),
+            ...(it.customsDescription && {
+              customsDescription: it.customsDescription,
+            }),
+            ...(it.hsCode && { customsCode: it.hsCode }),
+            ...(originCountryCode && { originCountryCode }),
+            ...(it.sku && { SKU: it.sku }),
+          };
+        })
       : [
           {
             name: "Order goods",
@@ -180,6 +253,14 @@ export async function pushOrderToClickDrop(
     return {
       ok: false,
       error: i18n.t("adminOrders.clickDrop.noWeight"),
+    };
+  }
+  // A definite refusal, not an uncertain one: nothing was sent, and C&D would
+  // reject the package anyway if we silently clamped it to the ceiling.
+  if (input.order.shipping_weight_grams > CLICK_DROP_MAX_WEIGHT_GRAMS) {
+    return {
+      ok: false,
+      error: i18n.t("adminOrders.clickDrop.tooHeavy"),
     };
   }
 
@@ -312,6 +393,17 @@ export async function fetchClickDropOrder(
     };
   }
 
+  if (res.status === 401)
+    return { ok: false, error: i18n.t("adminOrders.clickDrop.keyRejected") };
+  // 404/410: the remote order is gone (deleted in the dashboard). This is
+  // terminal — poll it forever and every later order starves behind it.
+  if (res.status === 404 || res.status === 410)
+    return {
+      ok: false,
+      error: i18n.t("adminOrders.clickDrop.notFound"),
+      notFound: true,
+    };
+
   let json: unknown;
   try {
     json = await res.json();
@@ -323,10 +415,6 @@ export async function fetchClickDropOrder(
     };
   }
 
-  if (res.status === 401)
-    return { ok: false, error: i18n.t("adminOrders.clickDrop.keyRejected") };
-  if (res.status === 404)
-    return { ok: false, error: i18n.t("adminOrders.clickDrop.notFound") };
   if (!res.ok) {
     const msg = (json as { message?: string }).message;
     return {

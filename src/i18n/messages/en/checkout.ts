@@ -147,6 +147,7 @@ export const checkout = {
   'checkout.pay.lightningDescription': 'Pay {store} with Bitcoin Lightning.',
   'checkout.pay.demoExpiredHeading': 'Checkout expired',
   'checkout.pay.demoExpired': 'This demo checkout has expired. Please start a new one.',
+  'checkout.pay.bodyTooLarge': 'This checkout form is too large.',
 
   // Demo checkout view + settlement
   'checkout.demo.noticePay':

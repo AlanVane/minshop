@@ -8,6 +8,7 @@ export function rateLimitBucket(
   method: string,
   pathname: string,
   hasSearchQuery = false,
+  hasCheckoutMethod = false,
 ): RateLimitBucket | null {
   if (
     method === 'GET' &&
@@ -16,11 +17,16 @@ export function rateLimitBucket(
   ) {
     return 'search';
   }
+  // The demo rail submits itself on a GET, minting a stock hold; that is as
+  // expensive as a checkout POST. A bare GET /checkout (the cart checkout form)
+  // stays unlimited — it claims nothing.
+  if (method === 'GET' && pathname === '/checkout' && hasCheckoutMethod) return 'checkout';
   if (method !== 'POST') return null;
   if (
     pathname === '/admin/login' ||
     pathname === '/admin/password' ||
     pathname === '/admin/reset-password' ||
+    pathname === '/admin/setup' ||
     pathname === '/account/login' ||
     pathname === '/api/member-login'
   )

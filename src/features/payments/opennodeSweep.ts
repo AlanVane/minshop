@@ -46,12 +46,12 @@ export async function sweepExpiredOpenNodeCharges(
     try {
       const result = await settleOpenNodeCharge(db, apiKey, apiBase, row.payment_hash);
       if (result.order) {
-        await recordPaidWebhookOrder(result, origin ?? '', 'opennode', settings);
+        await recordPaidWebhookOrder(result, origin, 'opennode', settings);
         settled++;
       } else if (result.releaseReservationId) {
         // Release first; marking the pending row expired is what stops retries,
         // so it only happens after the release succeeded.
-        await recordPaidWebhookOrder(result, origin ?? '', 'opennode', settings);
+        await recordPaidWebhookOrder(result, origin, 'opennode', settings);
         await markPendingExpired(db, row.payment_hash);
       }
     } catch (err) {

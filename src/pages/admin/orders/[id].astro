@@ -12,6 +12,7 @@ import {
 import { orderReference } from '../../../features/orders/number';
 import { CARRIERS, carrierName, trackingUrl } from '../../../features/orders/tracking';
 import { getEmailProvider } from '../../../features/email';
+import { listFailedNotifications } from '../../../features/email/outboxStore';
 import { getStoreSettings } from '../../../features/settings/db';
 import { getSecret } from '../../../features/secrets/store';
 import { getSetting } from '../../../features/settings/db';
@@ -22,7 +23,7 @@ import {
   type LabelRate,
   type ShipFrom,
 } from '../../../features/shipping/labels.ts';
-import { clickDropDashboardUrl } from '../../../features/shipping/clickDrop.ts';
+import { clickDropDashboardUrl, isClickDropPushClaimActive } from '../../../features/shipping/clickDrop.ts';
 import {
   getLabelRecord,
   isPurchaseStale,
@@ -32,6 +33,7 @@ import {
   listRemainingOrderItems,
   listShipments,
   listShipmentItemsForOrder,
+  orderLabelEligibility,
   orderShipmentSummary,
   type ShipmentItemLine,
 } from '../../../features/shipments/db';
@@ -96,6 +98,9 @@ const outcomeLabel = (outcome: string) =>
 const timeZone = Astro.locals.settings?.timeZone ?? getConfig().timeZone;
 const items = await listOrderItemsWithImages(env.DB, order.id);
 const shipments = await listShipments(env.DB, order.id);
+// Same answer the route enforces: the order-level form is only for one fully
+// packed package. Computed once; the page never re-derives it.
+const shipmentEligibility = await orderLabelEligibility(env.DB, order.id);
 const shipmentLines = await listShipmentItemsForOrder(env.DB, order.id);
 const linesByShipment = new Map<number, ShipmentItemLine[]>();
 for (const line of shipmentLines) {
@@ -105,7 +110,10 @@ for (const line of shipmentLines) {
 }
 const remainingItems = await listRemainingOrderItems(env.DB, order.id);
 const shipmentSummary = await orderShipmentSummary(env.DB, order.id);
-const singlePackage = shipments.length <= 1;
+// Cancelled packages are history: they must not make the order look
+// multi-package or hide the single-package actions.
+const singlePackage =
+  shipments.filter((shipment) => shipment.status !== 'cancelled').length <= 1;
 const packageStatusLabel = (status: string) =>
   t(
     status === 'shipped'
@@ -132,25 +140,29 @@ const clickDropUrl =
 const canPushClickDrop =
   clickDropConfigured &&
   !clickDropUrl &&
+  // Another tab (or an earlier request) holds an unexpired push claim. Offering
+  // the form again would only bounce off the server-side fence.
+  !isClickDropPushClaimActive(order.click_drop_pushed_at) &&
   !!order.ship_address &&
   order.status === 'paid' &&
   order.delivery_method === 'shipping' &&
   // Click & Drop pushes one whole order. Until it understands packages, it
-  // must not be offered on an order that already has several.
-  singlePackage;
+  // must not be offered on a partial or multi-package order.
+  shipmentEligibility === 'ok';
 // canLabel gates QUOTING AND BUYING only. The label record itself is loaded
 // unconditionally: a purchased label whose order refused fulfillment (refund
 // mid-purchase, forced manual fulfil) is money already spent, and it must stay
 // visible on fulfilled/refunded orders — even if the provider token was removed.
 const labelRecord = await getLabelRecord(env.DB, order.id);
 const labelAttempts = await listLabelAttempts(env.DB, order.id);
+const failedNotifications = await listFailedNotifications(env.DB, order.id);
 const canLabel =
   !!labelProvider &&
   !!order.ship_address &&
   !fulfilled &&
-  // With several packages the label form lives on each package page; the
-  // order-level form cannot know which one to buy for.
-  singlePackage &&
+  // With several packages, or a partially packed one, the label form lives on
+  // each package page; the order-level form cannot declare what is not here.
+  shipmentEligibility === 'ok' &&
   order.status === 'paid' &&
   // Exactly 'shipping': pickup orders have no parcel, and 'unknown' (a Stripe
   // settlement that lost the rate lookup) must be reconciled, not guessed at.
@@ -547,6 +559,9 @@ const willEmailCustomer =
                     {t('adminOrders.detail.clickDropOpen')}
                   </a>
                 </p>
+                {order.click_drop_sync_dead_at && (
+                  <p class="text-xs text-amber-700">{t('adminOrders.detail.clickDropSyncDead')}</p>
+                )}
                 {
                   !fulfilled && (
                     <form method="POST" action={`/api/admin/orders/${order.public_id}`}>
@@ -951,6 +966,42 @@ const willEmailCustomer =
       )
     }
   </div>
+
+  {
+    failedNotifications.length > 0 && (
+      <div class="mb-8 rounded-lg border border-line p-5">
+        <h2 class="mb-3 text-xs uppercase tracking-widest text-gray-400">
+          {t('adminOrders.detail.notificationFailures', { count: failedNotifications.length })}
+        </h2>
+        <p class="mb-3 text-xs text-gray-500">{t('adminOrders.detail.notificationHelp')}</p>
+        <ul class="space-y-3 text-sm">
+          {failedNotifications.map((row) => (
+            <li class="rounded-md bg-paper px-3 py-2 text-xs text-gray-600">
+              <div class="flex flex-wrap items-baseline justify-between gap-2">
+                <span class="break-all font-mono text-gray-800">{row.kind}</span>
+                <span class="text-gray-500">
+                  {row.state === 'dead'
+                    ? t('adminOrders.detail.notificationStateDead')
+                    : t('adminOrders.detail.notificationStateSkipped')}
+                </span>
+              </div>
+              <p class="mt-1">
+                {t('adminOrders.detail.notificationAttempts', { count: row.attempts })}
+              </p>
+              {row.last_error && (
+                <p class="mt-1 break-all text-red-700">
+                  {t('adminOrders.detail.notificationLastError', { error: row.last_error })}
+                </p>
+              )}
+              <time class="mt-1 block text-gray-400" datetime={`${row.created_at.replace(' ', 'T')}Z`}>
+                {formatDate(row.created_at, undefined, timeZone, intl)}
+              </time>
+            </li>
+          ))}
+        </ul>
+      </div>
+    )
+  }
 
   {
     canReissue && (

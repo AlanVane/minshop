@@ -1,10 +1,11 @@
 import { defineMiddleware } from "astro:middleware";
 import type { APIContext, MiddlewareNext } from "astro";
 import { env } from "cloudflare:workers";
-import { verifyAccessJwt } from "./features/auth/access";
+import { verifyAccessJwt, type AccessIdentity } from "./features/auth/access";
 import { accessGateDecision } from "./features/auth/accessGate";
 import { verifySession } from "./features/auth/session";
 import { adminCredential } from "./features/auth/admin";
+import { adminGateDecision } from "./features/auth/adminGate";
 import {
   getStoreSettings,
   parseStoreSettings,
@@ -21,16 +22,14 @@ import {
   rateLimitBucket,
   rateLimitedResponse,
 } from "./features/auth/rateLimit";
-import {
-  PRIVATE_CACHE_CONTROL,
-  responseCacheControl,
-} from "./features/cache/public";
+import { memberAwareCacheControl } from "./features/cache/public";
 import { addCacheTags, responseCacheTags } from "./features/cache/tags";
 import { normalizeSearchQuery } from "./features/search/query";
 import { isForbiddenFormOrigin } from "./features/auth/formOrigin";
 import {
   isMemberPublicPath,
   memberAccessMode,
+  readMemberAccessSettings,
 } from "./features/auth/memberAccess";
 import {
   memberCodeIsActive,
@@ -153,6 +152,7 @@ async function gate(
     context.request.method,
     path,
     normalizeSearchQuery(context.url.searchParams.get("q") ?? "") !== "",
+    context.url.searchParams.has("method"),
   );
   if (bucket) {
     const limiter =
@@ -183,11 +183,23 @@ async function gate(
   // Optional members’ access. Resolve the session on storefront requests; when
   // mode is `store`, require it before any non-public path (webhooks/admin stay open).
   if (!isProtected(path)) {
-    const settings =
-      context.locals.settings ??
-      (needsMemberSettings(path)
-        ? await getStoreSettings(env.DB).catch(() => undefined)
-        : undefined);
+    let settings = context.locals.settings;
+    if (!settings && needsMemberSettings(path)) {
+      const read = await readMemberAccessSettings(() => getStoreSettings(env.DB));
+      if (!read.available) {
+        // `undefined` settings mean mode 'off', so a failed read must not be
+        // mistaken for a public storefront. The store cannot decide whether to
+        // gate, so it refuses the request instead of exposing gated content.
+        console.error(
+          JSON.stringify({ event: "member_settings_unavailable", path }),
+        );
+        return new Response(
+          context.locals.i18n.t("storefront.memberLogin.unavailable"),
+          { status: 503 },
+        );
+      }
+      settings = read.settings;
+    }
     const mode = memberAccessMode(settings);
     context.locals.memberAccessMode = mode;
     if (mode !== "off" && env.AUTH_SECRET) {
@@ -224,37 +236,25 @@ async function gate(
     return next();
   }
 
-  // 1. Localhost dev has no Access edge — don't lock yourself out.
-  if (import.meta.env.DEV) return next();
+  // 1-4. The pure precedence lives in features/auth/adminGate.ts. This block
+  // only performs the credential, session, and Access lookups it needs.
+  const dev = import.meta.env.DEV;
 
+  // 1. Localhost dev has no Access edge — don't lock yourself out.
   // 2. Steady state: an admin password is set (via the setup wizard) → require a
   //    valid signed session. Checked before the Access header so it can't be
   //    bypassed by forging it.
-  const cred = await adminCredential(env.DB);
-  if (cred.enabled) {
-    // The login and recovery pages must be reachable unauthenticated.
-    if (path === "/admin/login" || path === "/admin/reset-password")
-      return next();
-    const session = context.cookies.get("admin_session")?.value ?? null;
-    // Sign/verify with AUTH_SECRET (high-entropy key); the credential is the bound tag.
-    const signingKey = env.AUTH_SECRET || cred.tagSource;
-    if (
-      await verifySession(
-        session,
-        signingKey,
-        cred.tagSource,
-        Date.now() / 1000,
-      )
-    )
-      return next();
-    // Not authenticated: humans go to the login form, API callers get 401.
-    if (path.startsWith("/api/")) {
-      return new Response(context.locals.i18n.t("admin.gate.authRequired"), {
-        status: 401,
-      });
-    }
-    return context.redirect("/admin/login", 303);
-  }
+  const credential = dev
+    ? { enabled: false as const, tagSource: "" }
+    : await adminCredential(env.DB);
+  const session = credential.enabled
+    ? (context.cookies.get("admin_session")?.value ?? null)
+    : null;
+  // Sign/verify with AUTH_SECRET (high-entropy key); the credential is the bound tag.
+  const signingKey = env.AUTH_SECRET || credential.tagSource;
+  const sessionValid = credential.enabled
+    ? await verifySession(session, signingKey, credential.tagSource, Date.now() / 1000)
+    : false;
 
   // 3. Cloudflare Access. The edge injects a signed JWT into the origin request.
   //    We ALWAYS verify its signature (against the team JWKS) — the header is
@@ -262,17 +262,16 @@ async function gate(
   //    which bypasses the edge Access app bound to your custom hostname. So
   //    Access mode REQUIRES CF_ACCESS_TEAM_DOMAIN + CF_ACCESS_AUD; without both we
   //    fail closed rather than trust an unverifiable header.
-  const access = accessGateDecision(
-    context.request.headers.get("Cf-Access-Jwt-Assertion"),
-    env.CF_ACCESS_TEAM_DOMAIN,
-    env.CF_ACCESS_AUD,
-    context.locals.i18n,
-  );
-  if (access.action === "deny") {
-    return new Response(access.message, { status: 403 });
-  }
-  if (access.action === "verify") {
-    let identity = null;
+  const access = dev
+    ? ({ action: "bootstrap" } as const)
+    : accessGateDecision(
+        context.request.headers.get("Cf-Access-Jwt-Assertion"),
+        env.CF_ACCESS_TEAM_DOMAIN,
+        env.CF_ACCESS_AUD,
+        context.locals.i18n,
+      );
+  let identity: AccessIdentity | null = null;
+  if (!credential.enabled && access.action === "verify") {
     try {
       identity = await verifyAccessJwt(access.token, {
         teamDomain: access.teamDomain,
@@ -281,13 +280,6 @@ async function gate(
     } catch {
       identity = null; // JWKS unreachable etc. → fail closed
     }
-    if (identity) {
-      context.locals.adminEmail = identity.email;
-      return next();
-    }
-    return new Response(context.locals.i18n.t("admin.access.invalidToken"), {
-      status: 403,
-    });
   }
 
   // 4. Bootstrap (first run): no admin password and no Access configuration. The
@@ -295,13 +287,25 @@ async function gate(
   //    step 2 and locks the door. Everything else under /admin bounces to setup;
   //    admin APIs get 401. (Set the password promptly, or front /admin with
   //    Cloudflare Access, to close this window. See README → Admin auth.)
-  if (path === "/admin/setup") return next();
-  if (path.startsWith("/api/")) {
-    return new Response(context.locals.i18n.t("admin.gate.notSetUp"), {
-      status: 401,
-    });
+  const decision = adminGateDecision(
+    {
+      dev,
+      path,
+      credentialEnabled: credential.enabled,
+      sessionValid,
+      access,
+      accessIdentityValid: identity !== null,
+    },
+    context.locals.i18n,
+  );
+  if (identity) context.locals.adminEmail = identity.email;
+  if (decision.action === "respond") {
+    return new Response(decision.message, { status: decision.status });
   }
-  return context.redirect("/admin/setup", 303);
+  if (decision.action === "redirect") {
+    return context.redirect(decision.location, 303);
+  }
+  return next();
 }
 
 async function route(
@@ -330,15 +334,13 @@ async function route(
   // caching for the whole store while any mode is on: a member's 200 must never
   // be replayed to an anonymous visitor, and an anonymous cached page must not
   // hide gated content from a member.
-  const memberGated = (context.locals.memberAccessMode ?? "off") !== "off";
-  const cacheControl = memberGated
-    ? PRIVATE_CACHE_CONTROL
-    : responseCacheControl(
-        path,
-        response.status,
-        response.headers.get("cache-control"),
-        productError,
-      );
+  const cacheControl = memberAwareCacheControl(
+    context.locals.memberAccessMode,
+    path,
+    response.status,
+    response.headers.get("cache-control"),
+    productError,
+  );
   if (response.headers.get("cache-control") !== cacheControl) {
     try {
       response.headers.set("cache-control", cacheControl);

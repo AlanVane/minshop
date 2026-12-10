@@ -224,14 +224,6 @@ export async function updateVariant(
     .run();
 }
 
-/** Null out any variant that referenced a now-deleted gallery image. */
-export async function clearVariantImage(db: D1Database, imageId: number): Promise<void> {
-  await db
-    .prepare('UPDATE product_variants SET image_id = NULL WHERE image_id = ?')
-    .bind(imageId)
-    .run();
-}
-
 export async function deleteVariant(db: D1Database, id: number): Promise<void> {
   await db.prepare('DELETE FROM product_variants WHERE id = ?').bind(id).run();
 }
@@ -423,16 +415,4 @@ export async function applyVariantForm(
     }
   }
   return {};
-}
-
-/** Decrement a variant's stock (clamped at 0) — the variant is the inventory unit. */
-export async function decrementVariantStock(
-  db: D1Database,
-  variantId: number,
-  qty: number,
-): Promise<void> {
-  await db
-    .prepare('UPDATE product_variants SET stock = MAX(0, stock - ?) WHERE id = ?')
-    .bind(qty, variantId)
-    .run();
 }

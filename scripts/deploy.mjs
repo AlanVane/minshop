@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { signDeployPurgeAuthorization } from '../src/features/cache/deployPurgeAuth.ts';
 import { resolveTheme } from './themes.mjs';
-import { executeDeployPlan } from './deploy-plan.mjs';
+import { executeDeployPlan, validateArtifactConfig } from './deploy-plan.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const args = process.argv.slice(2);
@@ -15,7 +15,14 @@ const npx = process.platform === 'win32' ? 'npx.cmd' : 'npx';
 const useShell = process.platform === 'win32';
 const preflightOnly = args.includes('--preflight-only');
 const generatedConfigPath = resolve(root, 'dist/server/wrangler.json');
+// The root configs the generated artifact is built from; CI renders the template
+// into wrangler.jsonc before building, so both can be the source.
+const sourceConfigPaths = [
+  resolve(root, 'wrangler.jsonc'),
+  resolve(root, 'wrangler.template.jsonc'),
+];
 const stampPath = resolve(root, 'dist/theme.json');
+const migrationHoldPath = resolve(root, 'migrations/DO-NOT-APPLY');
 
 // FIRST, before anything mutates remote state: fail on a broken or missing
 // theme selection. resolveTheme only reads — a bad config used
@@ -60,7 +67,25 @@ function deploySecret() {
     '';
 }
 
+/**
+ * --skip-build deploys whatever the last build left in dist/. If a root config
+ * changed since then, the generated config (and the cache decisions read from
+ * it) no longer describe this deploy. Refuse instead of deploying stale facts.
+ */
+function assertArtifactConfigFresh() {
+  const artifact = statSync(generatedConfigPath, { throwIfNoEntry: false });
+  if (!artifact) return; // deploymentCacheConfig reports the missing artifact
+  validateArtifactConfig({
+    skipBuild,
+    artifactMtimeMs: artifact.mtimeMs,
+    sourceMtimes: sourceConfigPaths.map(
+      (path) => statSync(path, { throwIfNoEntry: false })?.mtimeMs,
+    ),
+  });
+}
+
 function deploymentCacheConfig() {
+  assertArtifactConfigFresh();
   if (!existsSync(generatedConfigPath)) {
     throw new Error(
       'Missing dist/server/wrangler.json. Run a build or omit --skip-build.',
@@ -152,6 +177,8 @@ const ops = {
   readStamp: () => (existsSync(stampPath) ? readFileSync(stampPath, 'utf8') : null),
   build: () => run(npx, ['astro', 'build']),
   loadCacheConfig: () => deploymentCacheConfig(),
+  readMigrationHold: () =>
+    existsSync(migrationHoldPath) ? readFileSync(migrationHoldPath, 'utf8') : null,
   migrate: () => run(npx, ['wrangler', 'd1', 'migrations', 'apply', 'DB', '--remote']),
   deploy: () => run(npx, ['wrangler', 'deploy']),
   purge: (cacheConfig) => purgeAfterDeploy(cacheConfig.origin, cacheConfig.secret),

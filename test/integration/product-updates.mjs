@@ -1,13 +1,8 @@
 import assert from 'node:assert/strict';
-import { Miniflare } from 'miniflare';
+import { createMiniflare } from '../helpers/miniflare.ts';
 import { updateProduct } from '../../src/features/products/db.ts';
 
-const mf = new Miniflare({
-  modules: true,
-  script: 'export default { fetch() { return new Response("ok") } }',
-  compatibilityDate: '2026-07-20',
-  d1Databases: ['DB'],
-});
+const mf = createMiniflare();
 
 try {
   const db = await mf.getD1Database('DB');
@@ -28,7 +23,8 @@ try {
          hs_code TEXT,
          country_of_origin TEXT,
          customs_description TEXT,
-         members_only INTEGER NOT NULL DEFAULT 0
+         members_only INTEGER NOT NULL DEFAULT 0,
+         updated_at TEXT
        )`,
     )
     .run();
@@ -59,6 +55,26 @@ try {
   row = await db.prepare('SELECT * FROM products WHERE id = 1').first();
   assert.equal(row.name, 'Renamed');
   assert.equal(row.stock, 7);
+
+  // Optimistic concurrency: a stale version is rejected without writing, and the
+  // current version still writes.
+  const version = (
+    await db.prepare('SELECT updated_at FROM products WHERE id = 1').first()
+  ).updated_at;
+  assert.equal(
+    await updateProduct(db, 1, { stock: 99 }, 'stale-version'),
+    false,
+    'a stale version is rejected',
+  );
+  row = await db.prepare('SELECT * FROM products WHERE id = 1').first();
+  assert.equal(row.stock, 7, 'the rejected update wrote nothing');
+  assert.equal(
+    await updateProduct(db, 1, { stock: 8 }, version),
+    true,
+    'the current version writes',
+  );
+  row = await db.prepare('SELECT * FROM products WHERE id = 1').first();
+  assert.equal(row.stock, 8);
 
   console.log('Product partial update passed: omitted fields preserved, explicit fields written');
 } finally {

@@ -423,7 +423,12 @@ describe("settleChipPurchase", () => {
           status: 200,
         }),
       )
-      .mockResolvedValueOnce(new Response("{}", { status: 200 }));
+      .mockResolvedValueOnce(new Response("{}", { status: 200 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ id: "p-1", status: "cancelled" }), {
+          status: 200,
+        }),
+      );
     vi.stubGlobal("fetch", fetchMock);
 
     const result = await settleChipPurchase(
@@ -433,6 +438,7 @@ describe("settleChipPurchase", () => {
       { cancelUnpaid: true },
     );
     expect(result.releaseReservationId).toBe("ord_test");
+    expect(result.type).toBe("chip.created.cancelled");
     const [cancelUrl, cancelInit] = fetchMock.mock.calls[1] as [
       string,
       RequestInit,
@@ -441,6 +447,102 @@ describe("settleChipPurchase", () => {
       "https://gate.chip-in.asia/api/v1/purchases/p-1/cancel/",
     );
     expect(cancelInit.method).toBe("POST");
+    // The re-read after the cancel must happen before the hold is released.
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("settles a payment that landed before a successful cancel", async () => {
+    vi.mocked(getPendingByHash).mockResolvedValue(PENDING as never);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ id: "p-1", status: "created" }), {
+          status: 200,
+        }),
+      )
+      .mockResolvedValueOnce(new Response("{}", { status: 200 }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            id: "p-1",
+            status: "paid",
+            purchase: { currency: "MYR", total: 2500 },
+          }),
+          { status: 200 },
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await settleChipPurchase(
+      {} as D1Database,
+      { apiKey: "chip-key", brandId: "brand-1" },
+      "p-1",
+      { cancelUnpaid: true },
+    );
+    expect(result.type).toBe("chip.paid");
+    expect(result.settlePendingPaymentId).toBe("p-1");
+    expect(result.order?.publicId).toBe("ord_test");
+    expect(result.releaseReservationId).toBeUndefined();
+  });
+
+  it("re-reads after a failed cancel and settles a paid purchase", async () => {
+    vi.mocked(getPendingByHash).mockResolvedValue(PENDING as never);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ id: "p-1", status: "created" }), {
+          status: 200,
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: "purchase already paid" }), {
+          status: 409,
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            id: "p-1",
+            status: "paid",
+            purchase: { currency: "MYR", total: 2500 },
+          }),
+          { status: 200 },
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await settleChipPurchase(
+      {} as D1Database,
+      { apiKey: "chip-key", brandId: "brand-1" },
+      "p-1",
+      { cancelUnpaid: true },
+    );
+    expect(result.type).toBe("chip.paid");
+    expect(result.order?.publicId).toBe("ord_test");
+    expect(result.releaseReservationId).toBeUndefined();
+  });
+
+  it("still releases when the post-cancel re-read fails", async () => {
+    vi.mocked(getPendingByHash).mockResolvedValue(PENDING as never);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ id: "p-1", status: "created" }), {
+          status: 200,
+        }),
+      )
+      .mockResolvedValueOnce(new Response("{}", { status: 200 }))
+      .mockRejectedValueOnce(new Error("network down"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await settleChipPurchase(
+      {} as D1Database,
+      { apiKey: "chip-key", brandId: "brand-1" },
+      "p-1",
+      { cancelUnpaid: true },
+    );
+    expect(result.type).toBe("chip.created.cancelled");
+    expect(result.releaseReservationId).toBe("ord_test");
   });
 
   it("does not cancel on a return/webhook path", async () => {

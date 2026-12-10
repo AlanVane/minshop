@@ -64,7 +64,7 @@ export async function sweepExpiredPaystackTransactions(
       if (result.order) {
         await recordPaidWebhookOrder(
           result,
-          origin ?? "",
+          origin,
           "paystack",
           settings,
         );
@@ -72,7 +72,7 @@ export async function sweepExpiredPaystackTransactions(
       } else if (result.releaseReservationId) {
         await recordPaidWebhookOrder(
           result,
-          origin ?? "",
+          origin,
           "paystack",
           settings,
         );
@@ -85,7 +85,7 @@ export async function sweepExpiredPaystackTransactions(
             type: "paystack.abandoned",
             releaseReservationId: row.public_id,
           },
-          origin ?? "",
+          origin,
           "paystack",
           settings,
         );

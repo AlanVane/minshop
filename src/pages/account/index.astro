@@ -52,7 +52,9 @@ const statusLabel = (o: (typeof orders)[number]): string => {
   <div class="mx-auto max-w-2xl">
     <div class="mb-6 flex items-center justify-between">
       <h1 class="font-serif text-3xl tracking-tight sm:text-4xl">{t('account.orders.heading')}</h1>
-      <a href="/account/logout" class="text-sm font-medium text-accent">{t('account.orders.signOut')}</a>
+      <form method="post" action="/account/logout">
+        <button type="submit" class="text-sm font-medium text-accent">{t('account.orders.signOut')}</button>
+      </form>
     </div>
     <p class="mb-6 text-sm text-muted">{t('account.orders.signedInAs', { email })}</p>
 

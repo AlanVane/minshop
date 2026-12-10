@@ -136,6 +136,29 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
 
   const record = await getLabelRecordByShipment(env.DB, shipment.id);
 
+  if (action === "label_mark_refunded") {
+    if (record?.status !== "purchased" || !record.claim_token) {
+      return fail(t("adminOrders.api.labelNothingToMarkRefunded"));
+    }
+    const audited = await recordRefundedAttemptForShipment(
+      env.DB,
+      shipment.id,
+      record.claim_token,
+      {
+        transactionId: record.transaction_id ?? "",
+        provider: record.provider ?? "",
+        service: record.service ?? "",
+        amountCents: record.amount_cents ?? 0,
+        trackingNumber: record.tracking_number ?? "",
+        labelUrl: record.label_url ?? "",
+        carrierCode: labels.carrierCodeFor(record.provider ?? ""),
+      },
+    );
+    return audited
+      ? notice(t("adminOrders.api.labelMarkedRefunded"))
+      : fail(t("adminOrders.api.labelNothingToMarkRefunded"));
+  }
+
   if (action === "label_reconcile") {
     const settleable =
       record &&
@@ -430,6 +453,7 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
       order.public_id,
       claim.providerShipmentId,
       i18n,
+      shipment.public_id,
     );
     if (!bought.ok) {
       if (bought.uncertain) {

@@ -182,15 +182,21 @@ export async function deliverOrderNotifications(
         continue;
       }
 
-      // Legacy fixed kind, queued before the cutover. There was exactly one
-      // package then; pickup and digital orders fall back to the order fields.
+      // Legacy fixed kind, queued before the cutover, is order-level: send it
+      // only once the WHOLE order is fulfilled. One shipped package of several
+      // must not tell the customer everything has gone out — each package has
+      // its own versioned row for that. Pickup and digital orders are fulfilled
+      // at the order level, so they still deliver.
       if (kind === 'order-shipped') {
         const shipments = await listShipments(db, orderId);
-        const shipped = shipments.find((s) => s.status === 'shipped');
+        // Tracking is only unambiguous for a sole package; with several, the
+        // shipment mails carry the per-package numbers.
+        const shipped =
+          shipments.length === 1 && shipments[0].status === 'shipped' ? shipments[0] : undefined;
         const applicable =
           Boolean(order.email) &&
           shouldSendCustomerOrderEmail(order.payment_method) &&
-          (shipped != null || order.fulfillment_status === 'fulfilled');
+          order.fulfillment_status === 'fulfilled';
         if (!applicable) {
           await markSkipped(db, orderId, kind, attempts);
           continue;

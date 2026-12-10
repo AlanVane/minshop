@@ -14,8 +14,18 @@ export const ORDER_PROJECTION_SQL = `
 UPDATE orders
 SET fulfillment_status = (
   SELECT CASE
+    -- Nothing physical to ship: a shipped package IS the fulfillment fact.
+    -- 0052 backfills one for legacy orders that only had a label row (an
+    -- all-digital "Get rates", or an order with no lines left), and those
+    -- packages carry no shipment_items, so shipped.units alone reads 0 forever.
     WHEN COALESCE(total.units, 0) = 0 THEN
-      CASE WHEN COALESCE(shipped.units, 0) > 0 THEN 'fulfilled' ELSE 'unfulfilled' END
+      CASE
+        WHEN EXISTS (
+          SELECT 1 FROM shipments s
+           WHERE s.order_id = orders.id AND s.status = 'shipped'
+        ) THEN 'fulfilled'
+        ELSE 'unfulfilled'
+      END
     WHEN COALESCE(shipped.units, 0) >= total.units THEN 'fulfilled'
     WHEN COALESCE(shipped.units, 0) > 0 THEN 'partially_fulfilled'
     ELSE 'unfulfilled'

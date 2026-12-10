@@ -180,9 +180,26 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
   const slugBase = String(form.get('slug') ?? '').trim() || existing.slug || parsed.data.name;
   const slug = await uniqueSlug(env.DB, slugBase, id);
 
-  // Claim the image BEFORE committing anything else. A failed claim then aborts
-  // with nothing written; doing it afterwards reported an image error while the
-  // name, price, and stock edits had already been saved.
+  // Optimistic concurrency: the form carries the rendered row's updated_at.
+  // Only write the product when it still matches, so a second admin's edit is
+  // not silently overwritten. Every product association below stays behind
+  // this successful update.
+  const submittedUpdatedAt = form.get('updated_at');
+  const expectedUpdatedAt =
+    typeof submittedUpdatedAt === 'string' && submittedUpdatedAt !== ''
+      ? submittedUpdatedAt
+      : null;
+  const saved = await updateProduct(
+    env.DB,
+    id,
+    { ...parsed.data, image_key, slug },
+    expectedUpdatedAt,
+  );
+  if (!saved) return fail(i18n.t('adminProducts.api.staleEdit'));
+
+  // Claim the image now that the product row is committed. A failed claim
+  // reports the image error; the field edit is already saved and the merchant
+  // can retry the image from the gallery.
   if (uploadedMediaId !== null) {
     // Repoint the gallery row at the new media, guarded on that row still
     // existing. The replaced object is NOT deleted: it stays in the library,
@@ -197,8 +214,6 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
       if (!attached.ok) return fail(attachError(attached.reason, i18n));
     }
   }
-
-  await updateProduct(env.DB, id, { ...parsed.data, image_key, slug });
   if (attachmentActive() && deliverable instanceof File && deliverable.size > 0) {
     await setProductFile(env.DB, id, await uploadDigitalFile(getFileStorage(), deliverable));
   } else if (attachmentActive() && form.get('remove_deliverable') != null) {

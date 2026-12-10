@@ -110,6 +110,8 @@ export interface LabelProvider {
     /** Opaque id from fetchRates — required by adapters that book from a quote (e.g. TGE). */
     shipmentId?: string,
     i18n?: I18n,
+    /** Our package public id, so a multi-package booking is distinguishable. */
+    shipmentPublicId?: string | null,
   ): Promise<LabelResult<PurchasedLabel>>;
   findTransactionForRate(
     rateId: string,
@@ -118,6 +120,21 @@ export interface LabelProvider {
   ): Promise<LabelResult<ReconcileOutcome>>;
   /** Map a provider/carrier name onto our tracking deep-link codes. */
   carrierCodeFor(provider: string): string;
+}
+
+/**
+ * Provider-facing order reference. The order public id alone cannot tell two
+ * packages of one order apart, so a shipment-scoped booking appends the
+ * shipment public id; order-level bookings keep the bare order id.
+ */
+export function labelReference(
+  orderPublicId?: string | null,
+  shipmentPublicId?: string | null,
+): string | null {
+  const order = orderPublicId?.trim();
+  const shipment = shipmentPublicId?.trim();
+  if (order && shipment) return `${order} / ${shipment}`;
+  return order || shipment || null;
 }
 
 /** Imperial weight units come with imperial rulers. */

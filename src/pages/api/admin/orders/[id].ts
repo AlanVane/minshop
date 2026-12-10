@@ -7,6 +7,8 @@ import {
   unfulfillOrder,
   listOrderItems,
   recordClickDropPush,
+  claimClickDropPush,
+  releaseClickDropPushClaim,
   type ShippingAddress,
   resolveInventoryException,
   resolveSnapshotIssue,
@@ -22,6 +24,7 @@ import {
 import {
   buildCustomsDeclaration,
   needsCustomsDeclaration,
+  shippableValueCents,
   type CustomsProductFields,
 } from "../../../../features/shipping/customs.ts";
 import {
@@ -29,10 +32,7 @@ import {
   pushOrderToClickDrop,
 } from "../../../../features/shipping/clickDrop.ts";
 import { syncOneClickDropOrder } from "../../../../features/shipping/clickDropSync.ts";
-import {
-  listRemainingOrderItems,
-  listShipments,
-} from "../../../../features/shipments/db.ts";
+import { orderLabelEligibility } from "../../../../features/shipments/db.ts";
 import {
   claimPurchase,
   discardLabelAttempt,
@@ -54,6 +54,7 @@ import {
   openReviewIfOverRefunded,
   getRefundByPublicId,
 } from "../../../../features/refunds/db";
+import { syncProviderRefundWithReview } from "../../../../features/refunds/providerRefund";
 import { sendRefundNotice } from "../../../../features/refunds/notify";
 import { getEmailProvider } from "../../../../features/email";
 import { reissueGuestAccess } from "../../../../features/orders/guestAccess.ts";
@@ -175,7 +176,9 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
   // Refund through the provider. Moves money.
   if (action === "refund") {
     const order = await getOrder(env.DB, id);
-    if (!order?.provider_session_id) return back;
+    if (!order?.provider_session_id) {
+      return fail(t("adminOrders.api.refundUnsupported"));
+    }
 
     // Local guards first, before building a provider client: constructing one
     // throws when the rail isn't fully configured, and a request we were going
@@ -209,24 +212,31 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
     }
     // Absolute, not additive: the provider now holds the full total. The
     // charge.refunded webhook that follows reports the same number and is
-    // therefore a no-op rather than a second refund.
-    const synced = await syncProviderRefund(env.DB, {
+    // therefore a no-op rather than a second refund. The helper also reviews
+    // the combined total, because a hand-recorded refund can land while the
+    // provider call is in flight.
+    const { synced, conflict } = await syncProviderRefundWithReview(env.DB, {
       orderId: id,
       cumulativeRefundedCents: order.amount_total_cents,
       provider: order.payment_method ?? "stripe",
+      kind: "provider_api",
       idempotencyKey: `admin:provider-refund:${id}:${order.amount_total_cents}`,
       reason: reason ?? "Full refund issued from minshop",
       createdBy: admin,
     });
     // Precisely because that webhook is a no-op, it will not mail the customer
     // either — so this path has to. Whichever of the two recognises the money
-    // first sends exactly one notice.
+    // first sends exactly one notice. Sent before the conflict response so the
+    // customer still hears about money that really moved.
     if (synced.ok && synced.advanced) {
       await sendRefundNotice(
         id,
         synced.deltaCents,
         new URL(request.url).origin,
       );
+    }
+    if (conflict) {
+      return fail(t("adminOrders.api.syncConflict"));
     }
     return back;
   }
@@ -239,14 +249,24 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
     if (!Number.isFinite(amount) || amount <= 0) {
       return fail(t("adminOrders.api.refundAmountRequired"));
     }
+    // Per-render nonce from the record-refund form. Trimmed and length-bounded
+    // so a stray newline cannot split the ledger key.
+    const nonce =
+      String(form.get("refund_nonce") ?? "")
+        .trim()
+        .slice(0, 64) || null;
 
     const result = await recordExternalRefund(env.DB, {
       orderId: id,
       amountCents: amount,
-      // Same order + amount + note submitted twice is a double-click, not two
-      // refunds. A merchant who really means two identical refunds can add a
-      // distinguishing note.
-      idempotencyKey: `manual:${id}:${amount}:${note ?? ""}`,
+      // Same order + amount + note + nonce submitted twice is a double-click,
+      // not two refunds. The nonce is minted per render, so a form refreshed
+      // after voiding the original row records a real corrected entry instead
+      // of colliding with the voided key forever. Nonce-less callers keep the
+      // old shape and the old collapse-to-one behaviour.
+      idempotencyKey: `manual:${id}:${amount}:${note ?? ""}${
+        nonce ? `:${nonce}` : ""
+      }`,
       kind: order.payment_method === "demo" ? "demo" : "manual_external",
       provider: order.payment_method,
       reason,
@@ -280,7 +300,7 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
     const order = await getOrder(env.DB, id);
     if (!order) return fail(t("adminOrders.api.orderNotFound"));
     const amount = parseAmount();
-    if (!Number.isFinite(amount) || amount < 0) {
+    if (!Number.isFinite(amount) || amount <= 0) {
       return fail(t("adminOrders.api.syncAmountRequired"));
     }
     if (amount > order.amount_total_cents) {
@@ -291,7 +311,7 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
       orderId: id,
       cumulativeRefundedCents: amount,
       provider: order.payment_method ?? "stripe",
-      idempotencyKey: `admin:sync:${id}:${amount}`,
+      idempotencyKey: `admin:sync:${id}:${amount}:${reason ?? ""}`,
       providerRefundId:
         String(form.get("provider_refund_id") ?? "").trim() || null,
       reason: reason ?? "Synced by hand from the provider dashboard",
@@ -385,19 +405,17 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
         }),
       );
     }
-    if (existing.status !== "paid" || existing.delivery_method === "pickup") {
+    if (existing.status !== "paid" || existing.delivery_method !== "shipping") {
       return fail(t("adminOrders.clickDrop.onlyPaid"));
     }
-    const orderShipments = await listShipments(env.DB, id);
-    if (orderShipments.length > 1) {
+    const eligibility = await orderLabelEligibility(env.DB, id);
+    // Cancelled packages are history, not packages. One active partial package
+    // would make Click & Drop print a label for the whole order while minshop
+    // still thinks some units are on the bench.
+    if (eligibility === "multi_package") {
       return fail(t("adminOrders.clickDrop.multiPackageUnsupported"));
     }
-    // A single partial package would make Click & Drop print a label for the
-    // whole order while minshop still thinks some units are on the bench.
-    if (
-      orderShipments.length === 1 &&
-      (await listRemainingOrderItems(env.DB, id)).length > 0
-    ) {
+    if (eligibility === "partially_packed") {
       return fail(t("adminOrders.clickDrop.partiallyPacked"));
     }
     if (!existing.ship_address)
@@ -408,13 +426,52 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
     } catch {
       return fail(t("adminOrders.api.addressUnreadable"));
     }
-    const items = await listOrderItems(env.DB, id);
+    const lines = await listOrderItems(env.DB, id);
+    // C&D needs per-line customs facts and weights. Read them from the
+    // catalogue (including inactive products — the order was sold when it was
+    // active); a line whose product is gone passes nulls and C&D will reject it
+    // if customs is required.
+    const products = await getProductsByIds(
+      env.DB,
+      lines
+        .map((i) => i.product_id)
+        .filter((pid): pid is number => pid != null),
+      { activeOnly: false },
+    );
+    const productsById = new Map(products.map((p) => [p.id, p]));
+    const items = lines.map((line) => {
+      const product =
+        line.product_id != null ? productsById.get(line.product_id) : undefined;
+      return {
+        name: line.name,
+        price_cents: line.price_cents,
+        quantity: line.quantity,
+        weightGrams: product?.weight_grams ?? null,
+        hsCode: product?.hs_code ?? null,
+        originCountryCode: product?.country_of_origin ?? null,
+        customsDescription: product?.customs_description ?? null,
+        sku: product?.slug ?? null,
+      };
+    });
+    // Fence the remote create before it happens. C&D does not dedupe by
+    // orderReference, so two tabs that both passed the checks above would both
+    // POST. The claim is a lease in click_drop_pushed_at; the loser is told a
+    // push is already in flight rather than creating a remote duplicate.
+    if (!(await claimClickDropPush(env.DB, id))) {
+      return fail(t("adminOrders.clickDrop.pushInProgress"));
+    }
     const pushed = await pushOrderToClickDrop(
       token,
       { order: existing, shipTo, items },
       i18n,
     );
     if (!pushed.ok) {
+      // An uncertain result may have created the remote order. Keep the claim
+      // so a retry cannot duplicate it; only a definite failure may be retried
+      // immediately.
+      if (!pushed.uncertain) {
+        await releaseClickDropPushClaim(env.DB, id);
+      }
       return fail(
         pushed.uncertain
           ? t("adminOrders.clickDrop.pushUncertain", { error: pushed.error })
@@ -603,6 +660,16 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
   }
 
   if (action === "label_rates" || action === "buy_label") {
+    // The order-level form exists only for a single, fully packed package. A
+    // partial package would declare goods that are not in the parcel; several
+    // packages need the package pages, which each own their label.
+    const eligibility = await orderLabelEligibility(env.DB, id);
+    if (eligibility === "multi_package") {
+      return fail(t("adminOrders.api.labelMultiPackage"));
+    }
+    if (eligibility === "partially_packed") {
+      return fail(t("adminOrders.api.labelPartiallyPacked"));
+    }
     const labels = await getLabelProvider(env.DB);
     if (!labels) return fail(t("adminOrders.api.labelProviderMissing"));
     if (!existing.ship_address)
@@ -668,12 +735,19 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
       const eori = String(form.get("customs_eori") ?? "").trim();
       const vatNumber = String(form.get("customs_vat") ?? "").trim();
 
+      // Declare what is actually in the parcel. Digital lines travel on the
+      // order but occupy no space in the box, so neither customs nor the
+      // consignment value may include them — and the value is goods only,
+      // never the order total (which adds shipping, tax and subtracts discount).
+      const orderItems = await listOrderItems(env.DB, id);
+      const physicalLines = orderItems.filter((i) => i.requires_shipping === 1);
+      const goodsValueCents = shippableValueCents(physicalLines);
+
       let customs = undefined;
       if (needsCustomsDeclaration(from.country, shipTo.country)) {
-        const orderItems = await listOrderItems(env.DB, id);
         const products = await getProductsByIds(
           env.DB,
-          orderItems
+          physicalLines
             .map((i) => i.product_id)
             .filter((pid): pid is number => pid != null),
           { activeOnly: false },
@@ -692,7 +766,7 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
         );
         const built = buildCustomsDeclaration(
           {
-            lines: orderItems.map((i) => ({
+            lines: physicalLines.map((i) => ({
               name: i.name,
               price_cents: i.price_cents,
               quantity: i.quantity,
@@ -739,7 +813,7 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
           weightUnit: settings.weightUnit,
           orderPublicId: existing.public_id,
           consignmentValueMajor: toMajorUnits(
-            existing.amount_total_cents,
+            goodsValueCents,
             existing.currency,
           ),
           currency: existing.currency,
@@ -765,7 +839,7 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
     if (!claim) {
       return fail(t("adminOrders.api.noOpenQuote"));
     }
-    const rates = await labels.getRates(claim.shipmentId, i18n);
+    const rates = await labels.getRates(claim.providerQuoteId, i18n);
     if (!rates.ok) {
       await markLabelFailed(env.DB, id, claim.claimToken, rates.error);
       return fail(rates.error);
@@ -784,7 +858,7 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
     const bought = await labels.purchase(
       rate,
       existing.public_id,
-      claim.shipmentId,
+      claim.providerQuoteId,
       i18n,
     );
     if (!bought.ok) {
@@ -849,22 +923,27 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
     );
   }
 
-  // Fulfill
-  const carrier = String(form.get("carrier") ?? "").trim() || null;
-  const trackingNumber =
-    String(form.get("tracking_number") ?? "").trim() || null;
-  if (!(await fulfillOrder(env.DB, id, carrier, trackingNumber))) {
-    return fail(t("adminOrders.api.fulfillBlocked"));
+  if (action === "fulfill") {
+    const carrier = String(form.get("carrier") ?? "").trim() || null;
+    const trackingNumber =
+      String(form.get("tracking_number") ?? "").trim() || null;
+    if (!(await fulfillOrder(env.DB, id, carrier, trackingNumber))) {
+      return fail(t("adminOrders.api.fulfillBlocked"));
+    }
+
+    // The shipped notice was queued inside fulfillOrder (per-package for a
+    // shipment, the legacy fixed kind for pickup/digital). Attempt now; a failed
+    // send is retried by the outbox sweep instead of vanishing into a log line.
+    try {
+      await deliverOrderNotifications(env.DB, id, new URL(request.url).origin);
+    } catch (err) {
+      console.error("Shipped-notification delivery failed:", err);
+    }
+
+    return back;
   }
 
-  // The shipped notice was queued inside fulfillOrder (per-package for a
-  // shipment, the legacy fixed kind for pickup/digital). Attempt now; a failed
-  // send is retried by the outbox sweep instead of vanishing into a log line.
-  try {
-    await deliverOrderNotifications(env.DB, id, new URL(request.url).origin);
-  } catch (err) {
-    console.error("Shipped-notification delivery failed:", err);
-  }
-
-  return back;
+  // An unknown action is a form/route mismatch. Fulfilling as a fallback is how
+  // a typo silently ships a package.
+  return fail(t("adminOrders.api.unknownOrderAction"));
 };

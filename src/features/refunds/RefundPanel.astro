@@ -49,6 +49,8 @@ const reviewOpen = order.refund_review_reason !== null && order.refund_reviewed_
 const REVIEW_COPY: Record<string, MessageKey> = {
   currency_mismatch: 'adminOrders.refunds.reviewCurrencyMismatch',
   exceeds_order_total: 'adminOrders.refunds.reviewExceedsTotal',
+  provider_refund_decreased:
+    'adminOrders.refunds.reviewProviderRefundDecreased',
 };
 const reviewCopy = (reason: string) =>
   Object.hasOwn(REVIEW_COPY, reason) ? t(REVIEW_COPY[reason]) : reason;
@@ -56,6 +58,7 @@ const reviewCopy = (reason: string) =>
 const KIND_LABEL: Record<string, MessageKey> = {
   provider_api: 'adminOrders.refunds.kindProviderApi',
   provider_sync: 'adminOrders.refunds.kindProviderSync',
+  provider_correction: 'adminOrders.refunds.kindProviderCorrection',
   manual_external: 'adminOrders.refunds.kindManualExternal',
   manual_reversal: 'adminOrders.refunds.kindManualReversal',
   demo: 'adminOrders.refunds.kindDemo',
@@ -68,10 +71,15 @@ const REASON_LABEL: Record<string, MessageKey> = {
   'Full refund issued from minshop': 'adminOrders.refunds.reasonFull',
   'Synced by hand from the provider dashboard': 'adminOrders.refunds.reasonSynced',
   'Synchronised from a provider refund event': 'adminOrders.refunds.reasonProviderEvent',
+  'Provider refund total decreased': 'adminOrders.refunds.reasonProviderDecrease',
 };
 const reasonLabel = (reason: string) =>
   Object.hasOwn(REASON_LABEL, reason) ? t(REASON_LABEL[reason]) : reason;
 const remainingLabel = formatPrice(remaining, order.currency, intl);
+// A fresh nonce per render, not per submission: two renders are two user
+// intents, while a double-click reuses ONE rendered form and therefore one
+// nonce. That is the idempotency boundary the ledger's key needs.
+const refundNonce = crypto.randomUUID();
 ---
 
 <section class="mb-8 rounded-lg border border-line">
@@ -240,6 +248,7 @@ const remainingLabel = formatPrice(remaining, order.currency, intl);
         {canRecord && (
           <form method="POST" action={`/api/admin/orders/${order.public_id}`} class="space-y-2">
             <input type="hidden" name="_action" value="record_refund" />
+            <input type="hidden" name="refund_nonce" value={refundNonce} />
             <p class="text-xs uppercase tracking-widest text-faint">
               {isDemo ? t('adminOrders.refunds.recordDemoTitle') : t('adminOrders.refunds.recordTitle')}
             </p>

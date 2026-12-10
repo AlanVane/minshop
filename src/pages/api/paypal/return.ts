@@ -10,8 +10,15 @@ export const prerender = false;
 export const GET: APIRoute = async ({ url, locals }) => {
   const { t } = locals.i18n;
   const orderId = url.searchParams.get('token');
-  const success = url.searchParams.get('success');
-  if (!orderId || !success || new URL(success).origin !== url.origin) {
+  // A malformed `success` is a bad request, not a server fault: new URL('')
+  // throws, and an unguarded parse turned that into a 500.
+  let success: URL;
+  try {
+    success = new URL(url.searchParams.get('success') ?? '');
+  } catch {
+    return new Response(t('checkout.error.paypalInvalidReturn'), { status: 400 });
+  }
+  if (!orderId || success.origin !== url.origin) {
     return new Response(t('checkout.error.paypalInvalidReturn'), { status: 400 });
   }
 

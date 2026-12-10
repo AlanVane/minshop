@@ -9,7 +9,8 @@
 --
 -- `shipping_label_attempts` is the money trail: every row is copied, and the
 -- shipment FK is resolved through its order. Shipments are never hard-deleted,
--- so an attempt can always be joined back to the order.
+-- so an attempt can always be joined back to the order, and a row that cannot be
+-- is a data bug: the guards below abort rather than drop it.
 
 CREATE TABLE shipping_labels_new (
   shipment_id INTEGER PRIMARY KEY REFERENCES shipments(id),
@@ -27,6 +28,26 @@ CREATE TABLE shipping_labels_new (
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+-- Both conversions below resolve the shipment by joining the order. A join that
+-- finds no shipment would silently drop the row, and dropping a purchased label
+-- or an attempt row loses money with no trace, so an orphan aborts instead. The
+-- guard has to run before the INSERT, not after: once the source table is
+-- dropped, the missing rows are unrecoverable.
+--
+-- The abort is a named CHECK constraint rather than `SELECT RAISE(ABORT, …)
+-- WHERE EXISTS (…)`: RAISE is legal only inside a trigger program — SQLite
+-- rejects it at prepare time with "RAISE() may only be used within a
+-- trigger-program" — and a one-shot trigger would have to be created and
+-- dropped just to fail once. SQLite reports the constraint name in the error.
+CREATE TABLE IF NOT EXISTS _0053_labels_guard (
+  x INTEGER NOT NULL,
+  CONSTRAINT "0053: shipping label has no shipment to move to" CHECK (x = 0)
+);
+INSERT INTO _0053_labels_guard (x)
+SELECT 1 FROM shipping_labels l
+ WHERE NOT EXISTS (SELECT 1 FROM shipments s WHERE s.order_id = l.order_id);
+DROP TABLE IF EXISTS _0053_labels_guard;
 
 INSERT INTO shipping_labels_new (
   shipment_id, status, provider_shipment_id, rate_id, transaction_id, provider,
@@ -62,6 +83,15 @@ CREATE TABLE shipping_label_attempts_new (
   created_at TEXT NOT NULL,
   settled_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+CREATE TABLE IF NOT EXISTS _0053_attempts_guard (
+  x INTEGER NOT NULL,
+  CONSTRAINT "0053: label attempt has no shipment to move to" CHECK (x = 0)
+);
+INSERT INTO _0053_attempts_guard (x)
+SELECT 1 FROM shipping_label_attempts a
+ WHERE NOT EXISTS (SELECT 1 FROM shipments s WHERE s.order_id = a.order_id);
+DROP TABLE IF EXISTS _0053_attempts_guard;
 
 INSERT INTO shipping_label_attempts_new (
   id, shipment_id, claim_token, outcome, provider_shipment_id, rate_id,

@@ -50,6 +50,10 @@ CREATE INDEX idx_shipment_items_order_item ON shipment_items(order_item_id);
 -- fulfillment fact worth preserving. The label/attempt clauses run even when
 -- the order has no shippable line: a paid label is money, and the shipment is
 -- the only thing that can own its state after 0053.
+--
+-- Idempotent: a half-applied file can leave the shipments table populated while
+-- the migration is still unapplied, and a re-run must not mint a second package
+-- for an order that already has one.
 INSERT INTO shipments (
   public_id, order_id, status, carrier, tracking_number, label_url, shipped_at,
   created_at, updated_at
@@ -77,28 +81,36 @@ SELECT
   o.created_at
 FROM orders o
 WHERE (
-    EXISTS (
-      SELECT 1 FROM order_items oi
-       WHERE oi.order_id = o.id AND oi.requires_shipping = 1
+    (
+      EXISTS (
+        SELECT 1 FROM order_items oi
+         WHERE oi.order_id = o.id AND oi.requires_shipping = 1
+      )
+      AND (
+        o.delivery_method = 'shipping'
+        OR o.delivery_method IS NULL
+        OR o.tracking_number IS NOT NULL
+        OR o.label_url IS NOT NULL
+        OR o.fulfilled_at IS NOT NULL
+        OR EXISTS (SELECT 1 FROM shipping_labels l WHERE l.order_id = o.id)
+        OR EXISTS (SELECT 1 FROM shipping_label_attempts a WHERE a.order_id = o.id)
+      )
     )
-    AND (
-      o.delivery_method = 'shipping'
-      OR o.delivery_method IS NULL
-      OR o.tracking_number IS NOT NULL
-      OR o.label_url IS NOT NULL
-      OR o.fulfilled_at IS NOT NULL
-      OR EXISTS (SELECT 1 FROM shipping_labels l WHERE l.order_id = o.id)
-      OR EXISTS (SELECT 1 FROM shipping_label_attempts a WHERE a.order_id = o.id)
-    )
+    OR EXISTS (SELECT 1 FROM shipping_labels l WHERE l.order_id = o.id)
+    OR EXISTS (SELECT 1 FROM shipping_label_attempts a WHERE a.order_id = o.id)
   )
-  OR EXISTS (SELECT 1 FROM shipping_labels l WHERE l.order_id = o.id)
-  OR EXISTS (SELECT 1 FROM shipping_label_attempts a WHERE a.order_id = o.id);
+  AND NOT EXISTS (SELECT 1 FROM shipments existing WHERE existing.order_id = o.id);
 
 -- Every backfilled shipment owns all of the order's physical lines. A later
 -- re-pack can split quantities, but the migration must not leave a legacy
--- shipment unable to answer "what is in this box?".
+-- shipment unable to answer "what is in this box?". A re-run skips lines that
+-- are already allocated, so the primary key never trips a duplicate.
 INSERT INTO shipment_items (shipment_id, order_item_id, quantity)
 SELECT s.id, oi.id, oi.quantity
 FROM shipments s
 JOIN order_items oi ON oi.order_id = s.order_id
-WHERE oi.requires_shipping = 1;
+WHERE oi.requires_shipping = 1
+  AND NOT EXISTS (
+    SELECT 1 FROM shipment_items si
+     WHERE si.shipment_id = s.id AND si.order_item_id = oi.id
+  );

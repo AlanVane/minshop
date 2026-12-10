@@ -2,11 +2,13 @@ import { afterEach, describe, it, expect, vi } from 'vitest';
 import {
   buildShipmentPayload,
   buildShippoCustomsPayload,
+  fetchLabelRates,
   findShippoTransactionForRate as findTransactionForRate,
   purchaseLabel,
   createShippoLabelProvider,
   parseRates,
 } from './shippo';
+import type { CustomsDeclaration } from './customs';
 import {
   carrierCodeFor,
   distanceUnitFor,
@@ -76,6 +78,64 @@ describe('buildShipmentPayload', () => {
       'customs_abc',
     );
     expect(payload.customs_declaration).toBe('customs_abc');
+  });
+});
+
+describe('fetchLabelRates', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('creates the customs declaration first and threads its id into the shipment', async () => {
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+      if (String(url).includes('/customs/declarations/')) {
+        return new Response(JSON.stringify({ object_id: 'cobj_1' }), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({
+          object_id: 'shp_1',
+          rates: [
+            {
+              object_id: 'rate_1',
+              amount: '9.99',
+              currency: 'USD',
+              provider: 'USPS',
+              servicelevel: { name: 'Priority' },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const customs: CustomsDeclaration = {
+      currency: 'USD',
+      items: [
+        {
+          description: 'Tee',
+          quantity: 1,
+          unitValueMajor: 10,
+          unitWeightGrams: 200,
+          hsCode: '610910',
+          originCountry: 'US',
+        },
+      ],
+    };
+    const result = await fetchLabelRates(
+      'tok',
+      FROM,
+      TO,
+      { length: 1, width: 1, height: 1, weightGrams: 200 },
+      'g',
+      'ord_1',
+      customs,
+    );
+    expect(result.ok).toBe(true);
+    const shipmentCall = fetchMock.mock.calls.find(([url]) =>
+      String(url).includes('/shipments/'),
+    );
+    const body = JSON.parse(
+      String((shipmentCall?.[1] as RequestInit | undefined)?.body),
+    );
+    expect(body.customs_declaration).toBe('cobj_1');
   });
 });
 

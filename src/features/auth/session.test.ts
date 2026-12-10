@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { signSession, verifySession, constantTimeEqual } from './session';
+import { signSession, verifySession, constantTimeEqual, secureCookieFor } from './session';
 
 const KEY = 'auth-secret-high-entropy'; // signing key (AUTH_SECRET)
 const CRED = 'admin-password'; // bound credential (the password / its hash)
@@ -39,6 +39,20 @@ describe('session sign/verify', () => {
     expect(await verifySession('v1.123', KEY, CRED, NOW)).toBe(false);
     expect(await verifySession('v1.123.abc', KEY, CRED, NOW)).toBe(false); // 3 parts → invalid now
     expect(await verifySession('v2.123.abc.def', KEY, CRED, NOW)).toBe(false);
+  });
+});
+
+describe('secureCookieFor', () => {
+  it('is Secure on TLS/public hosts, including behind a proxy', () => {
+    expect(secureCookieFor(new URL('https://shop.example/admin/login'))).toBe(true);
+    expect(secureCookieFor(new URL('http://shop.example/admin/login'))).toBe(true);
+  });
+
+  it('exempts only loopback and .localhost hosts', () => {
+    expect(secureCookieFor(new URL('http://localhost:4321/admin/login'))).toBe(false);
+    expect(secureCookieFor(new URL('http://127.0.0.1:4321/admin/login'))).toBe(false);
+    expect(secureCookieFor(new URL('http://[::1]:4321/admin/login'))).toBe(false);
+    expect(secureCookieFor(new URL('http://shop.localhost/admin/login'))).toBe(false);
   });
 });
 

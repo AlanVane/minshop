@@ -76,12 +76,12 @@ export function createPhoenixdBackend(baseUrl: string, password: string): Lightn
 
     async verifyWebhook(payload: string, headers: Headers): Promise<LightningWebhookEvent> {
       // Best-effort signature check (the node poll is the real authority). phoenixd
-      // signs the raw body with HMAC-SHA256 keyed by the http password.
+      // signs the raw body with HMAC-SHA256 keyed by the http password. A missing
+      // header is rejected before parsing, so an anonymous POST cannot reach the node.
       const sig = headers.get('X-Phoenix-Signature');
-      if (sig) {
-        const expected = await hmacSha256Hex(password, payload);
-        if (sig.toLowerCase() !== expected) throw new Error('phoenixd: bad webhook signature');
-      }
+      if (!sig) throw new Error('phoenixd: webhook missing signature');
+      const expected = await hmacSha256Hex(password, payload);
+      if (sig.toLowerCase() !== expected) throw new Error('phoenixd: bad webhook signature');
       const j = JSON.parse(payload) as { type?: string; paymentHash?: string };
       if (!j.paymentHash) throw new Error('phoenixd: webhook missing paymentHash');
       return { paymentHash: j.paymentHash, paid: j.type === 'payment_received' };

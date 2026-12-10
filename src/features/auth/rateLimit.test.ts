@@ -11,6 +11,7 @@ describe('rateLimitBucket', () => {
     '/admin/login',
     '/admin/password',
     '/admin/reset-password',
+    '/admin/setup',
     '/account/login',
     '/api/member-login',
   ])('limits auth POST %s', (path) => {

@@ -154,7 +154,13 @@ const currentLabel = nav.find((n) => n.key === active)?.label ?? t('admin.nav.me
 
         <div class="mt-4 flex gap-4 text-xs uppercase tracking-widest text-gray-400 sm:mt-8 sm:flex-col sm:gap-2">
           <a href="/" class="hover:text-brand">&larr; {t('admin.layout.viewStore')}</a>
-          {showLogout && <a href="/admin/logout" class="hover:text-brand">{t('admin.layout.logOut')}</a>}
+          {
+            showLogout && (
+              <form method="post" action="/admin/logout">
+                <button type="submit" class="hover:text-brand">{t('admin.layout.logOut')}</button>
+              </form>
+            )
+          }
         </div>
 
         {/* Per-browser admin language: one submit button per bundled locale, so it

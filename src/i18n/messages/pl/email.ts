@@ -53,6 +53,14 @@ export const email = {
   'email.shipped.textCarrier': 'Przewoźnik: {carrier}',
   'email.shipped.textTracking': 'Numer przesyłki: {number}',
   'email.shipped.textTrackIt': 'Śledź przesyłkę: {url}',
+  'email.shipped.subjectPickup': 'Twoje zamówienie nr {num} w sklepie {store} jest gotowe do odbioru',
+  'email.shipped.headingPickup': 'Twoje zamówienie jest gotowe do odbioru',
+  'email.shipped.subheadingPickup': 'Zamówienie nr {num} jest gotowe do odbioru.',
+  'email.shipped.textReadyPickup': 'Twoje zamówienie nr {num} jest gotowe do odbioru!',
+  'email.shipped.subjectDigital': 'Twoje zamówienie nr {num} w sklepie {store} jest gotowe',
+  'email.shipped.headingDigital': 'Twoje zamówienie jest gotowe',
+  'email.shipped.subheadingDigital': 'Zamówienie nr {num} jest gotowe.',
+  'email.shipped.textReadyDigital': 'Twoje zamówienie nr {num} jest gotowe do pobrania.',
 
   // Refund notice
   'email.refunded.subjectFull': 'Zwrot środków za zamówienie nr {num} w sklepie {store}',

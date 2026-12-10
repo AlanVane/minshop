@@ -98,6 +98,32 @@ export async function listRemainingOrderItems(
 }
 
 /**
+ * Whether the whole order can be quoted and labelled from the order page.
+ *
+ * The order-level form declares one package, so it may only be used when the
+ * order has at most one ACTIVE package and nothing left on the bench. A
+ * cancelled package is history and cannot make the order multi-package.
+ */
+export type OrderLabelEligibility = "ok" | "partially_packed" | "multi_package";
+
+export async function orderLabelEligibility(
+  db: D1Database,
+  orderId: number,
+): Promise<OrderLabelEligibility> {
+  const active = (await listShipments(db, orderId)).filter(
+    (shipment) => shipment.status !== "cancelled",
+  );
+  if (active.length > 1) return "multi_package";
+  if (
+    active.length === 1 &&
+    (await listRemainingOrderItems(db, orderId)).length > 0
+  ) {
+    return "partially_packed";
+  }
+  return "ok";
+}
+
+/**
  * Create the order's one shipment on demand, for an order that predates the
  * model or was settled during the cutover. Existing packages are never merged:
  * more than one means the caller must use a shipment-specific action.
@@ -133,7 +159,8 @@ export async function ensureSingleShipment(
                 o.tracking_carrier, o.tracking_number, o.label_url, o.fulfilled_at
            FROM orders o
           WHERE o.id = ?
-            AND (o.delivery_method IS NULL OR o.delivery_method != 'pickup')
+            AND o.status = 'paid'
+            AND o.delivery_method = 'shipping'
             AND EXISTS (
               SELECT 1 FROM order_items oi
                WHERE oi.order_id = o.id AND oi.requires_shipping = 1
@@ -197,8 +224,9 @@ export async function createShipment(
          SELECT ?, ?, 'pending'
           WHERE EXISTS (
             SELECT 1 FROM orders o
-             WHERE o.id = ? AND o.fulfillment_status IN ('unfulfilled', 'partially_fulfilled')
-               AND (o.delivery_method IS NULL OR o.delivery_method != 'pickup')
+             WHERE o.id = ? AND o.status = 'paid'
+               AND o.fulfillment_status IN ('unfulfilled', 'partially_fulfilled')
+               AND o.delivery_method = 'shipping'
           )
             AND EXISTS (
               SELECT 1 FROM order_items oi
@@ -274,6 +302,8 @@ export async function shipShipment(
             AND EXISTS (
               SELECT 1 FROM orders o
                WHERE o.id = shipments.order_id
+                 AND o.status = 'paid'
+                 AND o.delivery_method = 'shipping'
                  AND o.fulfillment_status IN ('unfulfilled', 'partially_fulfilled')
             )
             AND NOT EXISTS (
@@ -283,15 +313,27 @@ export async function shipShipment(
             )`,
       )
       .bind(carrier, trackingNumber, shipmentId),
-    orderProjectionStatement(db, orderId),
+    // Immediately after the shipment UPDATE so `changes()` below is that
+    // transition, not the projection write. A skipped row is revived when the
+    // deliverer saw this package as not shippable (unship before it was sent)
+    // or email was off at the time; a sent row is revived too, because an
+    // unshipped then re-shipped package carries new tracking and the customer
+    // must be told again. Dead stays dead (parked deliberately after retries).
+    // `changes()` is 0 on a duplicate ship (the UPDATE matched no pending row),
+    // so a plain re-submit cannot resurrect a sent row on its own.
     db
       .prepare(
-        `INSERT OR IGNORE INTO order_notifications (order_id, kind)
+        `INSERT INTO order_notifications (order_id, kind)
          SELECT order_id, 'order-shipped:' || public_id
            FROM shipments
-          WHERE id = ? AND status = 'shipped'`,
+          WHERE id = ? AND status = 'shipped' AND changes() > 0
+         ON CONFLICT(order_id, kind) DO UPDATE SET
+           state = 'pending', attempts = 0, lease_expires_at = NULL,
+           sent_at = NULL, last_error = NULL
+         WHERE order_notifications.state IN ('skipped', 'sent')`,
       )
       .bind(shipmentId),
+    orderProjectionStatement(db, orderId),
   ]);
   return (results[0]?.meta?.changes ?? 0) > 0;
 }

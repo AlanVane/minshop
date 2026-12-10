@@ -26,7 +26,7 @@ import { deliverOrderNotifications } from './outbox';
 import { getEmailProvider } from './index';
 import { getOrder, listOrderItemsWithImages } from '../orders/db';
 import { getGuestAccess } from '../orders/guestAccess.ts';
-import { getShipmentByPublicId } from '../shipments/db.ts';
+import { getShipmentByPublicId, listShipments } from '../shipments/db.ts';
 import { orderShippedEmail } from './orderConfirmation';
 
 interface Row {
@@ -164,6 +164,7 @@ describe('deliverOrderNotifications', () => {
     vi.mocked(getEmailProvider).mockResolvedValue({ send });
     vi.mocked(getOrder).mockResolvedValue(ORDER as never);
     vi.mocked(listOrderItemsWithImages).mockResolvedValue([] as never);
+    vi.mocked(listShipments).mockResolvedValue([] as never);
     send.mockResolvedValue(undefined);
   });
 
@@ -404,4 +405,45 @@ describe('deliverOrderNotifications', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it('skips the legacy order-shipped row on a partly fulfilled multi-package order', async () => {
+    vi.mocked(getOrder).mockResolvedValue({
+      ...ORDER,
+      fulfillment_status: 'partially_fulfilled',
+    } as never);
+    vi.mocked(listShipments).mockResolvedValue([{ status: 'shipped' }] as never);
+    const rows: Row[] = [
+      {
+        order_id: 7,
+        kind: 'order-shipped',
+        state: 'pending',
+        attempts: 0,
+        lease_expires_at: null,
+        last_error: null,
+      },
+    ];
+    await deliverOrderNotifications(fakeDb(rows), 7, 'https://x', SETTINGS);
+    // One package went out; the order-level legacy mail must wait.
+    expect(rows[0].state).toBe('skipped');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('sends the legacy order-shipped row once the whole order is fulfilled', async () => {
+    vi.mocked(getOrder).mockResolvedValue({
+      ...ORDER,
+      fulfillment_status: 'fulfilled',
+    } as never);
+    const rows: Row[] = [
+      {
+        order_id: 7,
+        kind: 'order-shipped',
+        state: 'pending',
+        attempts: 0,
+        lease_expires_at: null,
+        last_error: null,
+      },
+    ];
+    await deliverOrderNotifications(fakeDb(rows), 7, 'https://x', SETTINGS);
+    expect(rows[0].state).toBe('sent');
+    expect(send).toHaveBeenCalledTimes(1);
+  });
 });

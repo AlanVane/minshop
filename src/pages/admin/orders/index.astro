@@ -378,6 +378,16 @@ const refundErrorLabel = (code: string) =>
               <span class="rounded-full bg-white px-2 py-0.5 text-xs uppercase tracking-wide text-gray-500 ring-1 ring-line">
                 {orderStatusLabel(o.status, i18n)}
               </span>
+              {o.refunded_cents > 0 && (
+                <span
+                  class="ml-1 rounded-full bg-amber-50 px-2 py-0.5 text-xs uppercase tracking-wide text-amber-800 ring-1 ring-amber-200"
+                  title={formatPrice(o.refunded_cents, o.currency, intl)}
+                >
+                  {o.refunded_cents >= o.amount_total_cents
+                    ? t('adminOrders.refunds.stateFull')
+                    : t('adminOrders.refunds.statePartial')}
+                </span>
+              )}
             </td>
             <td data-label={t('adminOrders.list.colFulfillment')} class="py-3 pr-4">
               <span

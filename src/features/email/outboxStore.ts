@@ -100,6 +100,35 @@ export async function listUndeliveredKinds(
   return (results ?? []).map((r) => r.kind);
 }
 
+/**
+ * Rows the deliverer gave up on: dead (retries exhausted) or skipped (not
+ * applicable at delivery time). Read-only; the order page uses this to explain
+ * a missing email without exposing the outbox as a write surface.
+ */
+export interface FailedNotification {
+  kind: string;
+  state: 'dead' | 'skipped';
+  attempts: number;
+  last_error: string | null;
+  created_at: string;
+}
+
+export async function listFailedNotifications(
+  db: D1Database,
+  orderId: number,
+): Promise<FailedNotification[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT kind, state, attempts, last_error, created_at
+         FROM order_notifications
+        WHERE order_id = ? AND state IN ('dead', 'skipped')
+        ORDER BY created_at DESC, kind`,
+    )
+    .bind(orderId)
+    .all<FailedNotification>();
+  return results ?? [];
+}
+
 /** Attempts after which a row is abandoned as 'dead' (last_error says why). */
 export const MAX_ATTEMPTS = 5;
 /** Claim lease. A deliverer that dies mid-send frees its row this much later. */

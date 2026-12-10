@@ -2,6 +2,11 @@
 export const prerender = false;
 // Clears the admin session cookie and returns to the login form. Reached only
 // when already authenticated (it's under the protected /admin/* path).
+// POST only: a cross-site link could otherwise log the merchant out. The UI
+// submits a small form (see AdminLayout).
+if (Astro.request.method !== 'POST') {
+  return new Response(null, { status: 405, headers: { Allow: 'POST' } });
+}
 Astro.cookies.delete('admin_session', { path: '/' });
 return Astro.redirect('/admin/login', 303);
 ---

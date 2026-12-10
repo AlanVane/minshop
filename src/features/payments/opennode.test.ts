@@ -3,7 +3,18 @@ import type { D1Database } from '@cloudflare/workers-types';
 import { createOpenNodeProvider, settleOpenNodeCharge } from './opennode';
 
 const KEY = 'opennode-api-key';
+const API = 'https://api.test';
 const CHARGE_ID = 'charge-123';
+
+const chargeResponse = (status: string) =>
+  new Response(JSON.stringify({ data: { status } }), { status: 200 });
+
+/** Stub the authoritative charge lookup; returns the spy for call assertions. */
+function stubCharge(status: string) {
+  const fetchMock = vi.fn(async () => chargeResponse(status));
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
 
 async function hmacHex(key: string, msg: string): Promise<string> {
   const k = await crypto.subtle.importKey(
@@ -101,9 +112,6 @@ describe('OpenNode provider — createCheckout', () => {
 });
 
 describe('settleOpenNodeCharge', () => {
-  const chargeResponse = (status: string) =>
-    new Response(JSON.stringify({ data: { status } }), { status: 200 });
-
   it('settles a charge OpenNode reports paid', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => chargeResponse('paid')));
     const result = await settleOpenNodeCharge(
@@ -149,15 +157,25 @@ describe('settleOpenNodeCharge', () => {
 });
 
 describe('OpenNode provider — verifyWebhook', () => {
-  it('accepts a correctly-signed paid webhook and returns the order from pending', async () => {
-    const provider = createOpenNodeProvider(fakeDb(pendingRow), KEY);
-    const payload = webhookBody({
+  async function signedBody(status: string): Promise<string> {
+    return webhookBody({
       id: CHARGE_ID,
-      status: 'paid',
+      status,
       hashed_order: await hmacHex(KEY, CHARGE_ID),
     });
-    const result = await provider.verifyWebhook(payload, new Headers());
+  }
+
+  it('polls the API and settles only what OpenNode reports paid', async () => {
+    const fetchMock = stubCharge('paid');
+    const provider = createOpenNodeProvider(fakeDb(pendingRow), KEY, API);
+    const result = await provider.verifyWebhook(await signedBody('paid'), new Headers());
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${API}/v1/charge/${CHARGE_ID}`,
+      expect.objectContaining({ headers: { Authorization: KEY } }),
+    );
     expect(result.type).toBe('opennode.paid');
+    expect(result.settlePendingPaymentId).toBe(CHARGE_ID);
     expect(result.order?.providerSessionId).toBe(CHARGE_ID);
     expect(result.order?.amountTotalCents).toBe(4200);
     expect(result.order?.reservationId).toBeUndefined();
@@ -167,49 +185,70 @@ describe('OpenNode provider — verifyWebhook', () => {
   });
 
   it('links only new pending payments to an explicit inventory reservation', async () => {
+    stubCharge('paid');
     const provider = createOpenNodeProvider(
       fakeDb({ ...pendingRow, reservation_id: 'reservation-1' }),
       KEY,
+      API,
     );
-    const payload = webhookBody({
-      id: CHARGE_ID,
-      status: 'paid',
-      hashed_order: await hmacHex(KEY, CHARGE_ID),
-    });
-    const result = await provider.verifyWebhook(payload, new Headers());
+    const result = await provider.verifyWebhook(await signedBody('paid'), new Headers());
     expect(result.order?.reservationId).toBe('reservation-1');
   });
 
-  it('rejects a forged signature', async () => {
-    const provider = createOpenNodeProvider(fakeDb(pendingRow), KEY);
+  it('rejects a forged signature without calling the API', async () => {
+    const fetchMock = stubCharge('paid');
+    const provider = createOpenNodeProvider(fakeDb(pendingRow), KEY, API);
     const payload = webhookBody({ id: CHARGE_ID, status: 'paid', hashed_order: 'deadbeef' });
     await expect(provider.verifyWebhook(payload, new Headers())).rejects.toThrow();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('does not produce an order for a non-paid status', async () => {
-    const provider = createOpenNodeProvider(fakeDb(pendingRow), KEY);
-    const payload = webhookBody({
-      id: CHARGE_ID,
-      status: 'processing',
-      hashed_order: await hmacHex(KEY, CHARGE_ID),
-    });
-    const result = await provider.verifyWebhook(payload, new Headers());
-    expect(result.order).toBeUndefined();
-    expect(result.type).toBe('opennode.processing');
+  it.each(['processing', 'unpaid'])(
+    'ignores a signed paid body when the API reports %s: no order, nothing released',
+    async (status) => {
+      stubCharge(status);
+      const provider = createOpenNodeProvider(fakeDb(pendingRow), KEY, API);
+      const result = await provider.verifyWebhook(await signedBody('paid'), new Headers());
+      expect(result.type).toBe(`opennode.${status}`);
+      expect(result.order).toBeUndefined();
+      expect(result.settlePendingPaymentId).toBeUndefined();
+      expect(result.releaseReservationId).toBeUndefined();
+    },
+  );
+
+  it('settles when the API reports paid even if the body says expired', async () => {
+    stubCharge('paid');
+    const provider = createOpenNodeProvider(fakeDb(pendingRow), KEY, API);
+    const result = await provider.verifyWebhook(await signedBody('expired'), new Headers());
+    expect(result.type).toBe('opennode.paid');
+    expect(result.settlePendingPaymentId).toBe(CHARGE_ID);
+    expect(result.order?.providerSessionId).toBe(CHARGE_ID);
+    expect(result.releaseReservationId).toBeUndefined();
   });
 
   it.each(['expired', 'failed', 'underpaid'])(
-    'releases the hold on a terminal %s status',
+    'releases the hold when the API reports terminal %s, whatever the body says',
     async (status) => {
-      const provider = createOpenNodeProvider(fakeDb(pendingRow), KEY);
-      const payload = webhookBody({
-        id: CHARGE_ID,
-        status,
-        hashed_order: await hmacHex(KEY, CHARGE_ID),
-      });
-      const result = await provider.verifyWebhook(payload, new Headers());
+      stubCharge(status);
+      const provider = createOpenNodeProvider(fakeDb(pendingRow), KEY, API);
+      const result = await provider.verifyWebhook(await signedBody('paid'), new Headers());
+      expect(result.type).toBe(`opennode.${status}`);
       expect(result.order).toBeUndefined();
       expect(result.releaseReservationId).toBe(pendingRow.public_id);
     },
   );
+
+  it('returns the settled order on a replay without polling the API', async () => {
+    const fetchMock = stubCharge('paid');
+    const provider = createOpenNodeProvider(
+      fakeDb({ ...pendingRow, status: 'settled' }),
+      KEY,
+      API,
+    );
+    const result = await provider.verifyWebhook(await signedBody('paid'), new Headers());
+    expect(result.type).toBe('opennode.paid');
+    expect(result.settlePendingPaymentId).toBe(CHARGE_ID);
+    expect(result.order?.providerSessionId).toBe(CHARGE_ID);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });

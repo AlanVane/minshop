@@ -136,6 +136,7 @@ export const checkout = {
   'checkout.pay.lightningDescription': 'Zapłać sklepowi {store} przez Bitcoin Lightning.',
   'checkout.pay.demoExpiredHeading': 'Sesja płatności wygasła',
   'checkout.pay.demoExpired': 'Ta sesja kasy demo wygasła. Rozpocznij nową.',
+  'checkout.pay.bodyTooLarge': 'Formularz płatności jest zbyt duży.',
 
   // Demo checkout view + settlement
   'checkout.demo.noticePay':

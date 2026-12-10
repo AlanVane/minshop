@@ -232,17 +232,17 @@ export async function claimPurchaseForShipment(
 }
 
 /**
- * Order-level compatibility wrapper. `shipmentId` in the return value is the
- * provider quote id, matching the old route contract; `localShipmentId` is the
- * package row.
+ * Order-level compatibility wrapper. `providerQuoteId` is the provider's opaque
+ * quote id used to fetch rates and buy the label; `localShipmentId` is this
+ * order's package row. They are different kinds of id and must never be passed
+ * for one another.
  */
 export async function claimPurchase(
   db: D1Database,
   orderId: number,
   rateId: string,
 ): Promise<{
-  shipmentId: string;
-  providerShipmentId: string;
+  providerQuoteId: string;
   localShipmentId: number;
   claimToken: string;
 } | null> {
@@ -251,8 +251,7 @@ export async function claimPurchase(
   const claim = await claimPurchaseForShipment(db, shipment.id, rateId);
   return claim
     ? {
-        shipmentId: claim.providerShipmentId,
-        providerShipmentId: claim.providerShipmentId,
+        providerQuoteId: claim.providerShipmentId,
         localShipmentId: shipment.id,
         claimToken: claim.claimToken,
       }
@@ -356,22 +355,34 @@ export async function recordPurchasedForShipment(
         p.labelUrl,
         claimToken,
       ),
-    orderProjectionStatement(db, orderId),
-    // Same INSERT OR IGNORE contract as outboxStore.queueNotification, inlined
-    // so it joins this batch and carries THIS shipment's tracking.
+    // Immediately after the shipment UPDATE so `changes()` below is that
+    // transition, not the projection write.
+    // Same queue contract as outboxStore.queueNotification, inlined so it
+    // joins this batch and carries THIS shipment's tracking. A skipped row is
+    // revived (the deliverer gave up on this dispatch attempt — package no
+    // longer shipped, email off), and so is a sent row: an unshipped then
+    // re-shipped package is a real dispatch with new tracking, so the customer
+    // must be told again. Dead stays dead (parked after retries). `changes()`
+    // is the preceding shipment UPDATE: a duplicate settle no-ops there, so it
+    // cannot revive a row on its own.
     db
       .prepare(
-        `INSERT OR IGNORE INTO order_notifications (order_id, kind)
+        `INSERT INTO order_notifications (order_id, kind)
          SELECT order_id, 'order-shipped:' || public_id
            FROM shipments
-          WHERE id = ?1 AND status = 'shipped'
+          WHERE id = ?1 AND status = 'shipped' AND changes() > 0
             AND EXISTS (
               SELECT 1 FROM shipping_labels l
                WHERE l.shipment_id = shipments.id
                  AND l.status = 'purchased' AND l.claim_token = ?2
-            )`,
+            )
+         ON CONFLICT(order_id, kind) DO UPDATE SET
+           state = 'pending', attempts = 0, lease_expires_at = NULL,
+           sent_at = NULL, last_error = NULL
+         WHERE order_notifications.state IN ('skipped', 'sent')`,
       )
       .bind(shipmentId, claimToken),
+    orderProjectionStatement(db, orderId),
   ]);
   // Zero-row transitions are reconciliation signals, not success. `recorded`
   // false = this attempt was superseded; its label exists only at the provider.
@@ -513,6 +524,12 @@ export async function discardLabelAttempt(
  * The provider confirms the attempt bought a label that was then REFUNDED.
  * Record the original transaction for audit FIRST — only that recording
  * reopens quoting (status 'failed'), so the money trail survives.
+ *
+ * Accepts 'purchased' as well as 'purchasing'/'uncertain': a merchant sees the
+ * refund in the provider dashboard after the label settled here, and this is
+ * the manual reconciliation that closes the gap. The existing 'purchased'
+ * attempt row is retagged 'refunded' (one claim token, one attempt); tracking
+ * and fulfillment are left untouched because the package facts did not change.
  */
 export async function recordRefundedAttemptForShipment(
   db: D1Database,
@@ -529,7 +546,8 @@ export async function recordRefundedAttemptForShipment(
                 label_url = ?7,
                 error = 'Purchased then refunded at the label provider (transaction ' || ?2 || ').',
                 updated_at = datetime('now')
-          WHERE shipment_id = ?1 AND status IN ('purchasing', 'uncertain')
+          WHERE shipment_id = ?1
+            AND status IN ('purchasing', 'uncertain', 'purchased')
             AND claim_token = ?8`,
       )
       .bind(
@@ -554,7 +572,8 @@ export async function recordRefundedAttemptForShipment(
                 tracking_number, label_url, error, created_at
            FROM shipping_labels
           WHERE shipment_id = ?1 AND status = 'failed'
-            AND claim_token = ?2 AND transaction_id = ?3`,
+            AND claim_token = ?2 AND transaction_id = ?3
+         ON CONFLICT(claim_token) DO UPDATE SET outcome = 'refunded'`,
       )
       .bind(shipmentId, claimToken, p.transactionId),
   ]);

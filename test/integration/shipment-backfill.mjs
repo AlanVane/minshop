@@ -90,7 +90,13 @@ try {
       (5, 'ord_backfill_5', 1000, 'paid', 'fulfilled', NULL, NULL, NULL, NULL, NULL),
       (6, 'ord_backfill_6', 1000, 'paid', 'fulfilled', 'shipping', NULL, NULL, NULL, NULL),
       (7, 'ord_backfill_7', 1000, 'paid', 'unfulfilled', 'shipping', NULL, NULL, NULL, NULL),
-      (8, 'ord_backfill_8', 1000, 'paid', 'unfulfilled', 'shipping', NULL, NULL, 'https://labels.example/unfulfilled.pdf', NULL);
+      (8, 'ord_backfill_8', 1000, 'paid', 'unfulfilled', 'shipping', NULL, NULL, 'https://labels.example/unfulfilled.pdf', NULL),
+      -- All-digital order that once quoted a label, and an order with no lines
+      -- left that once bought one. Both were fulfilled, but 0052 backfills a
+      -- shipped package with no shipment_items, so fulfillment cannot be
+      -- derived from shipped units alone.
+      (9, 'ord_backfill_9', 1000, 'paid', 'fulfilled', 'shipping', NULL, NULL, NULL, NULL),
+      (10, 'ord_backfill_10', 1000, 'paid', 'fulfilled', 'shipping', NULL, NULL, NULL, NULL);
 
     INSERT INTO order_items (id, order_id, product_id, name, price_cents, quantity, file_key)
     VALUES
@@ -101,7 +107,8 @@ try {
       (5, 5, NULL, 'Item 5', 1000, 1, 'digital/guide.pdf'),
       (6, 6, 1, 'Item 6', 1000, 1, NULL),
       (7, 7, 1, 'Item 7', 1000, 1, NULL),
-      (8, 8, 1, 'Item 8', 1000, 1, NULL);
+      (8, 8, 1, 'Item 8', 1000, 1, NULL),
+      (9, 9, NULL, 'Digital 9', 1000, 1, 'digital/guide-9.pdf');
 
     INSERT INTO shipping_labels (
       order_id, status, shipment_id, rate_id, transaction_id, provider, service,
@@ -114,7 +121,12 @@ try {
        NULL, NULL, '2026-01-02 00:00:00', '2026-01-02 00:00:00'),
       (8, 'purchased', 'ship_old_8', 'rate_old_8', 'txn_old_8', 'USPS', 'Priority',
        733, '9400UNF', 'https://labels.example/unfulfilled.pdf', NULL, 'legacy-claim-8',
-       '2026-01-03 00:00:00', '2026-01-03 00:00:00');
+       '2026-01-03 00:00:00', '2026-01-03 00:00:00'),
+      (9, 'quoted', 'ship_old_9', 'rate_old_9', NULL, NULL, NULL, NULL, NULL, NULL,
+       NULL, NULL, '2026-01-04 00:00:00', '2026-01-04 00:00:00'),
+      (10, 'purchased', 'ship_old_10', 'rate_old_10', 'txn_old_10', 'USPS', 'Priority',
+       733, '9400BARE', 'https://labels.example/bare.pdf', NULL, 'legacy-claim-10',
+       '2026-01-05 00:00:00', '2026-01-05 00:00:00');
 
     INSERT INTO shipping_label_attempts (
       order_id, claim_token, outcome, shipment_id, rate_id, transaction_id,
@@ -146,6 +158,8 @@ try {
       [6, 'shipped', null],
       [7, 'pending', null],
       [8, 'pending', null],
+      [9, 'shipped', null],
+      [10, 'shipped', null],
     ],
     'only shipping orders with a physical line, or a preserved fact, get a shipment',
   );
@@ -198,6 +212,20 @@ try {
         transaction_id: 'txn_old_8',
         claim_token: 'legacy-claim-8',
       },
+      {
+        order_id: 9,
+        provider_shipment_id: 'ship_old_9',
+        status: 'quoted',
+        transaction_id: null,
+        claim_token: null,
+      },
+      {
+        order_id: 10,
+        provider_shipment_id: 'ship_old_10',
+        status: 'purchased',
+        transaction_id: 'txn_old_10',
+        claim_token: 'legacy-claim-10',
+      },
     ],
   );
 
@@ -237,7 +265,7 @@ try {
   assert.deepEqual(
     query(
       `SELECT id, fulfillment_status, tracking_number
-         FROM orders WHERE id IN (1,2,3,4,5,6,7,8) ORDER BY id`,
+         FROM orders WHERE id IN (1,2,3,4,5,6,7,8,9,10) ORDER BY id`,
     ),
     [
       { id: 1, fulfillment_status: 'fulfilled', tracking_number: '9400OLD' },
@@ -248,16 +276,21 @@ try {
       { id: 6, fulfillment_status: 'fulfilled', tracking_number: null },
       { id: 7, fulfillment_status: 'unfulfilled', tracking_number: null },
       { id: 8, fulfillment_status: 'unfulfilled', tracking_number: null },
+      // A shipped package with no shipment_items must not undo a legacy
+      // fulfillment decision; nothing else can reconstruct it later.
+      { id: 9, fulfillment_status: 'fulfilled', tracking_number: null },
+      { id: 10, fulfillment_status: 'fulfilled', tracking_number: null },
     ],
   );
 
   assert.deepEqual(
     query(
-      `SELECT id, requires_shipping FROM order_items WHERE id IN (1,5) ORDER BY id`,
+      `SELECT id, requires_shipping FROM order_items WHERE id IN (1,5,9) ORDER BY id`,
     ),
     [
       { id: 1, requires_shipping: 1 },
       { id: 5, requires_shipping: 0 },
+      { id: 9, requires_shipping: 0 },
     ],
   );
 

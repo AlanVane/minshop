@@ -146,6 +146,7 @@ export const adminProducts = {
   'adminProducts.api.chooseImage': 'Scegli un’immagine.',
   'adminProducts.api.imageNotFound': 'Immagine non trovata.',
   'adminProducts.api.unknownAction': 'Azione sconosciuta.',
+  "adminProducts.api.staleEdit": "Questo prodotto è cambiato in un’altra scheda o sessione. Ricarica la pagina di modifica e unisci le modifiche prima di salvare di nuovo.",
 
   'adminProducts.categories.title': 'Categorie',
   'adminProducts.categories.newCategory': 'Nuova categoria',

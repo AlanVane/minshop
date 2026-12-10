@@ -43,10 +43,20 @@ async function hmac(secret: string, value: string): Promise<string> {
   return hex(await crypto.subtle.sign('HMAC', key, encoder.encode(value)));
 }
 
-/** Cookie payload; signed with AUTH_SECRET (same Worker secret as admin sessions). */
+/**
+ * Member sessions and admin sessions share AUTH_SECRET, so the HMAC key is
+ * domain-separated: a token signed for one cookie family can never verify as the
+ * other, and the two formats (4 vs 5 fields) aren't the only thing keeping them
+ * apart.
+ */
+function sessionKey(secret: string): string {
+  return `member-session:${secret}`;
+}
+
+/** Cookie payload; signed with a member-only HMAC domain over AUTH_SECRET. */
 export async function signMemberSession(codeId: number, secret: string, now = Date.now() / 1000): Promise<string> {
   const payload = `v1.${codeId}.${Math.floor(now) + 30 * 24 * 60 * 60}`;
-  return `${payload}.${await hmac(secret, payload)}`;
+  return `${payload}.${await hmac(sessionKey(secret), payload)}`;
 }
 
 export async function memberSessionCodeId(
@@ -61,7 +71,7 @@ export async function memberSessionCodeId(
   if (extra || version !== 'v1' || !Number.isInteger(id) || id < 1 || !Number.isFinite(exp) || exp <= now) {
     return null;
   }
-  const expected = await hmac(secret, `${version}.${idRaw}.${expRaw}`);
+  const expected = await hmac(sessionKey(secret), `${version}.${idRaw}.${expRaw}`);
   return constantTimeEqual(signature, expected) ? id : null;
 }
 

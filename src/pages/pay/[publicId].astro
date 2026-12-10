@@ -14,6 +14,10 @@ import {
   settleDemoCheckout,
   settleLightningOnLoad,
 } from '../../features/payments/checkout/settle';
+import { readBoundedText } from '../../features/http/requestBody';
+
+// The demo form is a handful of short fields; anything near this cap is abuse.
+const MAX_DEMO_FORM_BYTES = 64 * 1024;
 
 // Single "complete your payment" entry point for the self-rendered rails. The
 // URL carries the guest access token for new checkouts (resolved through the
@@ -66,7 +70,16 @@ const waitUntil = ctx ? ctx.waitUntil.bind(ctx) : undefined;
 let declined: string | null = null;
 let email = pending.email ?? '';
 if (isDemo && Astro.request.method === 'POST' && !payExpired) {
-  const form = await Astro.request.formData();
+  // The body is read through the bounded reader first: formData() would buffer
+  // an unbounded upload. A null result means the declared or streamed size
+  // exceeded the cap, so the request never reaches settlement.
+  const body = await readBoundedText(Astro.request, MAX_DEMO_FORM_BYTES);
+  if (body === null) return new Response(t('checkout.pay.bodyTooLarge'), { status: 413 });
+  // The demo form is urlencoded; rebuild the same FormData shape settleDemoCheckout
+  // expects from the bounded text.
+  const fields = new URLSearchParams(body);
+  const form = new FormData();
+  for (const [key, value] of fields) form.append(key, value);
   email = String(form.get('email') ?? '');
   // Middleware already loaded the settings overlay for this document — hand it
   // down so settlement doesn't re-read it (and the three keys it derives).

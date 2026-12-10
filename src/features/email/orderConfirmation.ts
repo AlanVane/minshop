@@ -1,5 +1,5 @@
 import { formatPrice, getConfig } from '../../config';
-import { storeI18n, type I18n } from '../../i18n/index.ts';
+import { storeI18n, type I18n, type MessageKey } from '../../i18n/index.ts';
 import type { Order, OrderItemWithImage, ShippingAddress } from '../orders/db';
 import { orderReference } from '../orders/number';
 import {
@@ -160,20 +160,26 @@ export function orderNotificationEmail(
 ): EmailMessage {
   const { t, th } = i18n;
   const publicId = order.public_id ?? '—';
+  // The customer-facing reference, not the row id: that is the number the
+  // merchant and the shopper can both quote. Legacy rows without a public id
+  // still fall back to their previously communicated calculated number.
+  const reference = orderReference(order.public_id, order.id, getConfig().orderNumber);
   // ASCII hyphen on purpose: a non-ASCII char anywhere in a header forces RFC
   // 2047 encoded-words, which read as "=?utf-8?b?...?=" in raw logs. The em
   // dashes in the BODY are fine — bodies declare their charset.
   const subjectPublicId = order.public_id ? ` - ${order.public_id}` : '';
   const money = (cents: number) => formatPrice(cents, order.currency, i18n.intl);
   const shipText = formatShipAddress(order);
-  const adminUrl = `${baseUrl}/admin/orders/${order.public_id ?? order.id}`;
+  // Admin orders are addressed by public id; a numeric row-id URL 404s, so a
+  // legacy row without one simply omits the link.
+  const adminUrl = order.public_id ? `${baseUrl}/admin/orders/${order.public_id}` : null;
 
   const rows = items.map(
     (it) => `${it.name} × ${it.quantity}: ${money(it.price_cents * it.quantity)}`,
   );
 
   const text = [
-    t('email.notification.textHeading', { id: order.id }),
+    t('email.notification.textHeading', { id: reference }),
     t('email.notification.textPublicId', { publicId }),
     ``,
     t('email.notification.textCustomer', { email: order.email ?? '-' }),
@@ -183,20 +189,19 @@ export function orderNotificationEmail(
     ``,
     ...rows,
     ...totalLines(order, money, i18n),
-    ``,
-    t('email.notification.textViewInAdmin', { url: adminUrl }),
+    ...(adminUrl ? [``, t('email.notification.textViewInAdmin', { url: adminUrl })] : []),
   ].join('\n');
 
   const html = emailShell({
     storeName,
-    heading: t('email.notification.heading', { id: order.id }),
+    heading: t('email.notification.heading', { id: reference }),
     subheading: th('email.notification.subheading', {
       amount: money(order.amount_total_cents),
       email: order.email ?? t('email.notification.unknownAddress'),
     }),
     body:
       emailLabel(t('email.notification.identifiers')) +
-      `<p style="margin:0;font-size:14px;line-height:1.6;">${th('email.notification.orderNumber', { id: order.id })}<br><span style="font-family:monospace;">${escapeHtml(publicId)}</span></p>` +
+      `<p style="margin:0;font-size:14px;line-height:1.6;">${th('email.notification.orderNumber', { id: reference })}<br><span style="font-family:monospace;">${escapeHtml(publicId)}</span></p>` +
       emailLabel(t('email.notification.shipTo')) +
       `<p style="margin:0;font-size:14px;line-height:1.6;">${escapeHtml(shipText).replace(/\n/g, '<br>')}</p>` +
       emailItemsTable(
@@ -208,12 +213,12 @@ export function orderNotificationEmail(
         })),
         totalRows(order, money, i18n),
       ) +
-      emailButton(adminUrl, t('email.notification.viewInAdmin')),
+      (adminUrl ? emailButton(adminUrl, t('email.notification.viewInAdmin')) : ''),
   });
 
   return {
     to,
-    subject: `${t('email.notification.subject', { store: storeName, id: order.id })}${subjectPublicId}`,
+    subject: `${t('email.notification.subject', { store: storeName, id: reference })}${subjectPublicId}`,
     html,
     text,
   };
@@ -237,9 +242,38 @@ export function orderShippedEmail(
   const url = trackingUrl(carrierCode, trackingNumber);
   const orderUrl = guestOrderUrl ?? null;
   const carrier = carrierName(carrierCode, i18n);
+  // Pickup and digital orders are fulfilled at the order level with no
+  // shipment, but they still deliver the legacy order-shipped row. Their copy
+  // must say ready/collected, never that a package is on its way.
+  const copy: {
+    subject: MessageKey;
+    heading: MessageKey;
+    subheading: MessageKey;
+    text: MessageKey;
+  } =
+    order.delivery_method === 'pickup'
+      ? {
+          subject: 'email.shipped.subjectPickup',
+          heading: 'email.shipped.headingPickup',
+          subheading: 'email.shipped.subheadingPickup',
+          text: 'email.shipped.textReadyPickup',
+        }
+      : order.delivery_method == null
+        ? {
+            subject: 'email.shipped.subjectDigital',
+            heading: 'email.shipped.headingDigital',
+            subheading: 'email.shipped.subheadingDigital',
+            text: 'email.shipped.textReadyDigital',
+          }
+        : {
+            subject: 'email.shipped.subject',
+            heading: 'email.shipped.heading',
+            subheading: 'email.shipped.subheading',
+            text: 'email.shipped.textShipped',
+          };
 
   const text = [
-    t('email.shipped.textShipped', { num }),
+    t(copy.text, { num }),
     ...(trackingNumber
       ? [
           ``,
@@ -265,8 +299,8 @@ export function orderShippedEmail(
 
   const html = emailShell({
     storeName,
-    heading: t('email.shipped.heading'),
-    subheading: th('email.shipped.subheading', { num }),
+    heading: t(copy.heading),
+    subheading: th(copy.subheading, { num }),
     body:
       trackingHtml +
       (url
@@ -282,7 +316,7 @@ export function orderShippedEmail(
 
   return {
     to: order.email!,
-    subject: t('email.shipped.subject', { store: storeName, num }),
+    subject: t(copy.subject, { store: storeName, num }),
     html,
     text,
   };

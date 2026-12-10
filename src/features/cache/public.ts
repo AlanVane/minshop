@@ -1,3 +1,5 @@
+import type { MemberAccessMode } from '../auth/memberAccess.ts';
+
 export const PUBLIC_CACHE_CONTROL = 'public, max-age=0, s-maxage=600';
 export const PRIVATE_CACHE_CONTROL = 'private, no-store';
 
@@ -51,6 +53,22 @@ export function isPrivatePath(pathname: string): boolean {
     pathname === '/api/cart' ||
     pathname === '/api/checkout'
   );
+}
+
+/**
+ * Cache policy for a storefront response. Any member-access mode makes every
+ * storefront response shopper-specific, so the shared public policy never
+ * applies while gating is on — whether the visitor is anonymous or signed in.
+ */
+export function memberAwareCacheControl(
+  memberAccessMode: MemberAccessMode | undefined | null,
+  pathname: string,
+  status: number,
+  existing: string | null,
+  productError = false,
+): string {
+  if ((memberAccessMode ?? 'off') !== 'off') return PRIVATE_CACHE_CONTROL;
+  return responseCacheControl(pathname, status, existing, productError);
 }
 
 /**

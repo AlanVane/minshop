@@ -48,12 +48,12 @@ export async function sweepExpiredChipPurchases(
         cancelUnpaid: true,
       });
       if (result.order) {
-        await recordPaidWebhookOrder(result, origin ?? '', 'chip', settings);
+        await recordPaidWebhookOrder(result, origin, 'chip', settings);
         settled++;
       } else if (result.releaseReservationId) {
         // Release the hold first; only mark the pending row expired once that
         // succeeds so a failed release is retried by the next sweep.
-        await recordPaidWebhookOrder(result, origin ?? '', 'chip', settings);
+        await recordPaidWebhookOrder(result, origin, 'chip', settings);
         await markPendingExpired(db, row.payment_hash);
       }
     } catch (err) {

@@ -36,7 +36,7 @@ import { purgeStockProductCache } from '../cache/purge';
  */
 export async function recordPaidWebhookOrder(
   result: WebhookResult,
-  origin: string,
+  origin: string | null,
   paymentMethod: string,
   settings?: StoreSettings,
   waitUntil?: (promise: Promise<unknown>) => void,
@@ -45,6 +45,13 @@ export async function recordPaidWebhookOrder(
     if (result.settlePendingPaymentId) {
       await markPendingSettled(env.DB, result.settlePendingPaymentId);
     }
+  };
+  // A cron has no origin until the store learns its URL. Recording is safe;
+  // building customer links is not, so notification sends are skipped and the
+  // outbox rows stay pending for a later origin-bearing delivery.
+  const deliverNotifications = async (orderId: number) => {
+    if (origin === null) return;
+    await deliverOrderNotifications(env.DB, orderId, origin, settings);
   };
   if (result.releaseReservationId) {
     await markInventoryReservationTerminal(
@@ -78,7 +85,7 @@ export async function recordPaidWebhookOrder(
     const outcome = await applyRefundEvent(env.DB, paymentMethod, result.refundSync, {
       findSessionIdForPayment,
     });
-    if (outcome.status === 'processed') {
+    if (outcome.status === 'processed' && origin !== null) {
       await sendRefundNotice(outcome.orderId, outcome.deltaCents, origin);
     }
     return;
@@ -100,7 +107,7 @@ export async function recordPaidWebhookOrder(
       const settled = await getOrderByProviderSessionId(env.DB, paidOrder.providerSessionId);
       if (settled) {
         await markPending();
-        await deliverOrderNotifications(env.DB, settled.id, origin, settings);
+        await deliverNotifications(settled.id);
         return;
       }
       throw new Error(`Missing or expired inventory reservation ${paidOrder.reservationId}.`);
@@ -130,8 +137,9 @@ export async function recordPaidWebhookOrder(
       await markPending();
       // The redelivery IS the safety net: if the first delivery recorded the
       // order but died before its emails went out, this retry finishes them.
-      // (Previously this path returned with the emails unsent, forever.)
-      await deliverOrderNotifications(env.DB, existing.id, origin, settings);
+      // (Previously this path returned with the emails unsent, forever.) With
+      // no origin they stay pending instead of being sent with a dead link.
+      await deliverNotifications(existing.id);
       return;
     }
     throw new Error(`Could not settle inventory reservation ${paidOrder.reservationId ?? 'legacy'}.`);
@@ -146,7 +154,10 @@ export async function recordPaidWebhookOrder(
   // in the outbox and is finished by a webhook redelivery or the sweep — so
   // this call reports outcomes into the outbox instead of throwing. The sweep
   // rides along to drain any OTHER order's stranded rows a little per sale.
+  // Without an origin nothing is sent or swept: the sweep would consume other
+  // orders' rows with the same empty origin and starve the guest-access GC.
   const deliver = async () => {
+    if (origin === null) return;
     await deliverOrderNotifications(env.DB, orderId, origin, settings);
     await sweepStaleNotifications(env.DB, origin);
   };

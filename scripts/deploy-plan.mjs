@@ -14,8 +14,8 @@
 export function deployPlan({ skipBuild = false, preflightOnly = false } = {}) {
   const steps = [];
   if (!skipBuild) steps.push('build');
-  // The two gates run before ANY remote mutation, in every variant.
-  steps.push('validate-stamp', 'cache-config');
+  // The gates run before ANY remote mutation, in every variant.
+  steps.push('validate-stamp', 'cache-config', 'migration-hold');
   if (preflightOnly) return steps;
   steps.push('migrate', 'deploy', 'purge-if-cross-version');
   return steps;
@@ -56,6 +56,42 @@ export function validateStamp({ raw, expectedTheme, skipBuild = false }) {
 }
 
 /**
+ * The migration hold gate. `raw` is migrations/DO-NOT-APPLY content, or null
+ * when the file does not exist. A hold marker is a person's decision that the
+ * pending migrations are unsafe to apply; no deploy path may override it.
+ */
+export function validateMigrationHold({ raw }) {
+  if (raw == null) return;
+  throw new Error(
+    'Remote migrations are on hold: migrations/DO-NOT-APPLY exists, so this deploy will not apply them. Remove the marker once the held migrations are safe.\n\n' +
+      raw.trim(),
+  );
+}
+
+/**
+ * --skip-build trusts the artifact's generated config. Cache-purge decisions
+ * (`cross_version_cache`, CANONICAL_ORIGIN, workers_dev) are read from it, so
+ * if a root config changed after the build, those decisions describe a config
+ * that is no longer the one being deployed. Refuse rather than act on it.
+ *
+ * `artifactMtimeMs` is dist/server/wrangler.json; `sourceMtimes` are the root
+ * wrangler configs (missing files are undefined). Without --skip-build the
+ * build that just ran regenerated the artifact, so there is nothing to check.
+ */
+export function validateArtifactConfig({ skipBuild = false, artifactMtimeMs, sourceMtimes = [] }) {
+  if (!skipBuild) return;
+  // A missing artifact is reported by the caller's config loader, which also
+  // explains how to produce one.
+  if (typeof artifactMtimeMs !== 'number') return;
+  for (const mtimeMs of sourceMtimes) {
+    if (typeof mtimeMs !== 'number' || mtimeMs <= artifactMtimeMs) continue;
+    throw new Error(
+      'dist/server/wrangler.json is older than the root wrangler config, so the artifact was built from a different config than the one checked in. Rebuild without --skip-build before deploying.',
+    );
+  }
+}
+
+/**
  * Execute the plan against injected operations. This IS the step→side-effect
  * mapping — deploy.mjs supplies the real operations and adds nothing else, so
  * a test can run this exact function with spies and assert that a failing
@@ -68,6 +104,7 @@ export function validateStamp({ raw, expectedTheme, skipBuild = false }) {
  *   readStamp()          stamp file content, or null when absent
  *   build()              compile the artifact
  *   loadCacheConfig()    parse dist config → { crossVersion, origin?, secret? }
+ *   readMigrationHold()  migrations/DO-NOT-APPLY content, or null when absent
  *   migrate()            REMOTE mutation: apply D1 migrations
  *   deploy()             REMOTE mutation: ship the Worker
  *   purge(cacheConfig)   post-deploy cache purge
@@ -85,6 +122,7 @@ export async function executeDeployPlan({ skipBuild = false, preflightOnly = fal
     'cache-config': () => {
       cacheConfig = ops.loadCacheConfig();
     },
+    'migration-hold': () => validateMigrationHold({ raw: ops.readMigrationHold() }),
     migrate: () => ops.migrate(),
     deploy: () => ops.deploy(),
     'purge-if-cross-version': async () => {

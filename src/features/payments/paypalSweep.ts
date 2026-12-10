@@ -46,15 +46,15 @@ export async function sweepExpiredPayPalOrders(
     try {
       const result = await settlePayPalOrder(db, config, row.payment_hash);
       if (result.order) {
-        await recordPaidWebhookOrder(result, origin ?? '', 'paypal', settings);
+        await recordPaidWebhookOrder(result, origin, 'paypal', settings);
         settled++;
       } else if (result.releaseReservationId) {
         // Release the hold first; only mark the pending row expired after that
         // succeeds so a failed release is retried by the next sweep.
-        await recordPaidWebhookOrder(result, origin ?? '', 'paypal', settings);
+        await recordPaidWebhookOrder(result, origin, 'paypal', settings);
         await markPendingExpired(db, row.payment_hash);
       } else if (result.pendingReservationId) {
-        await recordPaidWebhookOrder(result, origin ?? '', 'paypal', settings);
+        await recordPaidWebhookOrder(result, origin, 'paypal', settings);
       }
     } catch (err) {
       console.error('PayPal stale-order sweep failed:', row.payment_hash, err);

@@ -88,5 +88,6 @@ export const storefront = {
   "storefront.memberLogin.submit": "Continua",
 
   "storefront.memberLogin.notConfigured": "L’accesso membri non è configurato.",
+  "storefront.memberLogin.unavailable": "L’accesso membri non è disponibile al momento. Riprova tra poco.",
 
 } satisfies Catalog;

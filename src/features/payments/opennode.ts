@@ -22,6 +22,8 @@ import { storeI18n } from '../../i18n/index.ts';
  * Its webhook can't echo a cart snapshot, so (unlike Stripe) we stash one in
  * pending_payments keyed by the charge id and read it back on settlement.
  * Webhooks are verified by HMAC: `hashed_order == HMAC-SHA256(api_key, id)`.
+ * That signature covers only the charge id, so it authenticates the callback but
+ * says nothing about the charge's status — the API is authoritative.
  */
 const DEFAULT_BASE = 'https://api.opennode.com';
 
@@ -173,10 +175,13 @@ export function createOpenNodeProvider(
     },
 
     async verifyWebhook(payload: string): Promise<WebhookResult> {
-      // OpenNode posts application/x-www-form-urlencoded.
+      // OpenNode posts application/x-www-form-urlencoded. Its HMAC signs only the
+      // charge id, so a valid body authenticates the TRIGGER, not the status: a
+      // leaked (id, hashed_order) pair must not be able to claim an unpaid charge
+      // was paid. Re-poll the charge and let OpenNode's API decide — the same
+      // authoritative path the stale-charge sweep uses.
       const form = new URLSearchParams(payload);
       const id = form.get('id');
-      const status = form.get('status');
       const hashedOrder = form.get('hashed_order');
       if (!id || !hashedOrder) throw new Error('OpenNode: webhook missing id/hashed_order');
 
@@ -184,25 +189,7 @@ export function createOpenNodeProvider(
       if (hashedOrder.toLowerCase() !== expected) {
         throw new Error('OpenNode: bad webhook signature');
       }
-      if (status !== 'paid') {
-        // Match the sweep: expired, failed, and underpaid are terminal
-        // non-payments and may release the hold. processing/unpaid may still pay.
-        const release =
-          status === 'expired' || status === 'failed' || status === 'underpaid';
-        const pending = release ? await getPendingByHash(db, id) : null;
-        return {
-          type: `opennode.${status ?? 'unknown'}`,
-          releaseReservationId: pending?.public_id,
-        };
-      }
-
-      const pending = await getPendingByHash(db, id);
-      if (!pending) return { type: 'opennode.unknown' };
-      return {
-        type: 'opennode.paid',
-        settlePendingPaymentId: id,
-        order: pendingToPaidOrder(pending),
-      };
+      return settleOpenNodeCharge(db, apiKey, base, id);
     },
     // No refund: OpenNode refunds require a payout address — handle off-platform.
   };

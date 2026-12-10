@@ -167,6 +167,107 @@ sample_id="$(node -e '
   process.stdout.write(String(tee.id));
 ' "$sample_page")"
 
+# Selective member access hides gated products from listings; checkout and
+# /express must refuse them too, or the hidden product is still purchasable and
+# /express still leaks its name and price. The cart below is filled while the
+# product is still public: the gate must run on the RESOLVED lines, so a cookie
+# written before the gate cannot smuggle a members-only line through.
+gated_cart_jar="$state_dir/gated-cart-cookies.txt"
+gated_add_status="$(curl --max-time 30 --silent --output /dev/null --write-out '%{http_code}' \
+  --cookie-jar "$gated_cart_jar" \
+  -H 'content-type: application/x-www-form-urlencoded' \
+  -H "origin: http://127.0.0.1:$test_port" \
+  -H 'x-partial: 1' \
+  --data "_action=add&product_id=$sample_id" \
+  "http://127.0.0.1:$test_port/api/cart")"
+if [[ "$gated_add_status" != "204" ]]; then
+  echo "D1 integration failed: pre-gate add-to-cart returned HTTP $gated_add_status" >&2
+  exit 1
+fi
+
+npx wrangler d1 execute DB --local --persist-to "$state_dir" \
+  --command "INSERT OR REPLACE INTO settings (key, value) VALUES ('member_access_mode', 'selective'); UPDATE products SET members_only = 1 WHERE slug = 'sample-tee';" >/dev/null
+
+reservation_count() {
+  npx wrangler d1 execute DB --local --persist-to "$state_dir" --json \
+    --command "SELECT COUNT(*) AS n FROM checkout_reservations;" |
+    node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(String(JSON.parse(s)[0].results[0].n)))'
+}
+reservations_before="$(reservation_count)"
+gated_checkout_body="$state_dir/gated-checkout.html"
+gated_checkout="$(curl --max-time 30 --silent --output "$gated_checkout_body" \
+  --write-out '%{http_code} %{redirect_url}' \
+  "http://127.0.0.1:$test_port/checkout?method=demo&product_id=$sample_id")"
+if [[ "$gated_checkout" != "303 http://127.0.0.1:$test_port/login?next=%2Fcheckout" ]]; then
+  echo "D1 integration failed: gated buy-now checkout did not redirect to member login (got '$gated_checkout')" >&2
+  exit 1
+fi
+reservations_after="$(reservation_count)"
+if [[ "$reservations_after" != "$reservations_before" ]]; then
+  echo "D1 integration failed: gated checkout created a reservation ($reservations_before -> $reservations_after)" >&2
+  exit 1
+fi
+
+gated_express_body="$state_dir/gated-express.html"
+gated_express="$(curl --max-time 30 --silent --output "$gated_express_body" \
+  --write-out '%{http_code} %{redirect_url}' \
+  "http://127.0.0.1:$test_port/express?product_id=$sample_id")"
+if [[ "$gated_express" != "303 http://127.0.0.1:$test_port/login?next="* ]]; then
+  echo "D1 integration failed: gated /express did not redirect to member login (got '$gated_express')" >&2
+  exit 1
+fi
+if grep -qF 'Sample Tee' "$gated_express_body"; then
+  echo "D1 integration failed: gated /express leaked the product name" >&2
+  exit 1
+fi
+
+gated_cart_checkout="$(curl --max-time 30 --silent --output /dev/null \
+  --cookie "$gated_cart_jar" \
+  --write-out '%{http_code} %{redirect_url}' \
+  "http://127.0.0.1:$test_port/checkout?method=demo")"
+if [[ "$gated_cart_checkout" != "303 http://127.0.0.1:$test_port/login?next=%2Fcheckout" ]]; then
+  echo "D1 integration failed: gated cart checkout did not redirect to member login (got '$gated_cart_checkout')" >&2
+  exit 1
+fi
+
+# Restore so the real demo checkout below still buys the public product.
+npx wrangler d1 execute DB --local --persist-to "$state_dir" \
+  --command "DELETE FROM settings WHERE key = 'member_access_mode'; UPDATE products SET members_only = 0 WHERE slug = 'sample-tee';" >/dev/null
+
+# Buy-now for a product that sells by variant must require a REAL variant: a
+# missing or forged variant_id would otherwise check out at the base price.
+# Give the fixture its own product row and variant (valid public IDs) so the
+# sample-tee demo below is untouched; remove both once the checks are done.
+npx wrangler d1 execute DB --local --persist-to "$state_dir" \
+  --command "INSERT INTO products (name, slug, description, price_cents, stock, variant_label, public_id) VALUES ('Variant Fixture', 'variant-fixture', 'variant fixture', 1800, 5, 'Size', 'prod_000000000a'); INSERT INTO product_variants (product_id, label, price_cents, stock, public_id) SELECT id, 'Small', 1900, 4, 'var_000000000b' FROM products WHERE slug = 'variant-fixture';" >/dev/null
+variant_product_id="prod_000000000a"
+variant_id="var_000000000b"
+variant_error="$(node --experimental-strip-types --no-warnings --input-type=module -e '
+  const root = process.cwd();
+  const { storeOverrides } = await import(`${root}/src/store.config.ts`);
+  const { createI18n, resolveLocale } = await import(`${root}/src/i18n/core.ts`);
+  const i18n = createI18n(resolveLocale(storeOverrides.locale));
+  process.stdout.write(encodeURIComponent(i18n.t("checkout.error.chooseVariant", { label: "Size" })));
+')"
+variant_redirect="303 http://127.0.0.1:$test_port/products/variant-fixture?error=$variant_error"
+reservations_before="$(reservation_count)"
+for variant_query in "" "&variant_id=var_000000000c"; do
+  variant_checkout="$(curl --max-time 30 --silent --output /dev/null \
+    --write-out '%{http_code} %{redirect_url}' \
+    "http://127.0.0.1:$test_port/checkout?method=demo&product_id=$variant_product_id$variant_query")"
+  if [[ "$variant_checkout" != "$variant_redirect" ]]; then
+    echo "D1 integration failed: buy-now '${variant_query:-without a variant}' did not redirect to the product page (got '$variant_checkout')" >&2
+    exit 1
+  fi
+done
+reservations_after="$(reservation_count)"
+if [[ "$reservations_after" != "$reservations_before" ]]; then
+  echo "D1 integration failed: variantless buy-now created a reservation ($reservations_before -> $reservations_after)" >&2
+  exit 1
+fi
+npx wrangler d1 execute DB --local --persist-to "$state_dir" \
+  --command "DELETE FROM product_variants WHERE public_id = '$variant_id'; DELETE FROM products WHERE public_id = '$variant_product_id';" >/dev/null
+
 # The media library must exist and already contain every product image key, so
 # existing uploads are manageable without moving a single R2 object.
 media_rows="$(npx wrangler d1 execute DB --local --persist-to "$state_dir" \

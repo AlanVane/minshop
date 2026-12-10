@@ -284,6 +284,17 @@ export async function settleChipPurchase(
     }
     throw error;
   }
+  // The cancel itself can lose the race: CHIP may report success while a
+  // payment that landed first is already captured. Re-read once so a paid
+  // purchase settles instead of releasing a hold the buyer has paid for. A
+  // failed re-read stays on the release path — the cancel did succeed.
+  const latest = await retrieveChipPurchase(config, purchaseId).catch(
+    () => null,
+  );
+  if (latest && isPaidStatus(latest.status)) {
+    assertExpectedChipPurchase(pending, latest);
+    return paidResult(pending, latest);
+  }
   return {
     type: `chip.${status || "unknown"}.cancelled`,
     releaseReservationId: pending.public_id,

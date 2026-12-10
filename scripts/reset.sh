@@ -43,19 +43,40 @@ fi
 
 # Delete child rows before parents (safe whether or not FK checks are on). The FTS
 # index (products_fts) is external-content + trigger-maintained, so clearing
-# `products` clears it too — don't touch it directly. Update this list if you add
-# a table.
+# `products` clears it too — don't touch it directly. Every app table must appear
+# here exactly once, in FK-safe order; test/scripts/reset-coverage.test.mjs fails
+# when a migration adds a table that this list misses.
 RESET_SQL="
 DELETE FROM order_notifications;
+DELETE FROM refund_sync_events;
+DELETE FROM refunds;
+DELETE FROM shipping_label_attempts;
+DELETE FROM shipping_labels;
+DELETE FROM shipment_items;
+DELETE FROM shipments;
+DELETE FROM order_snapshot_issues;
+DELETE FROM order_inventory_exceptions;
+DELETE FROM order_item_ids;
+DELETE FROM order_guest_access;
+DELETE FROM order_reference_aliases;
 DELETE FROM order_items;
+DELETE FROM orders;
+DELETE FROM checkout_reservations;
+DELETE FROM pending_payments;
+DELETE FROM customer_login_nonces;
+DELETE FROM page_media;
+DELETE FROM pages;
+DELETE FROM menu_items;
 DELETE FROM product_categories;
 DELETE FROM product_extras;
 DELETE FROM product_images;
 DELETE FROM product_variants;
-DELETE FROM pending_payments;
-DELETE FROM orders;
+DELETE FROM product_slug_redirects;
+DELETE FROM category_slug_redirects;
 DELETE FROM products;
 DELETE FROM categories;
+DELETE FROM media;
+DELETE FROM member_access_codes;
 DELETE FROM settings;
 "
 

@@ -90,6 +90,11 @@ describe('verifyAccessJwt', () => {
     expect(await verifyAccessJwt(jwt, { teamDomain: TEAM, aud: AUD })).toBeNull();
   });
 
+  it('rejects a token with no exp claim', async () => {
+    const jwt = await signJwt(payload({ exp: undefined }));
+    expect(await verifyAccessJwt(jwt, { teamDomain: TEAM, aud: AUD })).toBeNull();
+  });
+
   it('rejects malformed tokens', async () => {
     expect(await verifyAccessJwt('not.a.jwt', { teamDomain: TEAM, aud: AUD })).toBeNull();
     expect(await verifyAccessJwt('only-one-part', { teamDomain: TEAM, aud: AUD })).toBeNull();

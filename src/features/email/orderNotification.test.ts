@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Order } from '../orders/db';
+import { orderReference } from '../orders/number';
+import { getConfig } from '../../config';
 import { orderNotificationEmail } from './orderConfirmation';
 
 // The builders default to the STORE's language (store.config.ts `locale`). Pin
@@ -38,6 +40,7 @@ const order = (overrides: Partial<Order> = {}): Order =>
     label_url: null,
     click_drop_order_id: null,
     click_drop_pushed_at: null,
+    click_drop_sync_dead_at: null,
     delivery_method: null,
     ship_address: null,
     created_at: '2026-07-28 00:00:00',
@@ -55,10 +58,12 @@ describe('orderNotificationEmail', () => {
     );
 
     // ASCII hyphen: keeps the header out of RFC 2047 encoded-words in raw logs.
-    expect(message.subject).toBe('New Minshop order #105 - ord_zdpyy315je');
+    // The heading carries the customer-facing reference, not the numeric row id.
+    expect(message.subject).toBe('New Minshop order #zdpyy315je - ord_zdpyy315je');
     for (const body of [message.text, message.html]) {
-      expect(body.toLowerCase()).toContain('order #105');
+      expect(body.toLowerCase()).toContain('order #zdpyy315je');
       expect(body).toContain('ord_zdpyy315je');
+      expect(body).not.toContain('#105');
     }
     expect(message.html).toContain('/admin/orders/ord_zdpyy315je');
   });
@@ -72,8 +77,12 @@ describe('orderNotificationEmail', () => {
       'Minshop',
     );
 
-    expect(message.subject).toBe('New Minshop order #105');
+    const reference = orderReference(null, 105, getConfig().orderNumber);
+    expect(message.subject).toBe(`New Minshop order #${reference}`);
     expect(message.text).toContain('Public ID: —');
     expect(message.html).not.toContain('null');
+    // A numeric /admin/orders/105 URL 404s, so the link is omitted entirely.
+    expect(message.text).not.toContain('View in admin');
+    expect(message.html).not.toContain('/admin/orders/');
   });
 });

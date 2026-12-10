@@ -7,6 +7,7 @@ import {
   labelUrlFromTge,
   parseTgeRates,
   pickTgeLabel,
+  purchaseTgeLabel,
   splitPersonName,
   tgeCommodityDetails,
 } from './tge';
@@ -151,6 +152,20 @@ describe('parseTgeRates', () => {
       },
     ]);
   });
+
+  it('takes the upper bound of a transit range', () => {
+    const days = (estimate: string) =>
+      parseTgeRates([
+        {
+          ServiceID: 1,
+          TransitTimeEstimate: estimate,
+          TotalCost: { TotalCostGrossWithoutCollection: 10 },
+        },
+      ])[0]?.estimatedDays;
+    expect(days('24-48')).toBe(48);
+    expect(days('3+')).toBe(3);
+    expect(days('1')).toBe(1);
+  });
 });
 
 describe('encodeTgeShipmentId / decodeTgeShipmentId', () => {
@@ -207,6 +222,24 @@ describe('createTgeLabelProvider', () => {
       currency: 'GBP',
     });
     expect(result.ok).toBe(false);
+  });
+
+  it('refuses an international quote with no customs declaration before calling out', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const provider = createTgeLabelProvider(creds);
+    const result = await provider.fetchRates({
+      from,
+      to: { ...to, country: 'FR' },
+      parcel,
+      weightUnit: 'g',
+      consignmentValueMajor: 20,
+      currency: 'GBP',
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toMatch(/customs declaration/i);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('quotes, re-lists via shipment id, and books', async () => {
@@ -286,5 +319,63 @@ describe('createTgeLabelProvider', () => {
     const provider = createTgeLabelProvider(creds);
     const outcome = await provider.findTransactionForRate('7', 'DHL');
     expect(outcome.ok).toBe(false);
+  });
+});
+
+describe('purchaseTgeLabel outcome classification', () => {
+  const creds = { apiKey: 'k', password: 'p', environment: 'staging' as const };
+  const rate: LabelRate = {
+    rateId: '7',
+    provider: 'DHL',
+    service: 'Express',
+    amountCents: 1000,
+    currency: 'GBP',
+    estimatedDays: 2,
+  };
+  const shipmentId = encodeTgeShipmentId(99, [rate]);
+  const respond = (body: unknown) =>
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify(body), { status: 200 })),
+    );
+
+  it('a FAIL is definite and safe to retry', async () => {
+    respond({ Status: 'FAIL', Notifications: [{ Message: 'No service' }] });
+    const result = await purchaseTgeLabel(creds, shipmentId, rate, 'ord_1');
+    expect(result).toEqual({ ok: false, error: 'No service', uncertain: false });
+  });
+
+  it('an unrecognised status is uncertain, never a definite failure', async () => {
+    respond({ Status: 'PENDING' });
+    const result = await purchaseTgeLabel(creds, shipmentId, rate, 'ord_1');
+    expect(result).toMatchObject({ ok: false, uncertain: true });
+  });
+
+  it('SUCCESS without a label is uncertain — the booking may exist', async () => {
+    respond({ Status: 'SUCCESS', OrderReference: 'TP-1' });
+    const result = await purchaseTgeLabel(creds, shipmentId, rate, 'ord_1');
+    expect(result).toMatchObject({ ok: false, uncertain: true });
+  });
+
+  it('pins the package into the provider reference for shipment-scoped bookings', async () => {
+    const spy = vi.fn(
+      async (_url: string, _init?: RequestInit) =>
+        new Response(JSON.stringify({ Status: 'FAIL' }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', spy);
+    await purchaseTgeLabel(creds, shipmentId, rate, 'ord_42', undefined, 'shp_7');
+    const body = JSON.parse(String(spy.mock.calls[0]?.[1]?.body));
+    expect(body.BookDetails.YourReference).toBe('ord_42 / shp_7');
+  });
+
+  it('keeps the bare order id for an order-level booking', async () => {
+    const spy = vi.fn(
+      async (_url: string, _init?: RequestInit) =>
+        new Response(JSON.stringify({ Status: 'FAIL' }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', spy);
+    await purchaseTgeLabel(creds, shipmentId, rate, 'ord_42');
+    const body = JSON.parse(String(spy.mock.calls[0]?.[1]?.body));
+    expect(body.BookDetails.YourReference).toBe('ord_42');
   });
 });

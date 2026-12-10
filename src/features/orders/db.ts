@@ -13,6 +13,7 @@ import {
 } from "../shipments/db.ts";
 import { normalizeOrderEmail } from "./email.ts";
 import { SNAPSHOT_ISSUE_RAW_MAX } from "./checkoutSnapshot.ts";
+import { CLICK_DROP_PUSH_LEASE_SECONDS } from "../shipping/clickDrop.ts";
 
 export interface ShippingAddress {
   name: string | null;
@@ -57,6 +58,8 @@ export interface Order {
   /** Royal Mail Click & Drop order id after Admin push, or null. */
   click_drop_order_id: number | null;
   click_drop_pushed_at: string | null;
+  /** Set when the remote C&D order was deleted; polling stops. */
+  click_drop_sync_dead_at: string | null;
   /** 'pickup' | 'shipping' | NULL (pre-0035 or no shipping). Unknown = shipping. */
   delivery_method: string | null;
   ship_address: string | null; // JSON snapshot (ShippingAddress) or null
@@ -309,7 +312,8 @@ export async function listOrders(
     .prepare(
       `SELECT orders.*,
               (
-                SELECT COUNT(*) FROM shipments s WHERE s.order_id = orders.id
+                SELECT COUNT(*) FROM shipments s
+                 WHERE s.order_id = orders.id AND s.status != 'cancelled'
               ) AS shipment_count,
               (
                 SELECT COALESCE(SUM(si.quantity), 0)
@@ -559,6 +563,52 @@ export async function fulfillOrder(
       .bind(id),
   ]);
   return (results[0]?.meta?.changes ?? 0) > 0;
+}
+
+/**
+ * Fence a Click & Drop push BEFORE the remote create. C&D does not dedupe by
+ * orderReference, so two tabs that both read `click_drop_order_id IS NULL`
+ * would both POST and leave an unrecorded duplicate in the dashboard. This
+ * atomically takes a lease in `click_drop_pushed_at` (reused, no migration):
+ * only one request can win while it is fresh or while an id exists.
+ */
+export async function claimClickDropPush(
+  db: D1Database,
+  id: number,
+): Promise<boolean> {
+  const result = await db
+    .prepare(
+      `UPDATE orders
+         SET click_drop_pushed_at = datetime('now')
+       WHERE id = ?1
+         AND click_drop_order_id IS NULL
+         AND (
+           click_drop_pushed_at IS NULL
+           OR datetime(click_drop_pushed_at) <= datetime('now', ?2)
+         )`,
+    )
+    .bind(id, `-${CLICK_DROP_PUSH_LEASE_SECONDS} seconds`)
+    .run();
+  return (result.meta?.changes ?? 0) > 0;
+}
+
+/**
+ * Give up a claim after a DEFINITE push failure so the merchant can retry
+ * immediately. Never clears a row that recorded an id: that push exists
+ * remotely, and the id is the only local pointer to it.
+ */
+export async function releaseClickDropPushClaim(
+  db: D1Database,
+  id: number,
+): Promise<void> {
+  await db
+    .prepare(
+      `UPDATE orders
+         SET click_drop_pushed_at = NULL
+       WHERE id = ?1 AND click_drop_order_id IS NULL`,
+    )
+    .bind(id)
+    .run();
 }
 
 /**

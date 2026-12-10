@@ -43,12 +43,12 @@ export async function sweepExpiredSumUpCheckouts(
         row.payment_hash,
       );
       if (result.type === "sumup.paid" && result.order) {
-        await recordPaidWebhookOrder(result, origin ?? "", "sumup", settings);
+        await recordPaidWebhookOrder(result, origin, "sumup", settings);
         settled++;
       } else if (result.releaseReservationId) {
         // recordPaidWebhookOrder releases the hold; only mark the pending row
         // after that succeeds so a failed release is retried next sweep.
-        await recordPaidWebhookOrder(result, origin ?? "", "sumup", settings);
+        await recordPaidWebhookOrder(result, origin, "sumup", settings);
         await markPendingExpired(db, row.payment_hash);
       }
     } catch (err) {

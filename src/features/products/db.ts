@@ -42,6 +42,8 @@ export interface Product {
    *  as "recompute", never as authoritative data. */
   related_ids: string | null;
   created_at: string;
+  /** Last write timestamp, for optimistic-concurrency on the edit form. */
+  updated_at?: string | null;
 }
 
 /** Scalar fields parsed from the product form (image handled separately). */
@@ -307,8 +309,21 @@ export async function getProductImage(
   return db.prepare('SELECT * FROM product_images WHERE id = ?').bind(imageId).first<ProductImageRow>();
 }
 
-export async function deleteProductImageRow(db: D1Database, imageId: number): Promise<void> {
-  await db.prepare('DELETE FROM product_images WHERE id = ?').bind(imageId).run();
+/**
+ * Delete a gallery row AND clear the variants that referenced it, in ONE batch.
+ * The two statements commit together, so an interrupted request can never leave
+ * a variant pointing at an image that no longer exists. The SQL is inline rather
+ * than imported from variants.ts: that module imports this one, so importing
+ * back would create a cycle.
+ */
+export async function deleteProductImageAndClearVariants(
+  db: D1Database,
+  imageId: number,
+): Promise<void> {
+  await db.batch([
+    db.prepare('DELETE FROM product_images WHERE id = ?').bind(imageId),
+    db.prepare('UPDATE product_variants SET image_id = NULL WHERE image_id = ?').bind(imageId),
+  ]);
 }
 
 /** Keep gallery references valid when the legacy single-image update path replaces a key. */
@@ -431,8 +446,8 @@ export async function createProduct(db: D1Database, p: ProductInput): Promise<nu
   return withPublicId('product', async (publicId) => {
     const row = await db
       .prepare(
-        `INSERT INTO products (name, slug, description, price_cents, image_key, stock, active, weight_grams, requires_shipping, hs_code, country_of_origin, customs_description, members_only, public_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO products (name, slug, description, price_cents, image_key, stock, active, weight_grams, requires_shipping, hs_code, country_of_origin, customs_description, members_only, public_id, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%d %H:%M:%f','now'))
          RETURNING id`,
       )
       .bind(
@@ -475,19 +490,51 @@ const PRODUCT_UPDATE_FIELDS = [
   'members_only',
 ] as const satisfies readonly (keyof ProductUpdate)[];
 
+export interface ProductUpdateStatement {
+  sql: string;
+  params: unknown[];
+}
+
+/**
+ * Build the product row update. Pure so the optimistic-concurrency guard can be
+ * tested without D1. `expectedUpdatedAt` is the value the edit form was rendered
+ * with: when supplied (including `null`), the write only lands if the row still
+ * carries it. Callers that omit it keep last-write-wins (MCP partial patches).
+ */
+export function productUpdateStatement(
+  id: number,
+  patch: ProductUpdate,
+  expectedUpdatedAt?: string | null,
+): ProductUpdateStatement | null {
+  // Only the fields the caller actually set. Writing every column here would
+  // let a partial edit (MCP, a future API) clear the fields it did not touch.
+  const fields = PRODUCT_UPDATE_FIELDS.filter((field) => patch[field] !== undefined);
+  if (fields.length === 0) return null;
+  const assignments = fields.map((field) => `${field} = ?`);
+  const params: unknown[] = fields.map((field) => patch[field]);
+  // Millisecond precision: two saves inside the same second must still change
+  // the version, or the second form's stale value would match.
+  assignments.push(`updated_at = strftime('%Y-%m-%d %H:%M:%f','now')`);
+  params.push(id);
+  let sql = `UPDATE products SET ${assignments.join(', ')} WHERE id = ?`;
+  if (expectedUpdatedAt !== undefined) {
+    sql += ' AND updated_at IS ?';
+    params.push(expectedUpdatedAt);
+  }
+  return { sql, params };
+}
+
+/** Returns false when the caller's expected `updated_at` no longer matches. */
 export async function updateProduct(
   db: D1Database,
   id: number,
   patch: ProductUpdate,
-): Promise<void> {
-  // Only the fields the caller actually set. Writing every column here would
-  // let a partial edit (MCP, a future API) clear the fields it did not touch.
-  const fields = PRODUCT_UPDATE_FIELDS.filter((field) => patch[field] !== undefined);
-  if (fields.length === 0) return;
-  await db
-    .prepare(`UPDATE products SET ${fields.map((field) => `${field} = ?`).join(', ')} WHERE id = ?`)
-    .bind(...fields.map((field) => patch[field]), id)
-    .run();
+  expectedUpdatedAt?: string | null,
+): Promise<boolean> {
+  const statement = productUpdateStatement(id, patch, expectedUpdatedAt);
+  if (!statement) return false;
+  const result = await db.prepare(statement.sql).bind(...statement.params).run();
+  return (result.meta?.changes ?? 0) > 0;
 }
 
 /** Attach/replace a private deliverable. Old object keys are intentionally retained. */
