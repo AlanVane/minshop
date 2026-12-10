@@ -50,7 +50,7 @@ if (hideMembersOnlyProducts(Astro.locals.settings, Astro.locals.memberAuthentica
     : null;
   if (product && (await productRequiresMemberAccess(env.DB, product.id))) {
     Astro.response.headers.set('cache-control', 'private, no-store');
-    return Astro.redirect(memberLoginRedirect(Astro.url, Astro.url.pathname), 303);
+    return Astro.redirect(memberLoginRedirect(Astro.url.pathname), 303);
   }
 }
 

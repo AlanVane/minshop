@@ -3,14 +3,13 @@ import { env } from 'cloudflare:workers';
 import {
   getProductByPublicId,
   listProductImages,
-  deleteProductImageRow,
+  deleteProductImageAndClearVariants,
   setProductImageAlt,
   moveProductImage,
   reorderProductImages,
   makeImagePrimary,
   syncPrimaryImage,
 } from '../../../../../features/products/db';
-import { clearVariantImage } from '../../../../../features/products/variants';
 import { validateImage } from '../../../../../features/products/image';
 import { optimizeUpload } from '../../../../../features/products/imageOptimize';
 import { uploadMedia } from '../../../../../features/media/upload';
@@ -132,8 +131,7 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
     // may still be used by another product, a page, or the logo — and where it
     // is deleted explicitly. Removing an image from one product must never
     // break it somewhere else.
-    await deleteProductImageRow(env.DB, imageId);
-    await clearVariantImage(env.DB, imageId); // drop dangling variant references
+    await deleteProductImageAndClearVariants(env.DB, imageId);
     await syncPrimaryImage(env.DB, id); // promotes the new first image (or null)
     await purgeProduct();
     return back();

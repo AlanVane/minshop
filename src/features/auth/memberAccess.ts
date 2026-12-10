@@ -29,6 +29,26 @@ export function memberAccessMode(settings: StoreSettings | undefined | null): Me
   return settings?.memberAccessMode ?? 'off';
 }
 
+/**
+ * The member-gate decision needs the settings read, and `memberAccessMode`
+ * treats absent settings as 'off'. A failed read therefore cannot degrade to
+ * `undefined` — that would silently make a members-only store public. Report
+ * the failure so the caller can refuse the request instead.
+ */
+export type MemberSettingsRead =
+  | { available: true; settings: StoreSettings }
+  | { available: false };
+
+export async function readMemberAccessSettings(
+  load: () => Promise<StoreSettings>,
+): Promise<MemberSettingsRead> {
+  try {
+    return { available: true, settings: await load() };
+  } catch {
+    return { available: false };
+  }
+}
+
 export function memberAccessEnabled(settings: StoreSettings | undefined | null): boolean {
   return memberAccessMode(settings) !== 'off';
 }
@@ -41,7 +61,7 @@ export function hideMembersOnlyProducts(
   return memberAccessMode(settings) === 'selective' && !memberAuthenticated;
 }
 
-export function memberLoginRedirect(requestUrl: URL, nextPath?: string): string {
+export function memberLoginRedirect(nextPath?: string): string {
   const next = nextPath && nextPath.startsWith('/') && !nextPath.startsWith('//') ? nextPath : '';
   return next ? `/login?next=${encodeURIComponent(next)}` : '/login';
 }
@@ -84,6 +104,9 @@ export function isMemberPublicPath(pathname: string): boolean {
     pathname === '/api/webhook' ||
     pathname.startsWith('/api/webhook/') ||
     pathname === '/api/paypal/return' ||
+    // SumUp's browser return lands on the shopper's browser outside the member
+    // session; the checkout id in the query is the credential.
+    pathname === '/api/sumup/return' ||
     pathname === '/api/health' ||
     pathname.startsWith('/admin') ||
     pathname.startsWith('/api/admin') ||

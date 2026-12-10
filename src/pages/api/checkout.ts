@@ -328,7 +328,7 @@ export const POST: APIRoute = async ({
   if (hideMembersOnlyProducts(settings, memberAuthenticated)) {
     for (const line of lines) {
       if (await productRequiresMemberAccess(env.DB, line.product.id)) {
-        return redirect(memberLoginRedirect(url, "/cart"), 303);
+        return redirect(memberLoginRedirect("/cart"), 303);
       }
     }
   }

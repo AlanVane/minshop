@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { isMemberPublicPath, memberAccessMode, publicProductVisibilitySql } from './memberAccess';
+import {
+  isMemberPublicPath,
+  memberAccessMode,
+  publicProductVisibilitySql,
+  readMemberAccessSettings,
+} from './memberAccess';
 
 describe('memberAccessMode', () => {
   it('defaults to off', () => {
@@ -8,11 +13,33 @@ describe('memberAccessMode', () => {
   });
 });
 
+// A settings read is what decides whether the storefront is gated, so a failed
+// read must never look like "no settings" — memberAccessMode reads that as
+// 'off' and the gate would fall open.
+describe('readMemberAccessSettings', () => {
+  it('returns the loaded settings', async () => {
+    const settings = { memberAccessMode: 'store' } as never;
+    await expect(readMemberAccessSettings(async () => settings)).resolves.toEqual({
+      available: true,
+      settings,
+    });
+  });
+
+  it('reports an unreadable settings table instead of returning undefined', async () => {
+    const result = await readMemberAccessSettings(async () => {
+      throw new Error('D1_ERROR: no such table: settings');
+    });
+    expect(result).toEqual({ available: false });
+    expect(result).not.toHaveProperty('settings');
+  });
+});
+
 describe('isMemberPublicPath', () => {
   it('allows login, webhooks, and admin without a session', () => {
     expect(isMemberPublicPath('/login')).toBe(true);
     expect(isMemberPublicPath('/api/webhook/stripe')).toBe(true);
     expect(isMemberPublicPath('/api/paypal/return')).toBe(true);
+    expect(isMemberPublicPath('/api/sumup/return')).toBe(true);
     expect(isMemberPublicPath('/admin/products')).toBe(true);
     expect(isMemberPublicPath('/products/tee')).toBe(false);
     expect(isMemberPublicPath('/api/products')).toBe(false);

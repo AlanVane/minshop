@@ -1,12 +1,17 @@
 import type { ProductFields } from "./db";
 import { enI18n, type I18n } from "../../i18n/core.ts";
-import { toMinorUnits } from "../../money";
+import { DEFAULT_CURRENCY, toMinorUnits } from "../../money";
 import { normalizeHsCode, normalizeOriginCountry } from "../shipping/customs";
 import { toGrams, type WeightUnit } from "../shipping/weight";
 
 export interface ProductFormOptions {
   /** Admin's display unit. Storage is always grams. */
   unit?: WeightUnit;
+  /**
+   * Store currency for scaling the major-unit price. Store-wide and build-time,
+   * so callers pass it from config; parseProductForm never reads it from the form.
+   */
+  currency?: string;
   /**
    * True when at least one enabled zone prices by weight with no flat fallback —
    * i.e. when a missing weight would make this product unsellable. The merchant is
@@ -17,7 +22,7 @@ export interface ProductFormOptions {
 
 /**
  * Parse + validate the scalar product form fields. Prices arrive in major units
- * (e.g. dollars) and are stored as integer minor units, scaled by the product's
+ * (e.g. dollars) and are stored as integer minor units, scaled by the store
  * currency (×100 for USD, ×1 for JPY). Weight arrives in the store's display unit
  * and is stored as integer grams. The image upload is handled by the endpoint, not
  * here. Returns either the clean fields or a user-facing error, in `i18n`'s language.
@@ -28,6 +33,7 @@ export function parseProductForm(
   i18n: I18n = enI18n,
 ): { data: ProductFields } | { error: string } {
   const { unit = "g", requireWeight = false } = options;
+  const currency = (options.currency ?? DEFAULT_CURRENCY).trim().toLowerCase() || DEFAULT_CURRENCY;
 
   const name = String(form.get("name") ?? "").trim();
   if (!name) return { error: i18n.t("adminProducts.validation.nameRequired") };
@@ -45,11 +51,7 @@ export function parseProductForm(
     return { error: i18n.t("adminProducts.validation.stockInvalid") };
   }
 
-  const currency =
-    String(form.get("currency") ?? "usd")
-      .trim()
-      .toLowerCase() || "usd";
-  // Scale by the chosen currency's minor units (so 1000 JPY stores as 1000, not 100000).
+  // Scale by the store currency's minor units (so 1000 JPY stores as 1000, not 100000).
   const price_cents = toMinorUnits(price, currency);
   const description = String(form.get("description") ?? "").trim() || null;
   // Unchecked checkboxes submit nothing, so absence means inactive.
@@ -99,7 +101,6 @@ export function parseProductForm(
       name,
       description,
       price_cents,
-      currency,
       stock,
       active,
       weight_grams,

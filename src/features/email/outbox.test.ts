@@ -11,6 +11,11 @@ vi.mock('../settings/db', () => ({ getStoreSettings: vi.fn() }));
 vi.mock('./orderConfirmation', () => ({
   orderConfirmationEmail: vi.fn(() => ({ to: 'c@x', subject: 'r', html: '', text: '' })),
   orderNotificationEmail: vi.fn(() => ({ to: 'o@x', subject: 'n', html: '', text: '' })),
+  orderShippedEmail: vi.fn(() => ({ to: 's@x', subject: 's', html: '', text: '' })),
+}));
+vi.mock('../shipments/db.ts', () => ({
+  getShipmentByPublicId: vi.fn(async () => null),
+  listShipments: vi.fn(async () => []),
 }));
 vi.mock('../orders/guestAccess.ts', () => ({
   guestOrderUrl: vi.fn(async () => null),
@@ -21,6 +26,8 @@ import { deliverOrderNotifications } from './outbox';
 import { getEmailProvider } from './index';
 import { getOrder, listOrderItemsWithImages } from '../orders/db';
 import { getGuestAccess } from '../orders/guestAccess.ts';
+import { getShipmentByPublicId, listShipments } from '../shipments/db.ts';
+import { orderShippedEmail } from './orderConfirmation';
 
 interface Row {
   order_id: number;
@@ -157,6 +164,7 @@ describe('deliverOrderNotifications', () => {
     vi.mocked(getEmailProvider).mockResolvedValue({ send });
     vi.mocked(getOrder).mockResolvedValue(ORDER as never);
     vi.mocked(listOrderItemsWithImages).mockResolvedValue([] as never);
+    vi.mocked(listShipments).mockResolvedValue([] as never);
     send.mockResolvedValue(undefined);
   });
 
@@ -329,5 +337,113 @@ describe('deliverOrderNotifications', () => {
     rows[1].state = 'sent';
     await deliverOrderNotifications(fakeDb(rows), 7, 'https://x', SETTINGS);
     expect(rows[0].state).toBe('sent');
+  });
+
+  it('sends one shipped mail with that package tracking', async () => {
+    const shipment = {
+      id: 1,
+      public_id: 'shp_h5tm8qp3vn',
+      order_id: 7,
+      status: 'shipped',
+      carrier: 'usps',
+      tracking_number: '9400PKG',
+      label_url: null,
+      shipped_at: '2026-01-01 00:00:00',
+      created_at: '2026-01-01 00:00:00',
+      updated_at: '2026-01-01 00:00:00',
+    };
+    vi.mocked(getShipmentByPublicId).mockResolvedValue(shipment as never);
+    const rows: Row[] = [
+      {
+        order_id: 7,
+        kind: 'order-shipped:shp_h5tm8qp3vn',
+        state: 'pending',
+        attempts: 0,
+        lease_expires_at: null,
+        last_error: null,
+      },
+    ];
+    await deliverOrderNotifications(fakeDb(rows), 7, 'https://x', SETTINGS);
+    expect(orderShippedEmail).toHaveBeenCalledWith(
+      ORDER,
+      'Test Shop',
+      null,
+      undefined,
+      { carrier: 'usps', number: '9400PKG' },
+    );
+    expect(rows[0].state).toBe('sent');
+    expect(send.mock.calls[0][0].idempotencyKey).toBe(
+      'order-shipped:shp_h5tm8qp3vn/shp_h5tm8qp3vn',
+    );
+  });
+
+  it('skips a shipped mail whose package is no longer shipped', async () => {
+    vi.mocked(getShipmentByPublicId).mockResolvedValue({
+      id: 1,
+      public_id: 'shp_h5tm8qp3vn',
+      order_id: 7,
+      status: 'pending',
+      carrier: null,
+      tracking_number: null,
+      label_url: null,
+      shipped_at: null,
+      created_at: '2026-01-01 00:00:00',
+      updated_at: '2026-01-01 00:00:00',
+    } as never);
+    const rows: Row[] = [
+      {
+        order_id: 7,
+        kind: 'order-shipped:shp_h5tm8qp3vn',
+        state: 'pending',
+        attempts: 0,
+        lease_expires_at: null,
+        last_error: null,
+      },
+    ];
+    await deliverOrderNotifications(fakeDb(rows), 7, 'https://x', SETTINGS);
+    expect(rows[0].state).toBe('skipped');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('skips the legacy order-shipped row on a partly fulfilled multi-package order', async () => {
+    vi.mocked(getOrder).mockResolvedValue({
+      ...ORDER,
+      fulfillment_status: 'partially_fulfilled',
+    } as never);
+    vi.mocked(listShipments).mockResolvedValue([{ status: 'shipped' }] as never);
+    const rows: Row[] = [
+      {
+        order_id: 7,
+        kind: 'order-shipped',
+        state: 'pending',
+        attempts: 0,
+        lease_expires_at: null,
+        last_error: null,
+      },
+    ];
+    await deliverOrderNotifications(fakeDb(rows), 7, 'https://x', SETTINGS);
+    // One package went out; the order-level legacy mail must wait.
+    expect(rows[0].state).toBe('skipped');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('sends the legacy order-shipped row once the whole order is fulfilled', async () => {
+    vi.mocked(getOrder).mockResolvedValue({
+      ...ORDER,
+      fulfillment_status: 'fulfilled',
+    } as never);
+    const rows: Row[] = [
+      {
+        order_id: 7,
+        kind: 'order-shipped',
+        state: 'pending',
+        attempts: 0,
+        lease_expires_at: null,
+        last_error: null,
+      },
+    ];
+    await deliverOrderNotifications(fakeDb(rows), 7, 'https://x', SETTINGS);
+    expect(rows[0].state).toBe('sent');
+    expect(send).toHaveBeenCalledTimes(1);
   });
 });

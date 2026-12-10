@@ -12,6 +12,8 @@ export const order = {
   'order.confirmed.qty': 'Qty',
   'order.confirmed.lineTotal': 'Total',
   'order.confirmed.total': 'Total: {amount}',
+  'order.shipments.heading': 'Shipments',
+  'order.shipments.package': 'Package {number}',
   'order.confirmed.paidWith': 'Paid with {method}',
   'order.confirmed.refundedFull': 'Refunded {amount}.',
   'order.confirmed.refundedPartial': 'Refunded {amount} — {remaining} still paid.',

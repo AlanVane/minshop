@@ -17,7 +17,15 @@ export const GET: APIRoute = async ({ url, locals }) => {
   const success = url.searchParams.get('success');
   const ref = url.searchParams.get('ref');
   const idParam = url.searchParams.get('id');
-  if (!success || new URL(success).origin !== url.origin) {
+  // A malformed `success` is a bad request, not a server fault: new URL('')
+  // throws, and an unguarded parse turned that into a 500.
+  let returnUrl: URL;
+  try {
+    returnUrl = new URL(success ?? '');
+  } catch {
+    return new Response(t('checkout.error.sumupInvalidReturn'), { status: 400 });
+  }
+  if (!success || returnUrl.origin !== url.origin) {
     return new Response(t('checkout.error.sumupInvalidReturn'), { status: 400 });
   }
 
@@ -43,7 +51,7 @@ export const GET: APIRoute = async ({ url, locals }) => {
     if (result.type !== 'sumup.paid' || !result.order) {
       return new Response(t('checkout.error.paymentPending'), { status: 409 });
     }
-    return Response.redirect(success, 303);
+    return Response.redirect(returnUrl, 303);
   } catch (error) {
     console.error('SumUp settle failed:', error);
     return new Response(t('checkout.error.paymentUnconfirmed'), {

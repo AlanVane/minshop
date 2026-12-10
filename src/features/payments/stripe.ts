@@ -1,11 +1,14 @@
 import Stripe from 'stripe';
+import type { D1Database } from '@cloudflare/workers-types';
 import type {
   PaymentProvider,
   CreateCheckoutParams,
   CheckoutResult,
   WebhookResult,
+  RefundSyncInput,
 } from './provider';
-import { STRIPE_CHECKOUT_TTL_SECONDS } from './provider';
+import { STRIPE_CHECKOUT_TTL_SECONDS, RESERVATION_EXPIRY_GRACE_SECONDS } from './provider';
+import { createPendingPayment } from './lightning/pending';
 import { stripeAllowedCountries } from './stripeCountries.ts';
 import { parseCheckoutSnapshot, SNAPSHOT_ISSUE_RAW_MAX, type CheckoutSnapshotItem } from '../orders/checkoutSnapshot.ts';
 import type { SnapshotIssue } from '../orders/db.ts';
@@ -39,11 +42,263 @@ type ShippingDetails = {
 } | null;
 
 /**
+ * Persist the marker the sweep needs to recover a lost Stripe callback.
+ *
+ * Stripe is the only hosted rail whose expiry/failure arrives solely by webhook;
+ * without a pending row an abandoned checkout's inventory hold is invisible to
+ * every cron and stays active forever. `expires_at` adds the same grace the
+ * reservation uses, so the sweep only tries a session once it is due back.
+ */
+export async function recordStripePending(
+  db: D1Database,
+  session: Stripe.Checkout.Session,
+  params: CreateCheckoutParams,
+): Promise<void> {
+  const publicId = params.metadata?.public_id ?? crypto.randomUUID();
+  const amountTotalCents =
+    session.amount_total ??
+    params.lineItems.reduce((sum, line) => sum + line.amountCents * line.quantity, 0) +
+      (params.selectedShipping?.amountCents ?? 0);
+  const currency = session.currency ?? params.lineItems[0]?.currency ?? 'usd';
+  const expiresAt = new Date(
+    (session.expires_at + RESERVATION_EXPIRY_GRACE_SECONDS) * 1000,
+  ).toISOString();
+
+  await createPendingPayment(db, {
+    publicId,
+    paymentHash: session.id,
+    backend: 'stripe',
+    bolt11: null,
+    amountSat: null,
+    amountTotalCents,
+    currency,
+    email: params.customerEmail ?? null,
+    itemsJson: params.orderItemsJson ?? null,
+    shippingCents: 0,
+    reservationId: params.metadata?.reservation_id ?? null,
+    expiresAt,
+  });
+}
+
+/**
+ * The slice of the Stripe SDK the settlement helpers touch. Narrowing it to the
+ * client they use lets the paid/expired/open decision be unit-tested without the
+ * SDK or network.
+ */
+export type StripeCheckoutClient = Pick<Stripe, 'checkout' | 'shippingRates'>;
+
+/**
+ * Build the settled-order result from a paid Stripe Checkout session. Used by
+ * both the webhook path and the lost-callback sweep, so the order shape (line
+ * snapshot, shipping label/mode, tax, discount, address) cannot drift between
+ * them.
+ */
+export async function buildStripePaidResult(
+  stripe: StripeCheckoutClient,
+  session: Stripe.Checkout.Session,
+  type: string,
+): Promise<WebhookResult> {
+  // Recover the line snapshot we stashed at checkout, if present.
+  let items: CheckoutSnapshotItem[] | undefined;
+  let snapshotIssue: SnapshotIssue | null = null;
+  const raw = session.metadata?.items;
+  if (raw) {
+    const parsed = parseCheckoutSnapshot(raw);
+    if (parsed) {
+      items = parsed;
+    } else {
+      snapshotIssue = {
+        source: 'stripe',
+        reference: session.id,
+        raw: raw.slice(0, SNAPSHOT_ISSUE_RAW_MAX),
+      };
+      // Record the order header without line items, but leave a trace so
+      // the missing lines are diagnosable instead of silently vanishing.
+      console.error(
+        JSON.stringify({
+          event: 'checkout_snapshot_parse_failed',
+          source: 'stripe',
+          session: session.id,
+          publicId: session.metadata?.public_id ?? null,
+        }),
+      );
+    }
+  }
+
+  // Shipping: amount charged + collected address (location varies by API
+  // version — try the newer `collected_information` first).
+  // `total_details.amount_shipping` is the reliable field on completed
+  // sessions; `shipping_cost` is often undefined unless expanded.
+  const shippingCents =
+    session.total_details?.amount_shipping ?? session.shipping_cost?.amount_total ?? 0;
+  // WHICH service the customer picked is only knowable after the fact: the
+  // rate is chosen on Stripe's page. `display_name` is the label we sent as
+  // `shipping_rate_data.display_name`, so no duplicate metadata is needed.
+  let shippingLabel: string | null = null;
+  let deliveryMethod: 'pickup' | 'shipping' | 'unknown' | null = null;
+  const rateRef = session.shipping_cost?.shipping_rate;
+  if (typeof rateRef === 'string') {
+    try {
+      const rate = await stripe.shippingRates.retrieve(rateRef);
+      shippingLabel = rate.display_name ?? null;
+      deliveryMethod = classifyRateDelivery(rate.metadata);
+    } catch {
+      // A missing rate must not fail an otherwise valid paid order — but
+      // the MODE cannot be guessed either: the customer may have chosen
+      // pickup. 'unknown' blocks label purchase until reconciled, where
+      // a null would have been coalesced into a delivery order.
+      deliveryMethod = 'unknown';
+    }
+  } else if (rateRef && typeof rateRef === 'object') {
+    shippingLabel = rateRef.display_name ?? null;
+    deliveryMethod = classifyRateDelivery(rateRef.metadata);
+  }
+  const weightRaw = session.metadata?.shipping_weight_grams;
+  const shippingWeightGrams =
+    weightRaw != null && weightRaw !== '' && Number.isSafeInteger(Number(weightRaw))
+      ? Number(weightRaw)
+      : null;
+  // Discount applied via a promotion code (0 when none).
+  const discountCents = session.total_details?.amount_discount ?? 0;
+  // Sales tax / VAT computed by Stripe Tax (0 when off/none).
+  const taxCents = session.total_details?.amount_tax ?? 0;
+  const sd: ShippingDetails =
+    (
+      session as unknown as {
+        collected_information?: { shipping_details?: ShippingDetails };
+      }
+    ).collected_information?.shipping_details ??
+    (session as unknown as { shipping_details?: ShippingDetails }).shipping_details ??
+    null;
+  const a = sd?.address;
+  const shippingAddress = a
+    ? {
+        name: sd?.name ?? null,
+        line1: a.line1 ?? null,
+        line2: a.line2 ?? null,
+        city: a.city ?? null,
+        state: a.state ?? null,
+        postal: a.postal_code ?? null,
+        country: a.country ?? null,
+      }
+    : null;
+
+  const paymentIntentId =
+    typeof session.payment_intent === 'string'
+      ? session.payment_intent
+      : (session.payment_intent?.id ?? null);
+
+  return {
+    type,
+    settlePendingPaymentId: session.id,
+    order: {
+      providerSessionId: session.id,
+      providerPaymentId: paymentIntentId,
+      publicId: session.metadata?.public_id ?? undefined,
+      reservationId: session.metadata?.reservation_id ?? undefined,
+      email: session.customer_details?.email ?? null,
+      amountTotalCents: session.amount_total ?? 0,
+      shippingCents,
+      shippingLabel,
+      shippingWeightGrams,
+      deliveryMethod,
+      discountCents,
+      taxCents,
+      shippingAddress,
+      currency: session.currency ?? 'usd',
+      items,
+      snapshotIssue,
+    },
+  };
+}
+
+/**
+ * Apply the settlement decision to a Stripe Checkout session. The API is
+ * authority: a paid session is only settled from Stripe's own answer, and an
+ * expired one releases. Anything still open returns null so the row waits.
+ */
+export async function inspectStripeSession(
+  client: StripeCheckoutClient,
+  sessionId: string,
+  pending: { reservation_id: string | null; public_id: string },
+): Promise<WebhookResult | null> {
+  const session = await client.checkout.sessions.retrieve(sessionId);
+  if (
+    session.payment_status === 'paid' ||
+    session.payment_status === 'no_payment_required'
+  ) {
+    return buildStripePaidResult(client, session, 'stripe.paid');
+  }
+  if (session.status === 'expired') {
+    return {
+      type: 'checkout.session.expired',
+      releaseReservationId: pending.reservation_id ?? pending.public_id,
+    };
+  }
+  return null;
+}
+
+/** Fetch the session through the real SDK and delegate to inspectStripeSession. */
+export async function settleStripeSession(
+  secretKey: string,
+  sessionId: string,
+  pending: { reservation_id: string | null; public_id: string },
+): Promise<WebhookResult | null> {
+  const stripe = new Stripe(secretKey, {
+    httpClient: Stripe.createFetchHttpClient(),
+  });
+  return inspectStripeSession(stripe, sessionId, pending);
+}
+
+/**
+ * Map a Charge's own refund state onto the port's sync payload.
+ *
+ * Pure and exported so the mapping is unit-testable without the SDK or network.
+ * `allowDecrease` is carried only for refund-STATE events: `charge.refunded`
+ * fires when a refund is created and its total never goes down legitimately,
+ * while `charge.refund.updated` / `refund.failed` report a refund that failed
+ * or was cancelled — the one case where the provider's cumulative total DOES
+ * decrease and must be followed.
+ *
+ * Returns null when the charge names no PaymentIntent: there is then no order
+ * to correlate, so the caller answers the event without a sync.
+ */
+export function stripeRefundSync(
+  eventId: string,
+  charge: Stripe.Charge,
+  allowDecrease: boolean,
+): RefundSyncInput | null {
+  const pi =
+    typeof charge.payment_intent === 'string'
+      ? charge.payment_intent
+      : (charge.payment_intent?.id ?? null);
+  if (!pi) return null;
+  return {
+    eventId,
+    providerPaymentId: pi,
+    providerChargeId: charge.id,
+    cumulativeRefundedCents: charge.amount_refunded ?? 0,
+    currency: charge.currency ?? null,
+    ...(allowDecrease && { allowDecrease: true }),
+  };
+}
+
+/**
+ * Idempotency key for a refund. Stripe rejects a replay with the same key
+ * instead of refunding twice, so a retried request after a timeout returns the
+ * refund that already exists rather than taking the money again.
+ */
+export function stripeRefundIdempotencyKey(sessionId: string): string {
+  return `refund-${sessionId}`;
+}
+
+/**
  * Stripe adapter for the PaymentProvider port. createFetchHttpClient() is
  * required on Workers (no Node HTTP), and webhook verification must use the
  * async (WebCrypto) path.
  */
 export function createStripeProvider(
+  db: D1Database,
   secretKey: string,
   webhookSecret: string,
 ): PaymentProvider {
@@ -112,6 +367,10 @@ export function createStripeProvider(
       if (!session.url) {
         throw new Error('Stripe did not return a checkout URL');
       }
+      // Marker for the sweep: a lost expiry/failure webhook must not strand the
+      // reservation. A failed write throws out of createCheckout, whose caller
+      // releases the hold.
+      await recordStripePending(db, session, params);
       return { url: session.url };
     },
 
@@ -156,145 +415,52 @@ export function createStripeProvider(
           };
         }
 
-        // Recover the line snapshot we stashed at checkout, if present.
-        let items: CheckoutSnapshotItem[] | undefined;
-        let snapshotIssue: SnapshotIssue | null = null;
-        const raw = session.metadata?.items;
-        if (raw) {
-          const parsed = parseCheckoutSnapshot(raw);
-          if (parsed) {
-            items = parsed;
-          } else {
-            snapshotIssue = {
-              source: 'stripe',
-              reference: session.id,
-              raw: raw.slice(0, SNAPSHOT_ISSUE_RAW_MAX),
-            };
-            // Record the order header without line items, but leave a trace so
-            // the missing lines are diagnosable instead of silently vanishing.
-            console.error(
-              JSON.stringify({
-                event: 'checkout_snapshot_parse_failed',
-                source: 'stripe',
-                session: session.id,
-                publicId: session.metadata?.public_id ?? null,
-              }),
-            );
-          }
-        }
-
-        // Shipping: amount charged + collected address (location varies by API
-        // version — try the newer `collected_information` first).
-        // `total_details.amount_shipping` is the reliable field on completed
-        // sessions; `shipping_cost` is often undefined unless expanded.
-        const shippingCents =
-          session.total_details?.amount_shipping ?? session.shipping_cost?.amount_total ?? 0;
-        // WHICH service the customer picked is only knowable after the fact: the
-        // rate is chosen on Stripe's page. `display_name` is the label we sent as
-        // `shipping_rate_data.display_name`, so no duplicate metadata is needed.
-        let shippingLabel: string | null = null;
-        let deliveryMethod: 'pickup' | 'shipping' | 'unknown' | null = null;
-        const rateRef = session.shipping_cost?.shipping_rate;
-        if (typeof rateRef === 'string') {
-          try {
-            const rate = await stripe.shippingRates.retrieve(rateRef);
-            shippingLabel = rate.display_name ?? null;
-            deliveryMethod = classifyRateDelivery(rate.metadata);
-          } catch {
-            // A missing rate must not fail an otherwise valid paid order — but
-            // the MODE cannot be guessed either: the customer may have chosen
-            // pickup. 'unknown' blocks label purchase until reconciled, where
-            // a null would have been coalesced into a delivery order.
-            deliveryMethod = 'unknown';
-          }
-        } else if (rateRef && typeof rateRef === 'object') {
-          shippingLabel = rateRef.display_name ?? null;
-          deliveryMethod = classifyRateDelivery(rateRef.metadata);
-        }
-        const weightRaw = session.metadata?.shipping_weight_grams;
-        const shippingWeightGrams =
-          weightRaw != null && weightRaw !== '' && Number.isSafeInteger(Number(weightRaw))
-            ? Number(weightRaw)
-            : null;
-        // Discount applied via a promotion code (0 when none).
-        const discountCents = session.total_details?.amount_discount ?? 0;
-        // Sales tax / VAT computed by Stripe Tax (0 when off/none).
-        const taxCents = session.total_details?.amount_tax ?? 0;
-        const sd: ShippingDetails =
-          (
-            session as unknown as {
-              collected_information?: { shipping_details?: ShippingDetails };
-            }
-          ).collected_information?.shipping_details ??
-          (session as unknown as { shipping_details?: ShippingDetails }).shipping_details ??
-          null;
-        const a = sd?.address;
-        const shippingAddress = a
-          ? {
-              name: sd?.name ?? null,
-              line1: a.line1 ?? null,
-              line2: a.line2 ?? null,
-              city: a.city ?? null,
-              state: a.state ?? null,
-              postal: a.postal_code ?? null,
-              country: a.country ?? null,
-            }
-          : null;
-
-        const paymentIntentId =
-          typeof session.payment_intent === 'string'
-            ? session.payment_intent
-            : (session.payment_intent?.id ?? null);
-
-        return {
-          type: event.type,
-          order: {
-            providerSessionId: session.id,
-            providerPaymentId: paymentIntentId,
-            publicId: session.metadata?.public_id ?? undefined,
-            reservationId: session.metadata?.reservation_id ?? undefined,
-            email: session.customer_details?.email ?? null,
-            amountTotalCents: session.amount_total ?? 0,
-            shippingCents,
-            shippingLabel,
-            shippingWeightGrams,
-            deliveryMethod,
-            discountCents,
-            taxCents,
-            shippingAddress,
-            currency: session.currency ?? 'usd',
-            items,
-            snapshotIssue,
-          },
-        };
+        return buildStripePaidResult(stripe, session, event.type);
       }
+      // A refund's STATE changed. `charge.refunded` is emitted when the refund
+      // is CREATED, before it is guaranteed to stick; `refund.failed` (and the
+      // matching charge.refund.updated) means it did not, and Stripe then
+      // reports a SMALLER `amount_refunded`. The event object is the Refund,
+      // which does not carry the charge's running total, so re-read the charge
+      // and let the sync correct the order downward.
+      if (
+        event.type === 'charge.refund.updated' ||
+        event.type === 'refund.failed'
+      ) {
+        const refund = event.data.object;
+        const chargeId =
+          typeof refund.charge === 'string'
+            ? refund.charge
+            : (refund.charge?.id ?? null);
+        if (!chargeId) return { type: event.type };
+        const charge = await stripe.charges.retrieve(chargeId);
+        // The Refund names the PaymentIntent too; the Charge's is preferred
+        // because it is the authoritative one for this charge.
+        const correlated = charge.payment_intent
+          ? charge
+          : { ...charge, payment_intent: refund.payment_intent };
+        const refundSync = stripeRefundSync(event.id, correlated, true);
+        return refundSync
+          ? { type: event.type, refundSync }
+          : { type: event.type };
+      }
+
       // A refund made anywhere — Stripe Dashboard, the API, or minshop's own
       // button. `amount_refunded` is the charge's CUMULATIVE refunded total, so
       // it is reported as-is and reconciled absolutely: a replayed or
       // out-of-order event then changes nothing, and minshop's own refund plus
-      // the webhook it triggers count once between them.
+      // the webhook it triggers count once between them. Monotonic on purpose:
+      // a lower total on THIS event is an out-of-order replay, not a decrease.
       //
       // Scope: Stripe Checkout with ordinary automatic capture produces at most
       // one successful charge per PaymentIntent, so this charge's total is the
       // payment's total. If minshop ever supports multi-capture flows, this must
       // become a sum over stripe.refunds.list({ payment_intent }) instead.
       if (event.type === 'charge.refunded') {
-        const charge = event.data.object;
-        const pi =
-          typeof charge.payment_intent === 'string'
-            ? charge.payment_intent
-            : (charge.payment_intent?.id ?? null);
-        if (!pi) return { type: event.type };
-        return {
-          type: event.type,
-          refundSync: {
-            eventId: event.id,
-            providerPaymentId: pi,
-            providerChargeId: charge.id,
-            cumulativeRefundedCents: charge.amount_refunded ?? 0,
-            currency: charge.currency ?? null,
-          },
-        };
+        const refundSync = stripeRefundSync(event.id, event.data.object, false);
+        return refundSync
+          ? { type: event.type, refundSync }
+          : { type: event.type };
       }
 
       return { type: event.type };
@@ -309,7 +475,10 @@ export function createStripeProvider(
       if (!pi) {
         throw new Error('No payment intent found for this session');
       }
-      await stripe.refunds.create({ payment_intent: pi });
+      await stripe.refunds.create(
+        { payment_intent: pi },
+        { idempotencyKey: stripeRefundIdempotencyKey(sessionId) },
+      );
     },
 
     // Orders settled before minshop stored the PaymentIntent have only a

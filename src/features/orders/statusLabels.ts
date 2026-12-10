@@ -17,9 +17,15 @@ export function orderStatusLabel(status: string, i18n: I18n = enI18n): string {
   return key ? i18n.t(key) : status;
 }
 
-/** 'fulfilled' or anything else (= unfulfilled), matching how the list reads it. */
-export function fulfillmentLabel(status: string, i18n: I18n = enI18n): string {
-  return i18n.t(
-    status === 'fulfilled' ? 'adminOrders.fulfillment.fulfilled' : 'adminOrders.fulfillment.unfulfilled',
-  );
+const SNAPSHOT_SOURCE_LABELS: Record<string, MessageKey> = {
+  stripe: 'adminOrders.snapshotSource.stripe',
+  pending_payment: 'adminOrders.snapshotSource.pendingPayment',
+};
+
+/** Where an unreadable checkout snapshot came from; unknown codes show as-is. */
+export function snapshotSourceLabel(source: string, i18n: I18n = enI18n): string {
+  const key = Object.hasOwn(SNAPSHOT_SOURCE_LABELS, source)
+    ? SNAPSHOT_SOURCE_LABELS[source]
+    : undefined;
+  return key ? i18n.t(key) : source;
 }

@@ -20,6 +20,20 @@ describe('isForbiddenFormOrigin', () => {
     expect(isForbiddenFormOrigin(request('POST', URL.origin), URL)).toBe(false);
   });
 
+  it('allows provider webhooks without an Origin; signature is the gate', () => {
+    const webhook = new globalThis.URL('https://shop.example/api/webhook/opennode');
+    expect(isForbiddenFormOrigin(request('POST'), webhook)).toBe(false);
+    expect(isForbiddenFormOrigin(request('POST', 'https://other.example'), webhook)).toBe(false);
+
+    const bare = new globalThis.URL('https://shop.example/api/webhook');
+    expect(isForbiddenFormOrigin(request('POST'), bare)).toBe(false);
+  });
+
+  it('does not treat a webhook-lookalike path as exempt', () => {
+    const lookalike = new globalThis.URL('https://shop.example/api/webhooks');
+    expect(isForbiddenFormOrigin(request('POST'), lookalike)).toBe(true);
+  });
+
   it('allows an originless or cross-origin form only for a capability pay token', () => {
     expect(isForbiddenFormOrigin(request('POST'), URL)).toBe(false);
     expect(isForbiddenFormOrigin(request('POST', 'https://other.example'), URL)).toBe(false);

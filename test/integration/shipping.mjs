@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { Miniflare } from 'miniflare';
+import { createMiniflare } from '../helpers/miniflare.ts';
 import {
   SHIPPING_CONFIG_KEY,
   SHIPPING_SCHEMA_VERSION,
@@ -23,7 +23,22 @@ import {
   recordPurchased,
   recordQuote,
 } from '../../src/features/shipping/labelStore.ts';
-import { fulfillOrder } from '../../src/features/orders/db.ts';
+import { fulfillOrder, listOrders } from '../../src/features/orders/db.ts';
+import {
+  cancelShipment,
+  createShipment,
+  ensureSingleShipment,
+  listRemainingOrderItems,
+  listShipments,
+  orderLabelEligibility,
+  shipShipment,
+  unshShipment,
+} from '../../src/features/shipments/db.ts';
+import {
+  claimPurchaseForShipment,
+  recordPurchasedForShipment,
+  recordQuoteForShipment,
+} from '../../src/features/shipping/labelStore.ts';
 
 // Merchant-managed shipping against a real D1. The properties here are the ones a
 // mocked database cannot show: that the revision guard actually serializes two
@@ -34,12 +49,7 @@ import { fulfillOrder } from '../../src/features/orders/db.ts';
 // Schema is hand-rolled to the production shape, matching test-menus.mjs.
 // test/integration/d1-integration.sh remains the sole full-migration gate.
 
-const mf = new Miniflare({
-  modules: true,
-  script: 'export default { fetch() { return new Response("ok") } }',
-  compatibilityDate: '2026-07-20',
-  d1Databases: ['DB'],
-});
+const mf = createMiniflare();
 
 let failures = 0;
 const check = async (name, fn) => {
@@ -70,8 +80,29 @@ const SCHEMA = `
                        fulfillment_status TEXT NOT NULL DEFAULT 'unfulfilled',
                        tracking_carrier TEXT, tracking_number TEXT,
                        fulfilled_at TEXT, label_url TEXT, delivery_method TEXT);
-  CREATE TABLE shipping_labels (order_id INTEGER PRIMARY KEY,
-                                status TEXT NOT NULL, shipment_id TEXT NOT NULL,
+  CREATE TABLE order_items (id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            order_id INTEGER NOT NULL,
+                            product_id INTEGER, variant_id INTEGER,
+                            name TEXT NOT NULL,
+                            price_cents INTEGER NOT NULL DEFAULT 0,
+                            quantity INTEGER NOT NULL,
+                            public_id TEXT, file_key TEXT,
+                            requires_shipping INTEGER NOT NULL DEFAULT 1);
+  CREATE TABLE shipments (id INTEGER PRIMARY KEY AUTOINCREMENT,
+                          public_id TEXT NOT NULL UNIQUE,
+                          order_id INTEGER NOT NULL,
+                          status TEXT NOT NULL DEFAULT 'pending',
+                          carrier TEXT, tracking_number TEXT, label_url TEXT,
+                          shipped_at TEXT,
+                          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                          updated_at TEXT NOT NULL DEFAULT (datetime('now')));
+  CREATE TABLE shipment_items (shipment_id INTEGER NOT NULL,
+                               order_item_id INTEGER NOT NULL,
+                               quantity INTEGER NOT NULL,
+                               PRIMARY KEY (shipment_id, order_item_id));
+  CREATE TABLE shipping_labels (shipment_id INTEGER PRIMARY KEY,
+                                status TEXT NOT NULL,
+                                provider_shipment_id TEXT NOT NULL,
                                 rate_id TEXT, transaction_id TEXT, provider TEXT,
                                 service TEXT, amount_cents INTEGER,
                                 tracking_number TEXT, label_url TEXT, error TEXT,
@@ -80,13 +111,13 @@ const SCHEMA = `
                                 updated_at TEXT NOT NULL DEFAULT (datetime('now')));
   CREATE TABLE shipping_label_attempts (
                                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                                order_id INTEGER NOT NULL,
+                                shipment_id INTEGER NOT NULL,
                                 claim_token TEXT NOT NULL UNIQUE,
                                 outcome TEXT NOT NULL,
-                                shipment_id TEXT NOT NULL, rate_id TEXT,
-                                transaction_id TEXT, provider TEXT, service TEXT,
-                                amount_cents INTEGER, tracking_number TEXT,
-                                label_url TEXT, error TEXT,
+                                provider_shipment_id TEXT NOT NULL,
+                                rate_id TEXT, transaction_id TEXT, provider TEXT,
+                                service TEXT, amount_cents INTEGER,
+                                tracking_number TEXT, label_url TEXT, error TEXT,
                                 created_at TEXT NOT NULL,
                                 settled_at TEXT NOT NULL DEFAULT (datetime('now')));
   CREATE TABLE order_notifications (order_id INTEGER NOT NULL, kind TEXT NOT NULL,
@@ -113,6 +144,9 @@ async function freshDb() {
   await db.exec('DROP TABLE IF EXISTS product_variants');
   await db.exec('DROP TABLE IF EXISTS shipping_label_attempts');
   await db.exec('DROP TABLE IF EXISTS shipping_labels');
+  await db.exec('DROP TABLE IF EXISTS shipment_items');
+  await db.exec('DROP TABLE IF EXISTS shipments');
+  await db.exec('DROP TABLE IF EXISTS order_items');
   await db.exec('DROP TABLE IF EXISTS orders');
   await db.exec('DROP TABLE IF EXISTS order_notifications');
   for (const stmt of SCHEMA.split(';').map((s) => s.trim()).filter(Boolean)) {
@@ -257,6 +291,13 @@ const addOrder = async (db, id, over = {}) => {
     )
     .bind(id, `ord_label_${id}`, over.status ?? 'paid', over.fulfillment ?? 'unfulfilled', 'delivery' in over ? over.delivery : 'shipping')
     .run();
+  await db
+    .prepare(
+      `INSERT INTO order_items (order_id, name, price_cents, quantity, requires_shipping)
+       VALUES (?, ?, 0, 1, 1)`,
+    )
+    .bind(id, `Item ${id}`)
+    .run();
 };
 
 await check('quoting requires a paid, unfulfilled delivery order', async () => {
@@ -287,7 +328,7 @@ await check('a foreign shipment id can never be bought from', async () => {
   await recordQuote(db, 2, 'shp_other');
   // The claim returns the ORDER'S OWN shipment — whatever the form said.
   const claim = await claimPurchase(db, 1, 'rate_x');
-  assert.equal(claim.shipmentId, 'shp_mine');
+  assert.equal(claim.providerQuoteId, 'shp_mine');
   assert.ok(claim.claimToken, 'every claim carries its own token');
 });
 
@@ -313,7 +354,7 @@ await check('a submitted claim can never be discarded or replaced — at any age
   // reopening locally is how two real charges happen. Only provider
   // reconciliation (→ purchased or failed) settles it.
   await db
-    .prepare(`UPDATE shipping_labels SET updated_at = datetime('now', '-' || ? || ' seconds') WHERE order_id = 1`)
+    .prepare(`UPDATE shipping_labels SET updated_at = datetime('now', '-' || ? || ' seconds') WHERE shipment_id = (SELECT id FROM shipments WHERE order_id = 1)`)
     .bind(PURCHASE_LEASE_SECONDS * 10)
     .run();
   assert.equal(await discardLabelAttempt(db, 1), false, 'stale claim still must not discard');
@@ -359,7 +400,7 @@ await check('a forced fulfillment mid-purchase surfaces as a reconciliation stat
   assert.equal(result.orderFulfilled, false, 'zero-row order update is reported, not swallowed');
   // The shipped email must NOT go out carrying the manual tracking number.
   const note = await db
-    .prepare(`SELECT 1 FROM order_notifications WHERE order_id = 1 AND kind = 'order-shipped'`)
+    .prepare(`SELECT 1 FROM order_notifications WHERE order_id = 1 AND kind LIKE 'order-shipped:%'`)
     .first();
   assert.equal(note, null, 'no shipped email for a tracking number that did not land');
 });
@@ -373,7 +414,7 @@ await check('a late completion of a stale submitted claim records durably', asyn
   // provider call finally lands, the success is recorded like any other — the
   // paid label ends up durable in D1, not stranded in a redirect message.
   await db
-    .prepare(`UPDATE shipping_labels SET updated_at = datetime('now', '-' || ? || ' seconds') WHERE order_id = 1`)
+    .prepare(`UPDATE shipping_labels SET updated_at = datetime('now', '-' || ? || ' seconds') WHERE shipment_id = (SELECT id FROM shipments WHERE order_id = 1)`)
     .bind(PURCHASE_LEASE_SECONDS * 10)
     .run();
   const late = await recordPurchased(db, 1, attemptA.claimToken, {
@@ -449,7 +490,7 @@ await check('a refund during the provider call blocks fulfillment and the email'
   assert.equal(order.fulfillment_status, 'unfulfilled');
   assert.equal(order.tracking_number, null);
   const note = await db
-    .prepare(`SELECT 1 FROM order_notifications WHERE order_id = 1 AND kind = 'order-shipped'`)
+    .prepare(`SELECT 1 FROM order_notifications WHERE order_id = 1 AND kind LIKE 'order-shipped:%'`)
     .first();
   assert.equal(note, null, 'no shipped email for a refunded order');
   const row = await getLabelRecord(db, 1);
@@ -527,6 +568,39 @@ await check('a refunded-at-Shippo attempt reopens only after recording the audit
   );
 });
 
+await check('a purchased label refunded at the provider can be marked locally', async () => {
+  const db = await freshDb();
+  await addOrder(db, 1);
+  await recordQuote(db, 1, 'shp_a');
+  const claim = await claimPurchase(db, 1, 'rate_1');
+  const purchased = await recordPurchased(db, 1, claim.claimToken, {
+    transactionId: 'txn_purchased_refund',
+    provider: 'USPS',
+    service: 'Priority',
+    amountCents: 700,
+    trackingNumber: '9400PURCHASED',
+    labelUrl: 'https://labels.example/purchased.pdf',
+    carrierCode: 'usps',
+  });
+  assert.equal(purchased.recorded, true);
+  assert.equal((await getLabelRecord(db, 1)).status, 'purchased');
+
+  const audited = await recordRefundedAttempt(db, 1, claim.claimToken, {
+    transactionId: 'txn_purchased_refund',
+    provider: 'USPS',
+    service: 'Priority',
+    amountCents: 700,
+    trackingNumber: '9400PURCHASED',
+    labelUrl: 'https://labels.example/purchased.pdf',
+    carrierCode: 'usps',
+  });
+  assert.equal(audited, true, 'a purchased row can be reconciled as refunded');
+  const row = await getLabelRecord(db, 1);
+  assert.equal(row.status, 'failed');
+  assert.match(row.error, /refunded at the label provider/);
+  assert.equal((await listLabelAttempts(db, 1))[0]?.outcome, 'refunded');
+});
+
 await check('force-discard is the only local exit for a submitted attempt', async () => {
   const db = await freshDb();
   await addOrder(db, 1);
@@ -548,6 +622,45 @@ await check('force-discard is the only local exit for a submitted attempt', asyn
     ['purchased', 'force_discarded'],
     'the replacement cannot erase the risk-bearing override',
   );
+});
+
+await check('a force-discarded claim cannot settle once its replacement is claimed', async () => {
+  const db = await freshDb();
+  await addOrder(db, 1);
+  await recordQuote(db, 1, 'shp_a');
+  const claimA = await claimPurchase(db, 1, 'rate_a');
+  assert.equal(await forceDiscardLabelAttempt(db, 1), true);
+  // The merchant starts over: a new quote and a NEW claim for the same package.
+  assert.equal(await recordQuote(db, 1, 'shp_b'), true);
+  const claimB = await claimPurchase(db, 1, 'rate_b');
+  assert.ok(claimB, 'the replacement claim is live');
+  // A's request was only lost, not cancelled: it completes at the provider now.
+  const late = await recordPurchased(db, 1, claimA.claimToken, {
+    transactionId: 'txn_A_late',
+    provider: 'USPS',
+    service: 'Priority Mail',
+    amountCents: 733,
+    trackingNumber: '9400-A-LATE',
+    labelUrl: 'https://labels.example/a-late.pdf',
+    carrierCode: 'usps',
+  });
+  assert.equal(late.recorded, false, "A's stale claim token is fenced out");
+  assert.equal(late.shipmentShipped, false);
+  assert.equal(late.orderFulfilled, false);
+  const row = await getLabelRecord(db, 1);
+  assert.equal(row.status, 'purchasing', 'B remains the active claim');
+  assert.equal(row.claim_token, claimB.claimToken);
+  assert.equal(row.transaction_id, null, "A's label did not land on B's row");
+  assert.deepEqual(
+    (await listLabelAttempts(db, 1)).map((attempt) => attempt.outcome),
+    ['force_discarded'],
+    "A's late success was neither recorded nor appended to the audit trail",
+  );
+  const order = await db
+    .prepare('SELECT fulfillment_status, tracking_number FROM orders WHERE id = 1')
+    .first();
+  assert.equal(order.fulfillment_status, 'unfulfilled');
+  assert.equal(order.tracking_number, null);
 });
 
 await check('recordPurchased lands label, fulfillment, and the shipped email in one batch', async () => {
@@ -572,12 +685,643 @@ await check('recordPurchased lands label, fulfillment, and the shipped email in 
   assert.equal(order.tracking_number, '9400tracking');
   assert.equal(order.label_url, 'https://labels.example/1.pdf');
   const note = await db
-    .prepare(`SELECT state FROM order_notifications WHERE order_id = 1 AND kind = 'order-shipped'`)
+    .prepare(`SELECT state FROM order_notifications WHERE order_id = 1 AND kind LIKE 'order-shipped:%'`)
     .first();
   assert.ok(note, 'shipped notification queued in the same batch');
   // A purchased row is untouchable: no discard, no requote.
   assert.equal(await discardLabelAttempt(db, 1), false);
   assert.equal(await recordQuote(db, 1, 'shp_new'), false);
+});
+
+// ── Multi-package packing ───────────────────────────────────────────────────
+// A partially fulfilled order is the state the old model could not represent:
+// one package has shipped, another is still on the bench, and that second
+// package must still be able to buy a label.
+
+const addPackageOrder = async (db, id, lines) => {
+  await db
+    .prepare(
+      `INSERT INTO orders (id, public_id, status, fulfillment_status, delivery_method)
+       VALUES (?, ?, 'paid', 'unfulfilled', 'shipping')`,
+    )
+    .bind(id, `ord_pkg_${id}`)
+    .run();
+  for (const [itemId, quantity, requires = 1] of lines) {
+    await db
+      .prepare(
+        `INSERT INTO order_items (id, order_id, name, price_cents, quantity, requires_shipping)
+         VALUES (?, ?, ?, 1000, ?, ?)`,
+      )
+      .bind(itemId, id, `Item ${itemId}`, quantity, requires)
+      .run();
+  }
+};
+
+await check('a pickup order keeps the order-level path and gets no package', async () => {
+  const db = await freshDb();
+  await addOrder(db, 20, { delivery: 'pickup' });
+  assert.equal(await fulfillOrder(db, 20, null, null), true);
+  const order = await db
+    .prepare('SELECT fulfillment_status FROM orders WHERE id = 20')
+    .first();
+  assert.equal(order.fulfillment_status, 'fulfilled');
+  assert.equal((await listShipments(db, 20)).length, 0);
+  assert.equal(
+    (
+      await db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM order_notifications
+            WHERE order_id = 20 AND kind = 'order-shipped'`,
+        )
+        .first()
+    ).n,
+    1,
+    'pickup has no shipment, so it queues the legacy shipped kind',
+  );
+});
+
+await check('a manual shipment fulfillment queues one package email, not two', async () => {
+  const db = await freshDb();
+  await addOrder(db, 21);
+  assert.equal(await fulfillOrder(db, 21, 'usps', 'MANUAL-21'), true);
+  const versioned = await db
+    .prepare(
+      `SELECT COUNT(*) AS n FROM order_notifications
+        WHERE order_id = 21 AND kind LIKE 'order-shipped:%'`,
+    )
+    .first();
+  const legacy = await db
+    .prepare(
+      `SELECT COUNT(*) AS n FROM order_notifications
+        WHERE order_id = 21 AND kind = 'order-shipped'`,
+    )
+    .first();
+  assert.equal(versioned.n, 1);
+  assert.equal(legacy.n, 0, 'the order route must not add a second legacy email');
+});
+
+await check('the order-level facade refuses a multi-package order', async () => {
+  const db = await freshDb();
+  await addPackageOrder(db, 30, [[301, 2, 1]]);
+  const a = await createShipment(db, 30, [{ orderItemId: 301, quantity: 1 }]);
+  const b = await createShipment(db, 30, [{ orderItemId: 301, quantity: 1 }]);
+  assert.ok(a && b);
+  assert.equal(await fulfillOrder(db, 30, 'usps', 'NOPE'), false);
+  const order = await db
+    .prepare(
+      'SELECT fulfillment_status, tracking_number FROM orders WHERE id = 30',
+    )
+    .first();
+  assert.equal(order.fulfillment_status, 'unfulfilled');
+  assert.equal(order.tracking_number, null);
+  const legacy = await db
+    .prepare(
+      `SELECT COUNT(*) AS n FROM order_notifications
+        WHERE order_id = 30 AND kind = 'order-shipped'`,
+    )
+    .first();
+  assert.equal(legacy.n, 0, 'no order-level shipped mail for a multi-package order');
+});
+
+await check('a fulfilled order with a stray pending package cannot quote', async () => {
+  const db = await freshDb();
+  await addPackageOrder(db, 31, [[311, 1, 1]]);
+  await db
+    .prepare("UPDATE orders SET fulfillment_status = 'fulfilled' WHERE id = 31")
+    .run();
+  await db
+    .prepare(
+      "INSERT INTO shipments (public_id, order_id, status) VALUES ('shp_stray12345', 31, 'pending')",
+    )
+    .run();
+  await db
+    .prepare(
+      "INSERT INTO shipment_items (shipment_id, order_item_id, quantity) SELECT id, 311, 1 FROM shipments WHERE public_id = 'shp_stray12345'",
+    )
+    .run();
+  assert.equal(await recordQuote(db, 31, 'prov-stray'), false);
+});
+
+await check('a package splits one line and ignores digital lines', async () => {
+  const db = await freshDb();
+  await addPackageOrder(db, 10, [
+    [101, 5, 1],
+    [102, 1, 0],
+  ]);
+  assert.deepEqual(
+    (await listRemainingOrderItems(db, 10)).map((line) => [
+      line.order_item_id,
+      line.remaining_quantity,
+    ]),
+    [[101, 5]],
+    'the digital line is never offered to a package',
+  );
+
+  const a = await createShipment(db, 10, [{ orderItemId: 101, quantity: 2 }]);
+  assert.ok(a);
+  assert.deepEqual(
+    (await listRemainingOrderItems(db, 10)).map((line) => [
+      line.order_item_id,
+      line.remaining_quantity,
+    ]),
+    [[101, 3]],
+  );
+  assert.equal(
+    await createShipment(db, 10, [{ orderItemId: 101, quantity: 4 }]),
+    null,
+    'cannot pack more than remains',
+  );
+  assert.equal(
+    await createShipment(db, 10, [{ orderItemId: 102, quantity: 1 }]),
+    null,
+    'a digital line cannot be packed',
+  );
+
+  assert.equal(await shipShipment(db, a.id, 10, 'usps', 'PKG-A'), true);
+  let order = await db
+    .prepare('SELECT fulfillment_status, tracking_number FROM orders WHERE id = 10')
+    .first();
+  assert.equal(order.fulfillment_status, 'partially_fulfilled');
+  assert.equal(order.tracking_number, 'PKG-A', 'projection shows the first package');
+
+  const b = await createShipment(db, 10, [{ orderItemId: 101, quantity: 3 }]);
+  assert.ok(b);
+  assert.equal(await shipShipment(db, b.id, 10, 'usps', 'PKG-B'), true);
+  order = await db
+    .prepare('SELECT fulfillment_status FROM orders WHERE id = 10')
+    .first();
+  assert.equal(order.fulfillment_status, 'fulfilled');
+  const notes = await db
+    .prepare(
+      `SELECT kind FROM order_notifications
+        WHERE order_id = 10 AND kind LIKE 'order-shipped:%' ORDER BY kind`,
+    )
+    .all();
+  assert.equal(notes.results.length, 2, 'one shipped row per package');
+  assert.equal((await listShipments(db, 10)).length, 2);
+});
+
+await check('a zero-item package still fulfills an order with no physical units', async () => {
+  const db = await freshDb();
+  await addPackageOrder(db, 38, [[381, 1, 0]]);
+  // createShipment only builds packages for physical lines; the backfill shapes
+  // in shipment-backfill.mjs skip it, so seed the package directly and exercise
+  // the real dispatch + projection path.
+  assert.equal(
+    await createShipment(db, 38, [{ orderItemId: 381, quantity: 1 }]),
+    null,
+    'a digital line cannot be packed',
+  );
+  await db
+    .prepare(
+      "INSERT INTO shipments (public_id, order_id, status) VALUES ('shp_empty381', 38, 'pending')",
+    )
+    .run();
+  const shipment = await db
+    .prepare("SELECT id FROM shipments WHERE public_id = 'shp_empty381'")
+    .first();
+  const items = await db
+    .prepare('SELECT COUNT(*) AS n FROM shipment_items WHERE shipment_id = ?')
+    .bind(shipment.id)
+    .first();
+  assert.equal(items.n, 0);
+
+  assert.equal(await shipShipment(db, shipment.id, 38, 'usps', 'EMPTY-38'), true);
+  const order = await db
+    .prepare(
+      'SELECT fulfillment_status, tracking_number FROM orders WHERE id = 38',
+    )
+    .first();
+  assert.equal(order.fulfillment_status, 'fulfilled');
+  assert.equal(order.tracking_number, 'EMPTY-38');
+});
+
+await check('a package cannot take another order line', async () => {
+  const db = await freshDb();
+  await addPackageOrder(db, 10, [[101, 1, 1]]);
+  await addPackageOrder(db, 11, [[111, 1, 1]]);
+  assert.equal(
+    await createShipment(db, 10, [{ orderItemId: 111, quantity: 1 }]),
+    null,
+  );
+});
+
+await check('two concurrent packs cannot oversubscribe one line', async () => {
+  const db = await freshDb();
+  await addPackageOrder(db, 12, [[121, 1, 1]]);
+  const [a, b] = await Promise.all([
+    createShipment(db, 12, [{ orderItemId: 121, quantity: 1 }]),
+    createShipment(db, 12, [{ orderItemId: 121, quantity: 1 }]),
+  ]);
+  assert.equal([a, b].filter(Boolean).length, 1, 'exactly one pack wins');
+  assert.equal((await listShipments(db, 12)).length, 1, 'the loser leaves no shipment');
+  assert.equal((await listRemainingOrderItems(db, 12)).length, 0);
+});
+
+await check('cancelling a pending package releases its units for repacking', async () => {
+  const db = await freshDb();
+  await addPackageOrder(db, 33, [[331, 2, 1]]);
+  const a = await createShipment(db, 33, [{ orderItemId: 331, quantity: 1 }]);
+  assert.ok(a);
+  assert.equal(await cancelShipment(db, a.id, 33), 'cancelled');
+  assert.deepEqual(
+    (await listRemainingOrderItems(db, 33)).map((line) => [
+      line.order_item_id,
+      line.remaining_quantity,
+    ]),
+    [[331, 2]],
+    'cancelled units return to the unpacked pool',
+  );
+  const b = await createShipment(db, 33, [{ orderItemId: 331, quantity: 2 }]);
+  assert.ok(b, 'cancelled units can be packed again');
+  const shipments = await listShipments(db, 33);
+  assert.equal(shipments.find((s) => s.id === a.id)?.status, 'cancelled');
+  assert.equal(shipments.find((s) => s.id === b.id)?.status, 'pending');
+});
+
+await check('cancelling a quoted package discards the quote', async () => {
+  const db = await freshDb();
+  await addOrder(db, 37);
+  assert.equal(await recordQuote(db, 37, 'prov-37'), true);
+  const [shipment] = await listShipments(db, 37);
+  assert.ok(shipment);
+  assert.equal(await cancelShipment(db, shipment.id, 37), 'cancelled');
+  const label = await db
+    .prepare(
+      'SELECT COUNT(*) AS n FROM shipping_labels WHERE shipment_id = ?',
+    )
+    .bind(shipment.id)
+    .first();
+  assert.equal(label.n, 0, 'a quote carries no money and goes with the package');
+});
+
+await check('a pending package with a purchased label cannot be cancelled', async () => {
+  const db = await freshDb();
+  await addPackageOrder(db, 34, [[341, 1, 1]]);
+  const a = await createShipment(db, 34, [{ orderItemId: 341, quantity: 1 }]);
+  await db
+    .prepare(
+      `INSERT INTO shipping_labels (shipment_id, status, provider_shipment_id)
+       VALUES (?, 'purchased', 'prov-34')`,
+    )
+    .bind(a.id)
+    .run();
+  assert.equal(await cancelShipment(db, a.id, 34), 'label_attached');
+  const shipment = await db
+    .prepare('SELECT status FROM shipments WHERE id = ?')
+    .bind(a.id)
+    .first();
+  assert.equal(shipment.status, 'pending');
+});
+
+await check('a shipped package cannot be cancelled', async () => {
+  const db = await freshDb();
+  await addPackageOrder(db, 35, [[351, 1, 1]]);
+  const a = await createShipment(db, 35, [{ orderItemId: 351, quantity: 1 }]);
+  assert.equal(await shipShipment(db, a.id, 35, 'usps', 'SHIP-35'), true);
+  assert.equal(await cancelShipment(db, a.id, 35), 'not_pending');
+});
+
+await check('an unship then reship revives a skipped shipped notice', async () => {
+  const db = await freshDb();
+  await addPackageOrder(db, 46, [[461, 1, 1]]);
+  const a = await createShipment(db, 46, [{ orderItemId: 461, quantity: 1 }]);
+  assert.equal(await shipShipment(db, a.id, 46, 'usps', 'RESHIP-46-A'), true);
+  const kind = `order-shipped:${a.public_id}`;
+  const row = () =>
+    db
+      .prepare(
+        'SELECT state, attempts, lease_expires_at, sent_at FROM order_notifications WHERE order_id = 46 AND kind = ?',
+      )
+      .bind(kind)
+      .first();
+  assert.equal((await row()).state, 'pending');
+
+  // The deliverer is the only writer of 'skipped': it gives up when the
+  // package is no longer shipped mid-queue (a merchant unship) or email is off.
+  // Simulate that terminal-for-this-attempt state, with a stale lease and
+  // retry count, then let the real unship → reship path run.
+  await db
+    .prepare(
+      `UPDATE order_notifications
+          SET state = 'skipped', attempts = 3,
+              lease_expires_at = datetime('now', '+5 minutes')
+        WHERE order_id = 46 AND kind = ?`,
+    )
+    .bind(kind)
+    .run();
+  assert.equal(await unshShipment(db, a.id, 46), true);
+  assert.equal(await shipShipment(db, a.id, 46, 'usps', 'RESHIP-46-B'), true);
+  const revived = await row();
+  assert.equal(revived.state, 'pending', 'reship must revive the skipped row');
+  assert.equal(revived.attempts, 0, 'revival restarts the retry budget');
+  assert.equal(revived.lease_expires_at, null);
+  assert.equal(revived.sent_at, null);
+
+  // A sent row IS revived on an explicit reship: the customer needs the new
+  // tracking. A 'dead' row was parked after retries and stays dead.
+  assert.equal(await unshShipment(db, a.id, 46), true);
+  await db
+    .prepare(
+      "UPDATE order_notifications SET state = 'sent', sent_at = datetime('now') WHERE order_id = 46 AND kind = ?",
+    )
+    .bind(kind)
+    .run();
+  assert.equal(await shipShipment(db, a.id, 46, 'usps', 'RESHIP-46-C'), true);
+  const resent = await row();
+  assert.equal(resent.state, 'pending');
+  assert.equal(resent.attempts, 0);
+  assert.equal(resent.sent_at, null);
+
+  assert.equal(await unshShipment(db, a.id, 46), true);
+  await db
+    .prepare(
+      "UPDATE order_notifications SET state = 'dead', last_error = 'exhausted' WHERE order_id = 46 AND kind = ?",
+    )
+    .bind(kind)
+    .run();
+  assert.equal(await shipShipment(db, a.id, 46, 'usps', 'RESHIP-46-D'), true);
+  assert.equal((await row()).state, 'dead');
+});
+
+await check('a re-settled label purchase revives a skipped shipped notice', async () => {
+  const db = await freshDb();
+  await addPackageOrder(db, 47, [[471, 1, 1]]);
+  const a = await createShipment(db, 47, [{ orderItemId: 471, quantity: 1 }]);
+  assert.equal(await recordQuoteForShipment(db, a.id, 'prov-47'), true);
+  const claim = await claimPurchaseForShipment(db, a.id, 'rate-47');
+  const purchased = {
+    transactionId: 'txn-pkg-47',
+    provider: 'USPS',
+    service: 'Priority',
+    amountCents: 700,
+    trackingNumber: 'LABEL-47',
+    labelUrl: 'https://labels.example/pkg-47.pdf',
+    carrierCode: 'usps',
+  };
+  const first = await recordPurchasedForShipment(
+    db,
+    a.id,
+    47,
+    claim.claimToken,
+    purchased,
+  );
+  assert.equal(first.shipmentShipped, true);
+  const kind = `order-shipped:${a.public_id}`;
+  const row = () =>
+    db
+      .prepare(
+        'SELECT state, attempts FROM order_notifications WHERE order_id = 47 AND kind = ?',
+      )
+      .bind(kind)
+      .first();
+  assert.equal((await row()).state, 'pending');
+
+  // labelStore.recordPurchasedForShipment embeds the SAME queue upsert as
+  // shipShipment (same (order_id, kind) conflict target and state='skipped'
+  // predicate), so settle the same claim a second time after a skip. Resetting
+  // the label row to 'purchasing' is the fixture's stand-in for a provider
+  // retry of an in-flight claim; the notification SQL is what is under test.
+  await db
+    .prepare(
+      "UPDATE order_notifications SET state = 'skipped', attempts = 2 WHERE order_id = 47 AND kind = ?",
+    )
+    .bind(kind)
+    .run();
+  await db
+    .prepare("UPDATE shipping_labels SET status = 'purchasing' WHERE shipment_id = ?")
+    .bind(a.id)
+    .run();
+  await unshShipment(db, a.id, 47);
+  const retry = await recordPurchasedForShipment(
+    db,
+    a.id,
+    47,
+    claim.claimToken,
+    purchased,
+  );
+  assert.equal(retry.shipmentShipped, true);
+  const revived = await row();
+  assert.equal(revived.state, 'pending');
+  assert.equal(revived.attempts, 0);
+});
+
+await check('the facade can ship a replacement after cancelling the only package', async () => {
+  const db = await freshDb();
+  await addPackageOrder(db, 36, [[361, 1, 1]]);
+  const a = await createShipment(db, 36, [{ orderItemId: 361, quantity: 1 }]);
+  assert.ok(a);
+  assert.equal(await cancelShipment(db, a.id, 36), 'cancelled');
+  assert.equal(await fulfillOrder(db, 36, 'usps', 'REPL-36'), true);
+  const shipments = await listShipments(db, 36);
+  assert.equal(shipments.length, 2);
+  assert.ok(shipments.some((s) => s.status === 'cancelled'));
+  assert.ok(
+    shipments.some(
+      (s) => s.status === 'shipped' && s.tracking_number === 'REPL-36',
+    ),
+  );
+  const order = await db
+    .prepare('SELECT fulfillment_status FROM orders WHERE id = 36')
+    .first();
+  assert.equal(order.fulfillment_status, 'fulfilled');
+});
+
+await check('a partially fulfilled order can still label its next package', async () => {
+  const db = await freshDb();
+  await addPackageOrder(db, 13, [[131, 2, 1]]);
+  const a = await createShipment(db, 13, [{ orderItemId: 131, quantity: 1 }]);
+  const b = await createShipment(db, 13, [{ orderItemId: 131, quantity: 1 }]);
+  assert.ok(a && b);
+
+  assert.equal(await recordQuoteForShipment(db, a.id, 'prov-a'), true);
+  const claimA = await claimPurchaseForShipment(db, a.id, 'rate-a');
+  const first = await recordPurchasedForShipment(db, a.id, 13, claimA.claimToken, {
+    transactionId: 'txn-pkg-a',
+    provider: 'USPS',
+    service: 'Priority',
+    amountCents: 700,
+    trackingNumber: 'PKG-LABEL-A',
+    labelUrl: 'https://labels.example/pkg-a.pdf',
+    carrierCode: 'usps',
+  });
+  assert.equal(first.shipmentShipped, true);
+  assert.equal(first.orderFulfilled, false);
+  let order = await db
+    .prepare('SELECT fulfillment_status FROM orders WHERE id = 13')
+    .first();
+  assert.equal(order.fulfillment_status, 'partially_fulfilled');
+
+  // The old ORDER_ELIGIBLE required fulfillment_status='unfulfilled'. This is
+  // the exact regression: a second package on a partial order must label.
+  assert.equal(await recordQuoteForShipment(db, b.id, 'prov-b'), true);
+  const claimB = await claimPurchaseForShipment(db, b.id, 'rate-b');
+  const second = await recordPurchasedForShipment(db, b.id, 13, claimB.claimToken, {
+    transactionId: 'txn-pkg-b',
+    provider: 'UPS',
+    service: 'Ground',
+    amountCents: 650,
+    trackingNumber: 'PKG-LABEL-B',
+    labelUrl: 'https://labels.example/pkg-b.pdf',
+    carrierCode: 'ups',
+  });
+  assert.equal(second.shipmentShipped, true);
+  assert.equal(second.orderFulfilled, true);
+  order = await db
+    .prepare('SELECT fulfillment_status FROM orders WHERE id = 13')
+    .first();
+  assert.equal(order.fulfillment_status, 'fulfilled');
+  const notes = await db
+    .prepare(
+      `SELECT kind FROM order_notifications
+        WHERE order_id = 13 AND kind LIKE 'order-shipped:%' ORDER BY kind`,
+    )
+    .all();
+  assert.equal(notes.results.length, 2);
+});
+
+// ── Order-level label eligibility ───────────────────────────────────────────
+// The order page may only quote/buy one label that declares the whole parcel.
+// A partial package or a second active package must move the merchant to the
+// package pages; cancelled packages are history and must not count.
+
+await check('order label eligibility: no shipment is ok', async () => {
+  const db = await freshDb();
+  await addPackageOrder(db, 40, [[401, 1, 1]]);
+  assert.equal(await orderLabelEligibility(db, 40), 'ok');
+});
+
+await check('order label eligibility: one partial shipment is partially_packed', async () => {
+  const db = await freshDb();
+  await addPackageOrder(db, 41, [[411, 2, 1]]);
+  await createShipment(db, 41, [{ orderItemId: 411, quantity: 1 }]);
+  assert.equal(await orderLabelEligibility(db, 41), 'partially_packed');
+});
+
+await check('order label eligibility: two active shipments is multi_package', async () => {
+  const db = await freshDb();
+  await addPackageOrder(db, 42, [[421, 2, 1]]);
+  await createShipment(db, 42, [{ orderItemId: 421, quantity: 1 }]);
+  await createShipment(db, 42, [{ orderItemId: 421, quantity: 1 }]);
+  assert.equal(await orderLabelEligibility(db, 42), 'multi_package');
+});
+
+await check('order label eligibility: one fully packed shipment is ok', async () => {
+  const db = await freshDb();
+  await addPackageOrder(db, 43, [[431, 1, 1]]);
+  await createShipment(db, 43, [{ orderItemId: 431, quantity: 1 }]);
+  assert.equal(await orderLabelEligibility(db, 43), 'ok');
+});
+
+await check('order label eligibility: a cancelled shipment alone is ok', async () => {
+  const db = await freshDb();
+  await addPackageOrder(db, 44, [[441, 1, 1]]);
+  const a = await createShipment(db, 44, [{ orderItemId: 441, quantity: 1 }]);
+  assert.equal(await cancelShipment(db, a.id, 44), 'cancelled');
+  assert.equal(await orderLabelEligibility(db, 44), 'ok');
+});
+
+await check('order label eligibility: one cancelled plus one complete active is ok', async () => {
+  const db = await freshDb();
+  await addPackageOrder(db, 45, [[451, 1, 1]]);
+  const a = await createShipment(db, 45, [{ orderItemId: 451, quantity: 1 }]);
+  assert.equal(await cancelShipment(db, a.id, 45), 'cancelled');
+  await createShipment(db, 45, [{ orderItemId: 451, quantity: 1 }]);
+  assert.equal(await orderLabelEligibility(db, 45), 'ok');
+});
+
+// ── Paid, shipping-only dispatch and packing ────────────────────────────────
+// A refunded order can still be seen by a stale tab; dispatch and packing must
+// refuse it at the write, not just disappear from the UI. Exactly 'shipping'
+// also keeps pickup and digital orders out of the package model.
+
+await check('a refunded shipping order cannot be shipped, a paid one still can', async () => {
+  const db = await freshDb();
+  await addOrder(db, 50);
+  await recordQuote(db, 50, 'prov-50');
+  const [refundedShipment] = await listShipments(db, 50);
+  assert.ok(refundedShipment);
+  await db.prepare("UPDATE orders SET status = 'refunded' WHERE id = 50").run();
+  assert.equal(
+    await shipShipment(db, refundedShipment.id, 50, 'usps', 'REFUNDED-50'),
+    false,
+  );
+  const refunded = await db
+    .prepare('SELECT fulfillment_status FROM orders WHERE id = 50')
+    .first();
+  assert.equal(refunded.fulfillment_status, 'unfulfilled');
+
+  await addPackageOrder(db, 51, [[511, 1, 1]]);
+  const paidShipment = await createShipment(db, 51, [
+    { orderItemId: 511, quantity: 1 },
+  ]);
+  assert.ok(paidShipment);
+  assert.equal(await shipShipment(db, paidShipment.id, 51, 'usps', 'PAID-51'), true);
+});
+
+await check('refunded and non-shipping orders cannot create packages', async () => {
+  const db = await freshDb();
+  await addPackageOrder(db, 60, [[601, 1, 1]]);
+  await addPackageOrder(db, 61, [[611, 1, 1]]);
+  await addPackageOrder(db, 62, [[621, 1, 1]]);
+  await addPackageOrder(db, 63, [[631, 1, 1]]);
+  await addPackageOrder(db, 64, [[641, 1, 1]]);
+  await db.prepare("UPDATE orders SET status = 'refunded' WHERE id = 60").run();
+  await db
+    .prepare("UPDATE orders SET delivery_method = 'pickup' WHERE id = 62")
+    .run();
+  await db
+    .prepare("UPDATE orders SET delivery_method = 'digital' WHERE id = 63")
+    .run();
+
+  assert.equal(
+    await createShipment(db, 60, [{ orderItemId: 601, quantity: 1 }]),
+    null,
+    'a refunded order cannot be packed',
+  );
+  assert.equal(await ensureSingleShipment(db, 60), null);
+  assert.equal(
+    await createShipment(db, 62, [{ orderItemId: 621, quantity: 1 }]),
+    null,
+    'a pickup order cannot be packed',
+  );
+  assert.equal(await ensureSingleShipment(db, 62), null);
+  assert.equal(
+    await createShipment(db, 63, [{ orderItemId: 631, quantity: 1 }]),
+    null,
+    'a digital order cannot be packed',
+  );
+  assert.equal(await ensureSingleShipment(db, 63), null);
+
+  assert.ok(
+    await ensureSingleShipment(db, 61),
+    'a paid shipping order still gets the compatibility package',
+  );
+  assert.ok(
+    await createShipment(db, 64, [{ orderItemId: 641, quantity: 1 }]),
+    'a paid shipping order can still be packed explicitly',
+  );
+});
+
+await check('cancelled packages do not count in the order list', async () => {
+  const db = await freshDb();
+  await addPackageOrder(db, 70, [[701, 2, 1]]);
+  const cancelled = await createShipment(db, 70, [
+    { orderItemId: 701, quantity: 1 },
+  ]);
+  assert.ok(cancelled);
+  assert.equal(await cancelShipment(db, cancelled.id, 70), 'cancelled');
+  const shipped = await createShipment(db, 70, [
+    { orderItemId: 701, quantity: 1 },
+  ]);
+  assert.ok(shipped);
+  assert.equal(await shipShipment(db, shipped.id, 70, 'usps', 'COUNT-70'), true);
+
+  const row = (await listOrders(db, 50, 'id ASC')).find((o) => o.id === 70);
+  assert.ok(row);
+  assert.equal(row.shipment_count, 1, 'the cancelled package is not counted');
+  assert.equal(row.shipped_units, 1);
+  assert.equal(row.shippable_units, 2);
 });
 
 await mf.dispose();

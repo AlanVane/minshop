@@ -105,5 +105,8 @@ export const storefront = {
   "storefront.memberLogin.submit": "Continue",
 
   "storefront.memberLogin.notConfigured": "Member access is not configured.",
+  // Member gating needs the settings read; when it fails the storefront
+  // refuses the request rather than falling open to a public store.
+  "storefront.memberLogin.unavailable": "Member access is temporarily unavailable. Try again shortly.",
 
 } satisfies Record<`storefront.${string}`, Message>;

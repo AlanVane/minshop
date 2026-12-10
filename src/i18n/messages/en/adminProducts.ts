@@ -170,6 +170,8 @@ export const adminProducts = {
   "adminProducts.api.chooseImage": "Choose an image.",
   "adminProducts.api.imageNotFound": "Image not found.",
   "adminProducts.api.unknownAction": "Unknown action.",
+  "adminProducts.api.staleEdit":
+    "This product changed in another tab or session. Reload the edit page and merge your changes before saving again.",
 
   // Category list, new, and edit (src/pages/admin/categories/**).
   "adminProducts.categories.title": "Categories",

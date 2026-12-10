@@ -129,6 +129,7 @@ export const checkout = {
   'checkout.pay.lightningDescription': 'Paga {store} con Bitcoin Lightning.',
   'checkout.pay.demoExpiredHeading': 'Sessione di pagamento scaduta',
   'checkout.pay.demoExpired': 'Questa sessione demo è scaduta. Avviane una nuova.',
+  'checkout.pay.bodyTooLarge': 'Il modulo di pagamento è troppo grande.',
 
   'checkout.demo.noticePay':
     'Nessun addebito sulla carta. Inviando il modulo crei un vero ordine contrassegnato come <code class="rounded bg-amber-100 px-1">demo</code>, così puoi vedere l’intero flusso.',

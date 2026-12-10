@@ -9,6 +9,7 @@
 import {
   defaultCarrierCodeFor,
   distanceUnitFor,
+  labelReference,
   type LabelProvider,
   type LabelQuoteInput,
   type LabelRate,
@@ -20,6 +21,7 @@ import {
   type ShipFrom,
 } from "./labelProvider.ts";
 import { enI18n, type I18n } from "../../i18n/core.ts";
+import { toMajorUnits, toMinorUnits } from "../../money.ts";
 import type { CustomsDeclaration } from "./customs.ts";
 import type { WeightUnit } from "./weight.ts";
 
@@ -49,7 +51,10 @@ export function buildShippoCustomsPayload(
       net_weight: String(netWeight),
       mass_unit: "g",
       value_amount: String(
-        Math.round(line.unitValueMajor * line.quantity * 100) / 100,
+        toMajorUnits(
+          toMinorUnits(line.unitValueMajor * line.quantity, customs.currency),
+          customs.currency,
+        ),
       ),
       value_currency: customs.currency,
       origin_country: line.originCountry,
@@ -137,15 +142,16 @@ interface ShippoShipment {
 export function parseRates(shipment: ShippoShipment): LabelRate[] {
   return (shipment.rates ?? [])
     .flatMap((r) => {
-      const cents = Math.round(Number(r.amount) * 100);
-      if (!r.object_id || !Number.isFinite(cents)) return [];
+      const amount = Number(r.amount);
+      if (!r.object_id || !Number.isFinite(amount)) return [];
+      const currency = (r.currency ?? "USD").toUpperCase();
       return [
         {
           rateId: r.object_id,
           provider: r.provider ?? "Carrier",
           service: r.servicelevel?.name ?? "",
-          amountCents: cents,
-          currency: (r.currency ?? "USD").toUpperCase(),
+          amountCents: toMinorUnits(amount, currency),
+          currency,
           estimatedDays: r.estimated_days ?? null,
         },
       ];
@@ -184,7 +190,9 @@ async function shippo(
   } catch {
     return {
       ok: false,
-      error: i18n.t("adminOrders.labels.unreadableBody", { status: res.status }),
+      error: i18n.t("adminOrders.labels.unreadableBody", {
+        status: res.status,
+      }),
       uncertain: res.ok || res.status >= 500,
     };
   }
@@ -193,7 +201,8 @@ async function shippo(
     return {
       ok: false,
       error:
-        detail || i18n.t("adminOrders.labels.httpStatus", { status: res.status }),
+        detail ||
+        i18n.t("adminOrders.labels.httpStatus", { status: res.status }),
       uncertain: res.status >= 500,
     };
   }
@@ -292,7 +301,9 @@ export async function purchaseLabel(
   provider: string,
   orderPublicId?: string | null,
   i18n: I18n = enI18n,
+  shipmentPublicId?: string | null,
 ): Promise<LabelResult<PurchasedLabel>> {
+  const reference = labelReference(orderPublicId, shipmentPublicId);
   const result = await shippo(
     token,
     "/transactions/",
@@ -302,7 +313,7 @@ export async function purchaseLabel(
         rate: rateId,
         label_file_type: "PDF_4x6",
         async: false,
-        ...(orderPublicId && { metadata: `order ${orderPublicId}` }),
+        ...(reference && { metadata: `order ${reference}` }),
       },
     },
     i18n,
@@ -440,8 +451,15 @@ export function createShippoLabelProvider(token: string): LabelProvider {
       ),
     getRates: (shipmentId, i18n?: I18n) =>
       getShipmentRates(token, shipmentId, i18n),
-    purchase: (rate, orderPublicId, _shipmentId, i18n?: I18n) =>
-      purchaseLabel(token, rate.rateId, rate.provider, orderPublicId, i18n),
+    purchase: (rate, orderPublicId, _shipmentId, i18n?: I18n, shipmentPublicId?: string | null) =>
+      purchaseLabel(
+        token,
+        rate.rateId,
+        rate.provider,
+        orderPublicId,
+        i18n,
+        shipmentPublicId,
+      ),
     findTransactionForRate: (rateId, provider, i18n?: I18n) =>
       findShippoTransactionForRate(token, rateId, provider, i18n),
     carrierCodeFor: defaultCarrierCodeFor,

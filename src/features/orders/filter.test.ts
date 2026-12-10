@@ -28,6 +28,15 @@ describe('parseOrderFilters', () => {
     expect(hasOrderFilters(parse(''))).toBe(false);
     expect(hasOrderFilters(parse('status=paid'))).toBe(true);
   });
+
+  it('accepts the derived partially fulfilled state', () => {
+    const f = parse('fulfillment=partially_fulfilled');
+    expect(f.fulfillment).toBe('partially_fulfilled');
+    expect(orderFilterClause(f)).toEqual({
+      where: 'WHERE fulfillment_status = ?',
+      params: ['partially_fulfilled'],
+    });
+  });
 });
 
 describe('orderFilterClause', () => {

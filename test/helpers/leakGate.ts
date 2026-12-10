@@ -1,4 +1,4 @@
-import { PUBLIC_ID_PREFIXES, isLegacyPublicId, type PublicIdKind } from './publicId';
+import { PUBLIC_ID_PREFIXES, isLegacyPublicId, type PublicIdKind } from '../../src/features/ids/publicId';
 
 /**
  * Leak gate — recursive inspection of boundary payloads (public JSON, MCP

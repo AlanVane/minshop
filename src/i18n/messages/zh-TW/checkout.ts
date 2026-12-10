@@ -98,6 +98,7 @@ export const checkout = {
   "checkout.pay.lightningDescription": "使用 Bitcoin Lightning 向 {store} 付款。",
   "checkout.pay.demoExpiredHeading": "結帳已逾期",
   "checkout.pay.demoExpired": "此測試結帳已逾期，請重新下單。",
+  "checkout.pay.bodyTooLarge": "結帳表單過大。",
   "checkout.demo.noticePay": "不會向信用卡扣款。送出後會建立標記為 <code class=\"rounded bg-amber-100 px-1\">demo</code> 的測試訂單，方便確認完整流程。",
   "checkout.demo.shipping": "運費",
   "checkout.demo.total": "總計",

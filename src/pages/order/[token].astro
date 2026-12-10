@@ -3,6 +3,11 @@ import { env } from 'cloudflare:workers';
 import Layout from '../../layouts/Layout.astro';
 import { formatPrice, getConfig } from '../../config';
 import { getOrderByPublicId, listOrderItems } from '../../features/orders/db';
+import {
+  listShippedShipments,
+  listShipmentItemsForOrder,
+} from '../../features/shipments/read';
+import { carrierName, trackingUrl } from '../../features/orders/tracking';
 import { orderNumber } from '../../features/orders/number';
 import { isLegacyPublicId, publicIdToken } from '../../features/ids/publicId.ts';
 import { isAccessToken } from '../../features/ids/token.ts';
@@ -36,6 +41,14 @@ Astro.response.headers.set('referrer-policy', 'no-referrer');
 // and the header badge can't survive the purchase.
 if (order) clearCart(Astro.cookies);
 const items = order ? await listOrderItems(env.DB, order.id) : [];
+const shipments = order ? await listShippedShipments(env.DB, order.id) : [];
+const shipmentLines = order ? await listShipmentItemsForOrder(env.DB, order.id) : [];
+const linesByShipment = new Map<number, typeof shipmentLines>();
+for (const line of shipmentLines) {
+  const group = linesByShipment.get(line.shipment_id) ?? [];
+  group.push(line);
+  linesByShipment.set(line.shipment_id, group);
+}
 
 // Customer reference: the ord_ token portion for new orders; legacy orders keep
 // showing their previously communicated calculated number.
@@ -97,6 +110,44 @@ const shopHref = catalogPath(Astro.locals.settings?.homePage);
         <p class="mt-4 text-lg font-semibold">
           {t('order.confirmed.total', { amount: formatPrice(order.amount_total_cents, order.currency) })}
         </p>
+
+        {shipments.length > 0 && (
+          <section class="mt-8 rounded-lg border border-line bg-surface p-5">
+            <h2 class="font-serif text-2xl">{t('order.shipments.heading')}</h2>
+            <ul class="mt-3 space-y-4">
+              {shipments.map((shipment, index) => {
+                const lines = linesByShipment.get(shipment.id) ?? [];
+                const url = trackingUrl(shipment.carrier, shipment.tracking_number);
+                return (
+                  <li>
+                    <p class="text-sm font-medium">
+                      {t('order.shipments.package', { number: index + 1 })}
+                    </p>
+                    {lines.length > 0 && (
+                      <p class="mt-1 text-sm text-muted">
+                        {lines
+                          .map((line) => `${line.name} × ${line.quantity}`)
+                          .join(', ')}
+                      </p>
+                    )}
+                    {shipment.tracking_number && (
+                      <p class="mt-1 text-sm">
+                        {carrierName(shipment.carrier, Astro.locals.i18n)} ·{' '}
+                        {url ? (
+                          <a href={url} target="_blank" rel="noopener" class="text-accent hover:underline">
+                            {shipment.tracking_number}
+                          </a>
+                        ) : (
+                          shipment.tracking_number
+                        )}
+                      </p>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
         {items.some((item) => item.file_key) && isAccessToken(token) && (
           <section class="mt-8 rounded-lg border border-line bg-surface p-5">
             <h2 class="font-serif text-2xl">{t('order.downloads.heading')}</h2>

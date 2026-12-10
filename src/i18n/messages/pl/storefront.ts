@@ -111,5 +111,6 @@ export const storefront = {
   "storefront.memberLogin.submit": "Kontynuuj",
 
   "storefront.memberLogin.notConfigured": "Dostęp członkowski nie jest skonfigurowany.",
+  "storefront.memberLogin.unavailable": "Dostęp członkowski jest chwilowo niedostępny. Spróbuj ponownie za chwilę.",
 
 } satisfies Catalog;

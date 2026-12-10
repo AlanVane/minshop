@@ -4,14 +4,10 @@ import { listOrders } from '../../../features/orders/db';
 import { parseOrderFilters, orderFilterClause } from '../../../features/orders/filter';
 import { getConfig, toMajorUnits, currencyDecimals } from '../../../config';
 import { orderReference } from '../../../features/orders/number';
+import { csvField } from '../../../features/orders/csv';
 
 export const prerender = false;
 
-// Quote a CSV field only when it contains a comma, quote, or newline.
-const esc = (v: unknown): string => {
-  const s = v == null ? '' : String(v);
-  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-};
 // Minor units → major-unit string, scaled by the order's own currency.
 const money = (cents: number, currency: string): string =>
   toMajorUnits(cents, currency).toFixed(currencyDecimals(currency));
@@ -52,6 +48,10 @@ export const GET: APIRoute = async ({ url, locals }) => {
     t('adminOrders.export.refundReview'),
     t('adminOrders.export.carrier'),
     t('adminOrders.export.tracking'),
+    t('adminOrders.export.shipments'),
+    t('adminOrders.export.shippedUnits'),
+    t('adminOrders.export.totalUnits'),
+    t('adminOrders.export.trackingNumbers'),
   ];
   const rows = orders.map((o) => [
     orderReference(o.public_id, o.id, onCfg),
@@ -78,9 +78,13 @@ export const GET: APIRoute = async ({ url, locals }) => {
     o.refund_review_reason && !o.refund_reviewed_at ? o.refund_review_reason : '',
     o.tracking_carrier ?? '',
     o.tracking_number ?? '',
+    String(o.shipment_count ?? 0),
+    String(o.shipped_units ?? 0),
+    String(o.shippable_units ?? 0),
+    o.tracking_numbers ?? '',
   ]);
 
-  const csv = [header, ...rows].map((r) => r.map(esc).join(',')).join('\r\n') + '\r\n';
+  const csv = [header, ...rows].map((r) => r.map(csvField).join(',')).join('\r\n') + '\r\n';
   return new Response(csv, {
     headers: {
       'content-type': 'text/csv; charset=utf-8',

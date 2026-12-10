@@ -36,7 +36,7 @@ It's intentionally lightweight and cheap to start. The default deployment uses C
 
 ## Scaffold a store
 
-> **Requires Node ≥ 22.12 and Git.**
+> **Requires Node ≥ 26 and Git.**
 
 ```sh
 npm create minshop@latest my-store
@@ -90,7 +90,7 @@ A few decisions in here are worth reading even if you never deploy a store:
 
 ## Quick start (local)
 
-> **Requires Node ≥ 22.12** — use Node 22, the tested/supported release line.
+> **Requires Node ≥ 26** — use Node 26, the tested/supported release line.
 
 ```sh
 npm install
@@ -158,8 +158,8 @@ npx wrangler login
 
 # Provision real resources. The committed wrangler.jsonc declares D1/R2 by NAME
 # with no ids (so a one-click / Workers Builds deploy auto-provisions them); for a
-# manual deploy, add the printed database_id to the "DB" entry — or let
-# `wrangler deploy` create it.
+# manual deploy, add the printed database_id to the "DB" entry. `wrangler d1 create`
+# must run BEFORE `npm run deploy` — deploy migrates first, so the DB has to exist.
 npx wrangler d1 create minshop-db
 npx wrangler r2 bucket create minshop-images
 npx wrangler r2 bucket create minshop-files   # FILES binding; keep private
@@ -395,6 +395,16 @@ npm run db:migrate:remote     # production
 
 `seed.sql` is dev-only sample data (re-runnable), kept separate from schema.
 
+Upgrading a store that already holds data: D1 applies only the unapplied files, in order, so a deploy is also a schema upgrade. Take a recovery point before the first production run:
+
+1. `npx wrangler d1 migrations list DB --remote` confirms the pending files are the ones you expect.
+2. `npx wrangler d1 time-travel info DB --remote` records the current bookmark. If you prefer a file, `npx wrangler d1 export DB --remote --output backup.sql` works only after dropping the FTS5 tables (see Gotchas).
+3. `npm run db:migrate:remote` applies them.
+4. `npm run deploy` migrates before upload, so it finds nothing pending and ships code that expects the new schema.
+5. Spot-check the migration's effect and smoke-test the storefront, checkout, and an admin order page.
+
+`bash test/integration/migration-upgrade.sh` rehearses this against local D1: it applies the pre-upgrade migrations, seeds existing rows, then applies the pending files and asserts every backfill.
+
 ## Settings
 
 Most settings are **runtime** — changed in **`/admin/settings`**, stored in a D1 `settings` table, applied instantly, no redeploy. Secret keys are stored in the same table **AES-256-GCM-encrypted** under the `SECRETS_KEK` Worker secret (write-only from the UI, never echoed back), which is what makes an instance fully configurable — and clonable — from the dashboard:
@@ -553,7 +563,7 @@ These generate the `bg-brand` / `border-brand` / `text-accent` utilities used ac
 
 Collected while building (the kind of thing that costs an afternoon):
 
-- **Node ≥ 22.12 required** — use Node 22, the tested/supported release line.
+- **Node ≥ 26 required** — use Node 26, the tested/supported release line.
 - **Bindings via `import { env } from 'cloudflare:workers'`** — `Astro.locals.runtime.env` was removed in Astro v6.
 - **No `main` / `assets` in `wrangler.jsonc`** — the Cloudflare adapter supplies the worker entry itself; setting `main` breaks a clean build.
 - **CSRF is on by default** — Astro rejects cross-origin form POSTs (403). Real browsers send `Origin` and pass; only scripted requests need to set it.

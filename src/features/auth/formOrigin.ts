@@ -18,16 +18,27 @@ function isCapabilityPayPath(pathname: string): boolean {
   return !token.includes('/') && isAccessToken(token);
 }
 
+function isProviderWebhookPath(pathname: string): boolean {
+  return pathname === '/api/webhook' || pathname.startsWith('/api/webhook/');
+}
+
 /**
- * Astro's origin guard, with one narrow compatibility exception.
+ * Astro's origin guard, with two narrow exceptions.
  *
  * A new-style /pay/otk_… URL is itself a 128-bit bearer capability and does
  * not use cookie-authenticated authority. Its form may therefore work in
- * privacy-focused clients that omit or rewrite Origin. Every other form-like
- * mutation retains Astro's same-origin rule.
+ * privacy-focused clients that omit or rewrite Origin.
+ *
+ * Provider webhooks are server-to-server POSTs. They have no browser Origin and
+ * use a form content type (OpenNode explicitly), but the route's authority is
+ * the provider signature, not a cookie. Requiring Origin here would reject the
+ * callback before its signature could be checked.
+ *
+ * Every other form-like mutation retains Astro's same-origin rule.
  */
 export function isForbiddenFormOrigin(request: Request, url: URL): boolean {
   if (SAFE_METHODS.has(request.method)) return false;
+  if (request.method === 'POST' && isProviderWebhookPath(url.pathname)) return false;
 
   const originMatches = request.headers.get('origin') === url.origin;
   if (!request.headers.has('content-type')) return !originMatches;

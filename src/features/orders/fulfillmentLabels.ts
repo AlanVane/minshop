@@ -13,7 +13,9 @@ export function fulfillmentStatusLabel(
   i18n: I18n = enI18n,
 ): string {
   const done = fulfillmentStatus === "fulfilled";
+  const partial = fulfillmentStatus === "partially_fulfilled";
   if (deliveryMethod === "pickup") {
+    if (partial) return i18n.t("adminOrders.fulfillment.partiallyCollected");
     return i18n.t(
       done
         ? "adminOrders.fulfillment.collected"
@@ -21,12 +23,14 @@ export function fulfillmentStatusLabel(
     );
   }
   if (deliveryMethod === "shipping") {
+    if (partial) return i18n.t("adminOrders.fulfillment.partiallyDispatched");
     return i18n.t(
       done
         ? "adminOrders.fulfillment.dispatched"
         : "adminOrders.fulfillment.awaitingDispatch",
     );
   }
+  if (partial) return i18n.t("adminOrders.fulfillment.partiallyFulfilled");
   return i18n.t(
     done
       ? "adminOrders.fulfillment.fulfilled"

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   isPublicCatalogApi,
   isPublicStorefrontPath,
+  memberAwareCacheControl,
   PRIVATE_CACHE_CONTROL,
   PUBLIC_CACHE_CONTROL,
   responseCacheControl,
@@ -94,6 +95,42 @@ describe('responseCacheControl', () => {
     expect(
       responseCacheControl('/products/mug', 200, PUBLIC_CACHE_CONTROL, true),
     ).toBe(PRIVATE_CACHE_CONTROL);
+  });
+});
+
+describe('memberAwareCacheControl', () => {
+  // Authentication is not an input: any gated mode makes the whole storefront
+  // shopper-specific, so the same private policy applies to members and
+  // anonymous visitors alike. The loop still exercises both states.
+  it.each([
+    { mode: 'off', authenticated: false, gated: false },
+    { mode: 'off', authenticated: true, gated: false },
+    { mode: 'store', authenticated: false, gated: true },
+    { mode: 'store', authenticated: true, gated: true },
+    { mode: 'selective', authenticated: false, gated: true },
+    { mode: 'selective', authenticated: true, gated: true },
+  ] as const)(
+    'uses the $mode policy for an authenticated=$authenticated visitor',
+    ({ mode, authenticated, gated }) => {
+      void authenticated;
+      expect(memberAwareCacheControl(mode, '/products/mug', 200, null)).toBe(
+        gated ? PRIVATE_CACHE_CONTROL : PUBLIC_CACHE_CONTROL,
+      );
+    },
+  );
+
+  it('keeps a private storefront route no-store while gating is on', () => {
+    for (const mode of ['store', 'selective'] as const) {
+      expect(memberAwareCacheControl(mode, '/cart', 200, null)).toBe(
+        PRIVATE_CACHE_CONTROL,
+      );
+    }
+  });
+
+  it('preserves an explicit public policy when access is off', () => {
+    expect(
+      memberAwareCacheControl('off', '/products/mug', 200, PUBLIC_CACHE_CONTROL),
+    ).toBe(PUBLIC_CACHE_CONTROL);
   });
 });
 

@@ -74,6 +74,15 @@ sed -e "s/__NAME__/$SLUG/g" \
     wrangler.template.jsonc > wrangler.jsonc
 
 echo "▸ [4/5] Applying migrations + building…"
+# A hold marker is an operator decision, not a hint. Applying migrations here
+# would deliver exactly what the marker holds back, so refuse and show why.
+if [ -f migrations/DO-NOT-APPLY ]; then
+  echo "✗ migrations/DO-NOT-APPLY is present; remote migrations are on hold. Refusing to apply them." >&2
+  echo "  --- migrations/DO-NOT-APPLY ---" >&2
+  cat migrations/DO-NOT-APPLY >&2
+  echo "  -------------------------------" >&2
+  exit 1
+fi
 $W d1 migrations apply DB --remote
 npx --yes astro build
 

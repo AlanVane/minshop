@@ -13,10 +13,12 @@
  */
 
 import { enI18n, type I18n } from "../../i18n/core.ts";
+import { toMinorUnits } from "../../money.ts";
 import type { CustomsDeclaration } from "./customs.ts";
 import {
   defaultCarrierCodeFor,
   distanceUnitFor,
+  labelReference,
   type LabelProvider,
   type LabelQuoteInput,
   type LabelRate,
@@ -234,6 +236,13 @@ export function buildTgeQuotePayload(
   };
 }
 
+/** Upper bound of a free-text transit estimate: "24-48" → 48, "3+" → 3. */
+function transitDays(estimate: string | null | undefined): number | null {
+  const numbers = String(estimate ?? "").match(/\d+/g);
+  if (!numbers) return null;
+  return Math.max(...numbers.map(Number));
+}
+
 /** Pure: map TGE service rows onto LabelRate (GBP gross, no collection). */
 export function parseTgeRates(
   services: TgeServiceResult[] | undefined,
@@ -241,18 +250,16 @@ export function parseTgeRates(
   return (services ?? [])
     .flatMap((s) => {
       if (s.ServiceID == null) return [];
-      const gross = s.TotalCost?.TotalCostGrossWithoutCollection;
-      const cents = Math.round(Number(gross) * 100);
-      if (!Number.isFinite(cents) || cents < 0) return [];
-      const daysMatch = String(s.TransitTimeEstimate ?? "").match(/(\d+)/);
+      const gross = Number(s.TotalCost?.TotalCostGrossWithoutCollection);
+      if (!Number.isFinite(gross) || gross < 0) return [];
       return [
         {
           rateId: String(s.ServiceID),
           provider: s.CarrierName ?? "Transglobal",
           service: s.ServiceName ?? `Service ${s.ServiceID}`,
-          amountCents: cents,
+          amountCents: toMinorUnits(gross, "GBP"),
           currency: "GBP",
-          estimatedDays: daysMatch ? Number(daysMatch[1]) : null,
+          estimatedDays: transitDays(s.TransitTimeEstimate),
         },
       ];
     })
@@ -461,6 +468,7 @@ export async function purchaseTgeLabel(
   rate: LabelRate,
   orderPublicId?: string | null,
   i18n: I18n = enI18n,
+  shipmentPublicId?: string | null,
 ): Promise<LabelResult<PurchasedLabel>> {
   const decoded = decodeTgeShipmentId(shipmentId);
   if (!decoded) {
@@ -474,6 +482,7 @@ export async function purchaseTgeLabel(
     return { ok: false, error: i18n.t("adminOrders.labels.tgeServiceId") };
   }
   const env = credentials.environment ?? "live";
+  const reference = labelReference(orderPublicId, shipmentPublicId);
   const result = await tgePost(
     endpoints(env).book,
     credentials,
@@ -481,7 +490,7 @@ export async function purchaseTgeLabel(
       QuoteSelection: { QuoteID: decoded.quoteId },
       BookDetails: {
         ServiceID: serviceId,
-        ...(orderPublicId && { YourReference: orderPublicId }),
+        ...(reference && { YourReference: reference }),
         SignatureRequired: false,
       },
     },
@@ -543,7 +552,7 @@ export function createTgeLabelProvider(
     fetchRates: (input, i18n?: I18n) => fetchTgeRates(credentials, input, i18n),
     getRates: async (shipmentId, i18n?: I18n) =>
       getTgeShipmentRates(shipmentId, i18n),
-    purchase: (rate, orderPublicId, shipmentId, i18n?: I18n) => {
+    purchase: (rate, orderPublicId, shipmentId, i18n?: I18n, shipmentPublicId?: string | null) => {
       if (!shipmentId) {
         return Promise.resolve({
           ok: false as const,
@@ -558,6 +567,7 @@ export function createTgeLabelProvider(
         rate,
         orderPublicId,
         i18n,
+        shipmentPublicId,
       );
     },
     findTransactionForRate: (rateId, provider, i18n?: I18n) =>

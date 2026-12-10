@@ -4,6 +4,11 @@ import { env } from 'cloudflare:workers';
 import Layout from '../layouts/Layout.astro';
 import { getConfig, formatPrice } from '../config';
 import { readCart, resolveCart } from '../features/cart/cart';
+import {
+  hideMembersOnlyProducts,
+  memberLoginRedirect,
+  productRequiresMemberAccess,
+} from '../features/auth/memberAccess';
 import { getProductByPublicId, type Product } from '../features/products/db';
 import { listVariants, getExtrasByPublicIds, type ProductVariant } from '../features/products/variants';
 import { parsePublicId } from '../features/ids/publicId';
@@ -25,6 +30,7 @@ import {
   SUMUP_CHECKOUT_TTL_SECONDS,
   CHIP_CHECKOUT_TTL_SECONDS,
   PAYSTACK_CHECKOUT_TTL_SECONDS,
+  RESERVATION_EXPIRY_GRACE_SECONDS,
   isMethodAvailable,
   methodBlockedByTax,
   getPaymentProvider,
@@ -105,6 +111,19 @@ if (productPublicId) {
       variants.length > 0 && buyNowVariantId
         ? (variants.find((v) => v.public_id === buyNowVariantId) ?? null)
         : null;
+    // A product that sells by variant must be bought as one; a missing or forged
+    // variant_id would otherwise check out at the base price. Mirror the
+    // api/checkout + /express rule before lines, identity or stock exist.
+    if (variants.length > 0 && !variant) {
+      return Astro.redirect(
+        `/products/${product.slug}?error=${encodeURIComponent(
+          t('checkout.error.chooseVariant', {
+            label: product.variant_label || t('checkout.error.variantFallback'),
+          }),
+        )}`,
+        303,
+      );
+    }
     const extras = buyNowExtraIds.length
       ? await getExtrasByPublicIds(env.DB, product.id, buyNowExtraIds)
       : [];
@@ -137,6 +156,19 @@ if (productPublicId) {
   }));
 }
 if (lines.length === 0) return Astro.redirect('/cart', 303);
+
+// Selective member access hides gated products from listings, so checkout must
+// refuse them too: /checkout honouring only the cart cookie would sell exactly
+// what the catalog hides (api/checkout and api/cart already gate). Check the
+// RESOLVED product rows — never the cookie or query string — so buy-now and cart
+// lines, GET and POST, are all covered before any identity or stock is claimed.
+if (hideMembersOnlyProducts(Astro.locals.settings, Astro.locals.memberAuthenticated)) {
+  for (const line of lines) {
+    if (await productRequiresMemberAccess(env.DB, line.product.id)) {
+      return Astro.redirect(memberLoginRedirect('/checkout'), 303);
+    }
+  }
+}
 
 const subtotalCents = lines.reduce((s, l) => s + l.unitPriceCents * l.qty, 0);
 const currency = cfg.currency;
@@ -335,16 +367,16 @@ if (submitted && errors.length === 0 && (!requiresShipping || selectedShipping))
     rail === 'demo'
       ? DEMO_CHECKOUT_TTL_SECONDS
       : rail === 'opennode'
-        ? OPENNODE_CHECKOUT_TTL_SECONDS + 5 * 60
+        ? OPENNODE_CHECKOUT_TTL_SECONDS + RESERVATION_EXPIRY_GRACE_SECONDS
       : rail === 'paypal'
-        ? PAYPAL_CHECKOUT_TTL_SECONDS + 5 * 60
+        ? PAYPAL_CHECKOUT_TTL_SECONDS + RESERVATION_EXPIRY_GRACE_SECONDS
       : rail === 'sumup'
-        ? SUMUP_CHECKOUT_TTL_SECONDS + 5 * 60
+        ? SUMUP_CHECKOUT_TTL_SECONDS + RESERVATION_EXPIRY_GRACE_SECONDS
       : rail === 'chip'
-        ? CHIP_CHECKOUT_TTL_SECONDS + 5 * 60
+        ? CHIP_CHECKOUT_TTL_SECONDS + RESERVATION_EXPIRY_GRACE_SECONDS
       : rail === 'paystack'
-        ? PAYSTACK_CHECKOUT_TTL_SECONDS + 5 * 60
-      : cfg.payments.lightning.invoiceExpiryMinutes * 60 + 5 * 60;
+        ? PAYSTACK_CHECKOUT_TTL_SECONDS + RESERVATION_EXPIRY_GRACE_SECONDS
+      : cfg.payments.lightning.invoiceExpiryMinutes * 60 + RESERVATION_EXPIRY_GRACE_SECONDS;
   const reserved = await reserveInventory(
     env.DB,
     publicId,

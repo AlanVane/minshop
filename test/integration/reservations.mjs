@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { Miniflare } from 'miniflare';
+import { createMiniflare } from '../helpers/miniflare.ts';
 import {
   getActiveReservationItems,
   getSettlementReservation,
@@ -19,12 +19,7 @@ import {
   MAX_ATTEMPTS,
 } from '../../src/features/email/outboxStore.ts';
 
-const mf = new Miniflare({
-  modules: true,
-  script: 'export default { fetch() { return new Response("ok") } }',
-  compatibilityDate: '2026-07-20',
-  d1Databases: ['DB'],
-});
+const mf = createMiniflare();
 
 try {
   const db = await mf.getD1Database('DB');
@@ -33,7 +28,7 @@ try {
   for (const sql of [
     'CREATE TABLE products (id INTEGER PRIMARY KEY AUTOINCREMENT, public_id TEXT UNIQUE, name TEXT NOT NULL, slug TEXT NOT NULL UNIQUE, description TEXT NOT NULL, price_cents INTEGER NOT NULL, currency TEXT NOT NULL, stock INTEGER NOT NULL, active INTEGER NOT NULL, file_key TEXT, file_name TEXT, file_mime TEXT, file_size_bytes INTEGER)',
     'CREATE TABLE orders (id INTEGER PRIMARY KEY AUTOINCREMENT, provider_session_id TEXT NOT NULL UNIQUE, public_id TEXT NOT NULL UNIQUE, email TEXT, amount_total_cents INTEGER NOT NULL, shipping_cents INTEGER NOT NULL DEFAULT 0, shipping_label TEXT, shipping_weight_grams INTEGER, delivery_method TEXT, discount_cents INTEGER NOT NULL DEFAULT 0, tax_cents INTEGER NOT NULL DEFAULT 0, currency TEXT NOT NULL, ship_address TEXT, status TEXT NOT NULL, payment_method TEXT, settlement_token TEXT, provider_payment_id TEXT)',
-    'CREATE TABLE order_items (id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL, product_id INTEGER, variant_id INTEGER, name TEXT NOT NULL, price_cents INTEGER NOT NULL, quantity INTEGER NOT NULL, public_id TEXT UNIQUE, file_key TEXT, file_name TEXT, file_mime TEXT, file_size_bytes INTEGER, downloads INTEGER NOT NULL DEFAULT 0)',
+    'CREATE TABLE order_items (id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL, product_id INTEGER, variant_id INTEGER, name TEXT NOT NULL, price_cents INTEGER NOT NULL, quantity INTEGER NOT NULL, public_id TEXT UNIQUE, file_key TEXT, file_name TEXT, file_mime TEXT, file_size_bytes INTEGER, downloads INTEGER NOT NULL DEFAULT 0, requires_shipping INTEGER NOT NULL DEFAULT 1)',
     'CREATE TABLE product_variants (id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER NOT NULL, label TEXT NOT NULL, price_delta_cents INTEGER NOT NULL DEFAULT 0, stock INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1)',
     "CREATE TABLE checkout_reservations (public_id TEXT PRIMARY KEY, items TEXT NOT NULL, payment_method TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active', expires_at TEXT NOT NULL, terminal_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')))",
     "CREATE TABLE order_item_ids (public_id TEXT PRIMARY KEY, order_public_id TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))",
@@ -83,6 +78,31 @@ try {
   }));
   assert.equal(await reserveInventory(db, manyId, manyItems, 600, 'demo'), true);
   assert.equal(await releaseInventoryReservation(db, manyId), true);
+
+  // 50 distinct products cross the old per-target bind count (2 per target plus
+  // the reservation columns). The JSON-packed check must stay under D1's
+  // 100-parameter cap and still claim the whole cart atomically.
+  const distinctItems = [];
+  for (let index = 0; index < 50; index++) {
+    const slug = `distinct-${index}`;
+    await db
+      .prepare(
+        `INSERT INTO products (public_id, name, slug, description, price_cents, currency, stock, active)
+         VALUES (?, ?, ?, '', 1, 'usd', 1, 1)`,
+      )
+      .bind(`prod_distinct${index}`, `Distinct ${index}`, slug)
+      .run();
+    const row = await db.prepare('SELECT id FROM products WHERE slug = ?').bind(slug).first();
+    distinctItems.push({
+      productId: row.id,
+      name: `Distinct ${index}`,
+      priceCents: 1,
+      quantity: 1,
+    });
+  }
+  const distinctId = crypto.randomUUID();
+  assert.equal(await reserveInventory(db, distinctId, distinctItems, 600, 'demo'), true);
+  assert.equal(await releaseInventoryReservation(db, distinctId), true);
 
   // A status read can expire a locally authoritative self-rendered hold
   // immediately; hosted rails remain untouched by this helper.

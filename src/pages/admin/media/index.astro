@@ -30,6 +30,10 @@ const hrefFor = (p: number) =>
 const dateFmt = new Intl.DateTimeFormat(i18n.intl, { dateStyle: 'medium' });
 const formatDate = (iso: string) => dateFmt.format(new Date(`${iso.replace(' ', 'T')}Z`));
 
+// Inline confirm text sits inside a single-quoted JS string in the onsubmit
+// attribute, so backslashes and quotes must be escaped first.
+const jsString = (s: string) => s.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+
 /** Legacy rows backfilled from R2 have no size — show nothing, not "0 B". */
 function formatSize(bytes: number | null): string | null {
   if (bytes == null) return null;
@@ -194,7 +198,11 @@ const [usedByBefore, usedByAfter = ''] = t('adminProducts.media.usedBy').split('
                       </button>
                     </form>
                     {unused ? (
-                      <form method="post" action={`/api/admin/media/${m.public_id}`}>
+                      <form
+                        method="post"
+                        action={`/api/admin/media/${m.public_id}`}
+                        onsubmit={`return confirm('${jsString(t('adminProducts.edit.confirmDeleteImage'))}')`}
+                      >
                         <input type="hidden" name="_action" value="delete" />
                         <button
                           type="submit"

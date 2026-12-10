@@ -35,6 +35,22 @@ export function constantTimeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
+/**
+ * Whether a session cookie should carry `Secure`. Deriving it from the request
+ * scheme alone loses the cookie behind a proxy that terminates TLS before the
+ * Worker sees the request (and the local dev servers serve plain http), so only
+ * loopback / `.localhost` hosts are exempt.
+ */
+export function secureCookieFor(url: URL): boolean {
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  return !(
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '::1' ||
+    host.endsWith('.localhost')
+  );
+}
+
 /** 16-hex tag binding a session to the current credential (password or its hash). */
 export async function credentialTag(signingKey: string, credential: string): Promise<string> {
   return (await hmacHex(signingKey, `cred:${credential}`)).slice(0, 16);

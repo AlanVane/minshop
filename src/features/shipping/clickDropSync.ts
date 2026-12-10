@@ -8,10 +8,10 @@
 import type { D1Database } from "@cloudflare/workers-types";
 import { enI18n, type I18n } from "../../i18n/core.ts";
 import { deliverOrderNotifications } from "../email/outbox.ts";
-import { queueNotification } from "../email/outboxStore.ts";
 import { shouldSendCustomerOrderEmail } from "../email/orderPolicy.ts";
 import { getEmailProvider } from "../email";
 import { fulfillOrder, getOrder, type Order } from "../orders/db.ts";
+import { listRemainingOrderItems, listShipments } from "../shipments/db.ts";
 import { getStoreSettings } from "../settings/db.ts";
 import {
   clickDropLooksDespatched,
@@ -39,6 +39,7 @@ export async function listOrdersAwaitingClickDropSync(
     .prepare(
       `SELECT * FROM orders
         WHERE click_drop_order_id IS NOT NULL
+          AND click_drop_sync_dead_at IS NULL
           AND fulfillment_status = 'unfulfilled'
           AND status = 'paid'
         ORDER BY click_drop_pushed_at ASC
@@ -47,6 +48,24 @@ export async function listOrdersAwaitingClickDropSync(
     .bind(limit)
     .all<Order>();
   return results ?? [];
+}
+
+/**
+ * Stop polling a C&D order that no longer exists. Guarded on the column so a
+ * second 404 (e.g. the admin button) is a no-op rather than a rewrite.
+ */
+export async function markClickDropSyncDead(
+  db: D1Database,
+  orderId: number,
+): Promise<void> {
+  await db
+    .prepare(
+      `UPDATE orders
+          SET click_drop_sync_dead_at = datetime('now')
+        WHERE id = ?1 AND click_drop_sync_dead_at IS NULL`,
+    )
+    .bind(orderId)
+    .run();
 }
 
 /**
@@ -69,6 +88,22 @@ export async function syncOneClickDropOrder(
       reason: i18n.t("adminOrders.clickDrop.skippedNotPushed"),
     };
   }
+  const shipments = await listShipments(db, order.id);
+  if (shipments.length > 1) {
+    return {
+      status: "skipped",
+      reason: i18n.t("adminOrders.clickDrop.skippedMultiPackage"),
+    };
+  }
+  if (
+    shipments.length === 1 &&
+    (await listRemainingOrderItems(db, order.id)).length > 0
+  ) {
+    return {
+      status: "skipped",
+      reason: i18n.t("adminOrders.clickDrop.skippedPartiallyPacked"),
+    };
+  }
   if (order.status !== "paid") {
     return {
       status: "skipped",
@@ -82,6 +117,17 @@ export async function syncOneClickDropOrder(
     i18n,
   );
   if (!remote.ok) {
+    if (remote.notFound) {
+      // The order was deleted in the C&D dashboard. Retrying can never succeed,
+      // and leaving it in the cron list starves every later order behind it.
+      await markClickDropSyncDead(db, order.id);
+      return {
+        status: "skipped",
+        reason: i18n.t("adminOrders.clickDrop.syncDead", {
+          id: order.click_drop_order_id,
+        }),
+      };
+    }
     return {
       status: "error",
       error: remote.error,
@@ -107,7 +153,8 @@ export async function syncOneClickDropOrder(
     };
   }
 
-  await queueNotification(db, order.id, "order-shipped");
+  // fulfillOrder queues the shipped notice (per-package when a shipment exists,
+  // the legacy fixed kind for pickup/digital).
   const origin = opts?.origin?.trim() || null;
   if (origin) {
     try {

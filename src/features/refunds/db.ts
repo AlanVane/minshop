@@ -46,6 +46,7 @@ async function batchWithRefundId<T>(
 export type RefundKind =
   | 'provider_api'
   | 'provider_sync'
+  | 'provider_correction'
   | 'manual_external'
   | 'manual_reversal'
   | 'demo'
@@ -94,6 +95,11 @@ export type RefundResult =
 /** Orders that can still take a refund. 'pending' means never paid. */
 const REFUNDABLE_STATUSES = "('paid', 'refunded')";
 
+/** Mirrors REFUNDABLE_STATUSES for decisions made after a read. */
+function isRefundableStatus(status: string): boolean {
+  return status === 'paid' || status === 'refunded';
+}
+
 /** Remaining refundable balance, in cents. */
 export function refundableCents(order: Order): number {
   return Math.max(0, order.amount_total_cents - order.refunded_cents);
@@ -112,9 +118,9 @@ async function findByIdempotencyKey(
 async function orderTotals(
   db: D1Database,
   orderId: number,
-): Promise<{ refunded_cents: number; amount_total_cents: number } | null> {
+): Promise<{ refunded_cents: number; amount_total_cents: number; status: string } | null> {
   return db
-    .prepare('SELECT refunded_cents, amount_total_cents FROM orders WHERE id = ?')
+    .prepare('SELECT refunded_cents, amount_total_cents, status FROM orders WHERE id = ?')
     .bind(orderId)
     .first();
 }
@@ -232,7 +238,13 @@ export async function recordExternalRefund(
     const existing = await findByIdempotencyKey(db, idempotencyKey);
     if (existing) return { ok: false, reason: 'duplicate', refund: existing };
     const totals = await orderTotals(db, orderId);
-    return { ok: false, reason: totals ? 'insufficient_balance' : 'not_refundable' };
+    if (!totals) return { ok: false, reason: 'not_refundable' };
+    return {
+      ok: false,
+      reason: isRefundableStatus(totals.status)
+        ? 'insufficient_balance'
+        : 'not_refundable',
+    };
   }
 
   const refund = await findByIdempotencyKey(db, idempotencyKey);
@@ -251,6 +263,8 @@ export interface ProviderSyncInput {
   cumulativeRefundedCents: number;
   provider: string;
   idempotencyKey: string;
+  /** Ledger kind for the sync row; provider_api marks a minshop-initiated call. */
+  kind?: 'provider_sync' | 'provider_api';
   providerRefundId?: string | null;
   providerEventId?: string | null;
   reason?: string | null;
@@ -267,7 +281,7 @@ export type ProviderSyncResult =
       fullyRefunded: boolean;
       refund: Refund;
     }
-  | { ok: false; reason: 'not_found' | 'no_change' };
+  | { ok: false; reason: 'not_found' | 'no_change' | 'not_refundable' };
 
 /**
  * Synchronise the provider's own cumulative refunded total onto the order.
@@ -289,6 +303,7 @@ export async function syncProviderRefund(
     cumulativeRefundedCents,
     provider,
     idempotencyKey,
+    kind = 'provider_sync',
     providerRefundId = null,
     providerEventId = null,
     reason = null,
@@ -297,11 +312,14 @@ export async function syncProviderRefund(
 
   const current = await db
     .prepare(
-      'SELECT provider_refunded_cents AS p, amount_total_cents AS t FROM orders WHERE id = ?',
+      'SELECT provider_refunded_cents AS p, amount_total_cents AS t, status FROM orders WHERE id = ?',
     )
     .bind(orderId)
-    .first<{ p: number; t: number }>();
+    .first<{ p: number; t: number; status: string }>();
   if (!current) return { ok: false, reason: 'not_found' };
+  if (!isRefundableStatus(current.status)) {
+    return { ok: false, reason: 'not_refundable' };
+  }
 
   // The read above is only a fast path for the common "nothing new" webhook.
   // The authoritative check is the guarded UPDATE below, which re-evaluates
@@ -320,16 +338,18 @@ export async function syncProviderRefund(
            provider_refund_id, provider_event_id, reason, created_by,
            idempotency_key, created_at, updated_at
          )
-         SELECT ?, ?, 'provider_sync', 'pending', ? - provider_refunded_cents, ?,
+         SELECT ?, ?, ?, 'pending', ? - provider_refunded_cents, ?,
                 ?, ?, ?, ?, ?, datetime('now'), datetime('now')
            FROM orders
           WHERE id = ? AND provider_refunded_cents < ?
+            AND status IN ${REFUNDABLE_STATUSES}
          ON CONFLICT(idempotency_key) DO NOTHING
          RETURNING id`,
       )
       .bind(
         publicId,
         orderId,
+        kind,
         cumulativeRefundedCents,
         provider,
         providerRefundId,
@@ -351,6 +371,7 @@ export async function syncProviderRefund(
                   THEN 'refunded' ELSE status END
           WHERE id = ?
             AND provider_refunded_cents < ?
+            AND status IN ${REFUNDABLE_STATUSES}
             AND EXISTS (
               SELECT 1 FROM refunds WHERE idempotency_key = ? AND status = 'pending'
             )
@@ -386,6 +407,175 @@ export async function syncProviderRefund(
     ok: true,
     advanced: true,
     deltaCents: refund?.amount_cents ?? delta,
+    refundedCents: totals?.refunded_cents ?? 0,
+    fullyRefunded: (totals?.refunded_cents ?? 0) >= (totals?.amount_total_cents ?? 0),
+    refund: refund!,
+  };
+}
+
+/** Review reason set when a provider refund-state event lowers the total. */
+export const PROVIDER_REFUND_DECREASED = 'provider_refund_decreased';
+
+export type ProviderCorrectionResult =
+  | { ok: true; corrected: false; refundedCents: number }
+  | {
+      ok: true;
+      corrected: true;
+      /** Negative: the amount the provider component went down by. */
+      correctionCents: number;
+      refundedCents: number;
+      fullyRefunded: boolean;
+      refund: Refund;
+    }
+  | { ok: false; reason: 'not_found' | 'not_refundable' };
+
+/**
+ * Lower the provider component to a value a provider refund-STATE event
+ * reported (`charge.refund.updated`, `refund.failed`).
+ *
+ * `syncProviderRefund` is deliberately monotonic because `charge.refunded` is
+ * emitted when a refund is CREATED, before it is guaranteed to stick: Stripe
+ * reports the refund, then reports a smaller `amount_refunded` again if it
+ * fails or is cancelled. Only this path may follow that decrease, and it
+ * leaves a negative ledger row plus a review so the reversal is visible
+ * instead of silently rewriting history.
+ *
+ * Same guarded-batch discipline as every other write here: the claim, the
+ * decrement and the review are one batch, and the decrement's WHERE clause
+ * re-checks the row at write time. No read-then-write race, and a replayed
+ * event key claims nothing.
+ */
+export async function correctProviderRefund(
+  db: D1Database,
+  input: ProviderSyncInput,
+): Promise<ProviderCorrectionResult> {
+  const {
+    orderId,
+    cumulativeRefundedCents,
+    provider,
+    idempotencyKey,
+    reason = null,
+    createdBy = null,
+  } = input;
+
+  const current = await db
+    .prepare(
+      `SELECT provider_refunded_cents AS p, status
+         FROM orders WHERE id = ?`,
+    )
+    .bind(orderId)
+    .first<{ p: number; status: string }>();
+  if (!current) return { ok: false, reason: 'not_found' };
+  if (!isRefundableStatus(current.status)) {
+    return { ok: false, reason: 'not_refundable' };
+  }
+
+  // Fast path only — the guarded batch below decides against the row as it is
+  // at write time.
+  if (cumulativeRefundedCents >= current.p) {
+    const totals = await orderTotals(db, orderId);
+    return { ok: true, corrected: false, refundedCents: totals?.refunded_cents ?? 0 };
+  }
+
+  const buildStatements = (publicId: string) => [
+    // 1. Claim. The amount is computed from the row at write time, so a
+    //    concurrent sync that moved the component between our read and this
+    //    batch cannot leave the ledger disagreeing with the applied change.
+    //    provider_event_id stays NULL: the provider-event unique index is what
+    //    the monotonic sync also writes to, and sharing it between the two
+    //    kinds would make a later sync of the same event throw out of its batch.
+    db
+      .prepare(
+        `INSERT INTO refunds (
+           public_id, order_id, kind, status, amount_cents, provider,
+           provider_event_id, reason, created_by, idempotency_key,
+           created_at, updated_at
+         )
+         SELECT ?, ?, 'provider_correction', 'pending', ? - provider_refunded_cents, ?,
+                NULL, ?, ?, ?, datetime('now'), datetime('now')
+           FROM orders
+          WHERE id = ? AND provider_refunded_cents > ?
+            AND status IN ${REFUNDABLE_STATUSES}
+         ON CONFLICT(idempotency_key) DO NOTHING
+         RETURNING id`,
+      )
+      .bind(
+        publicId,
+        orderId,
+        cumulativeRefundedCents,
+        provider,
+        reason,
+        createdBy,
+        idempotencyKey,
+        orderId,
+        cumulativeRefundedCents,
+      ),
+
+    // 2. Apply the absolute lower total, re-deriving status from the new sum:
+    //    a fully refunded order that no longer is becomes 'paid' again. The
+    //    EXISTS guard ties this to statement 1, so a replay cannot decrement.
+    db
+      .prepare(
+        `UPDATE orders
+            SET provider_refunded_cents = ?,
+                status = CASE
+                  WHEN ? + external_refunded_cents >= amount_total_cents
+                  THEN 'refunded'
+                  WHEN status = 'refunded' THEN 'paid'
+                  ELSE status END
+          WHERE id = ?
+            AND provider_refunded_cents > ?
+            AND status IN ${REFUNDABLE_STATUSES}
+            AND EXISTS (
+              SELECT 1 FROM refunds WHERE idempotency_key = ? AND status = 'pending'
+            )
+         RETURNING id`,
+      )
+      .bind(
+        cumulativeRefundedCents,
+        cumulativeRefundedCents,
+        orderId,
+        cumulativeRefundedCents,
+        idempotencyKey,
+      ),
+
+    // 3. Consume the claim.
+    db
+      .prepare(
+        `UPDATE refunds SET status = 'succeeded', updated_at = datetime('now')
+          WHERE idempotency_key = ? AND status = 'pending'`,
+      )
+      .bind(idempotencyKey),
+
+    // 4. Surface the correction. Runs in the same batch as the decrement, so a
+    //    crash cannot leave a lowered total with nobody looking at it. A new
+    //    correction clears a previous acknowledgement, same as openRefundReview.
+    db
+      .prepare(
+        `UPDATE orders
+            SET refund_review_reason = ?, refund_reviewed_at = NULL, refund_reviewed_by = NULL
+          WHERE id = ?
+            AND EXISTS (
+              SELECT 1 FROM refunds WHERE idempotency_key = ? AND status = 'succeeded'
+            )`,
+      )
+      .bind(PROVIDER_REFUND_DECREASED, orderId, idempotencyKey),
+  ];
+
+  const results = await batchWithRefundId<{ id: number }>(db, buildStatements);
+  const applied = results[1]?.results?.[0];
+
+  if (!applied) {
+    const totals = await orderTotals(db, orderId);
+    return { ok: true, corrected: false, refundedCents: totals?.refunded_cents ?? 0 };
+  }
+
+  const refund = await findByIdempotencyKey(db, idempotencyKey);
+  const totals = await orderTotals(db, orderId);
+  return {
+    ok: true,
+    corrected: true,
+    correctionCents: refund?.amount_cents ?? cumulativeRefundedCents - current.p,
     refundedCents: totals?.refunded_cents ?? 0,
     fullyRefunded: (totals?.refunded_cents ?? 0) >= (totals?.amount_total_cents ?? 0),
     refund: refund!,

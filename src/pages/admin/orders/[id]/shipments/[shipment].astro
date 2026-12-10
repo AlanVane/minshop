@@ -1,0 +1,808 @@
+---
+import { env } from 'cloudflare:workers';
+import AdminLayout from '../../../../../layouts/AdminLayout.astro';
+import { formatDate, formatPrice, getConfig } from '../../../../../config';
+import {
+  getOrderByPublicId,
+  type ShippingAddress,
+} from '../../../../../features/orders/db';
+import {
+  getShipmentByPublicId,
+  listShipmentItems,
+} from '../../../../../features/shipments/db';
+import {
+  getLabelRecordByShipment,
+  isPurchaseStale,
+  listLabelAttemptsByShipment,
+} from '../../../../../features/shipping/labelStore';
+import {
+  distanceUnitFor,
+  getLabelProvider,
+  type LabelRate,
+  type ShipFrom,
+} from '../../../../../features/shipping/labels.ts';
+import {
+  buildCustomsDeclaration,
+  needsCustomsDeclaration,
+  type CustomsProductFields,
+} from '../../../../../features/shipping/customs.ts';
+import { getProductsByIds } from '../../../../../features/products/db';
+import { getSetting, getStoreSettings } from '../../../../../features/settings/db';
+import { getEmailProvider } from '../../../../../features/email';
+import { CARRIERS, carrierName, trackingUrl } from '../../../../../features/orders/tracking';
+import { orderReference } from '../../../../../features/orders/number';
+import {
+  parseOrderOrLegacyPublicId,
+  parsePublicId,
+} from '../../../../../features/ids/publicId';
+import type { MessageKey } from '../../../../../i18n';
+
+const i18n = Astro.locals.i18n;
+const { t, th, intl } = i18n;
+// Messages land inside single-quoted JS strings in inline confirm() handlers.
+const jsQuote = (value: string) => value.replace(/[\\']/g, '\\$&');
+
+// Label-attempt outcomes are stored codes; unknown ones are shown capitalised.
+const OUTCOME_LABELS: Record<string, MessageKey> = {
+  purchased: 'adminOrders.detail.outcomePurchased',
+  refunded: 'adminOrders.detail.outcomeRefunded',
+  failed: 'adminOrders.detail.outcomeFailed',
+  force_discarded: 'adminOrders.detail.outcomeForceDiscarded',
+};
+const outcomeLabel = (outcome: string) =>
+  OUTCOME_LABELS[outcome]
+    ? t(OUTCOME_LABELS[outcome]!)
+    : outcome.charAt(0).toUpperCase() + outcome.slice(1);
+
+const orderPublicId = parseOrderOrLegacyPublicId(Astro.params.id, 'order');
+const order = orderPublicId ? await getOrderByPublicId(env.DB, orderPublicId) : null;
+const shipmentPublicId = parsePublicId(Astro.params.shipment, 'shipment');
+const shipment = shipmentPublicId
+  ? await getShipmentByPublicId(env.DB, shipmentPublicId)
+  : null;
+if (!order || !shipment || shipment.order_id !== order.id) {
+  return Astro.redirect('/admin/orders', 302);
+}
+
+const items = await listShipmentItems(env.DB, shipment.id);
+const labelProvider = await getLabelProvider(env.DB);
+const labelRecord = await getLabelRecordByShipment(env.DB, shipment.id);
+const labelAttempts = await listLabelAttemptsByShipment(env.DB, shipment.id);
+const shipped = shipment.status === 'shipped';
+const cancelled = shipment.status === 'cancelled';
+const shipmentStatus = (status: string) =>
+  t(
+    status === 'shipped'
+      ? 'adminOrders.shipment.shipped'
+      : status === 'cancelled'
+        ? 'adminOrders.shipment.cancelled'
+        : 'adminOrders.shipment.pending',
+  );
+const canLabel =
+  !!labelProvider &&
+  !!order.ship_address &&
+  !shipped &&
+  !cancelled &&
+  order.status === 'paid' &&
+  order.delivery_method === 'shipping';
+
+let labelRates: LabelRate[] = [];
+let labelRatesError: string | null = null;
+if (canLabel && labelRecord?.status === 'quoted' && labelProvider) {
+  const rates = await labelProvider.getRates(labelRecord.provider_shipment_id, i18n);
+  if (rates.ok) labelRates = rates.value;
+  else labelRatesError = rates.error;
+}
+
+const labelInFlight =
+  labelRecord?.status === 'purchasing' && !isPurchaseStale(labelRecord);
+const labelUncertain =
+  labelRecord?.status === 'uncertain' ||
+  (labelRecord?.status === 'purchasing' && isPurchaseStale(labelRecord));
+const labelUnreconciled =
+  labelRecord?.status === 'purchased' &&
+  (shipment.tracking_number !== labelRecord.tracking_number ||
+    shipment.label_url !== labelRecord.label_url);
+
+// A record of money already spent must stay visible whatever the order's
+// current state (refunded, fulfilled another way, or shipped), so the banner is
+// rendered outside canLabel. Only the quote/buy forms depend on eligibility.
+const labelBannerState:
+  | 'in_flight'
+  | 'uncertain'
+  | 'unreconciled'
+  | 'purchased'
+  | null = !labelRecord
+  ? null
+  : labelInFlight
+    ? 'in_flight'
+    : labelUncertain
+      ? 'uncertain'
+      : labelUnreconciled
+        ? 'unreconciled'
+        : labelRecord.status === 'purchased'
+          ? 'purchased'
+          : null;
+
+const weightUnit = Astro.locals.settings?.weightUnit ?? 'g';
+const dimUnit = distanceUnitFor(weightUnit);
+let shipFrom: Partial<ShipFrom> = {};
+let parcelDefault: Partial<{ length: number; width: number; height: number }> = {};
+let customsEori = '';
+let customsVat = '';
+if (canLabel) {
+  try {
+    shipFrom = JSON.parse((await getSetting(env.DB, 'ship_from')) ?? '{}');
+  } catch {}
+  try {
+    parcelDefault = JSON.parse((await getSetting(env.DB, 'parcel_default')) ?? '{}');
+  } catch {}
+  customsEori = (await getSetting(env.DB, 'customs_eori')) ?? '';
+  customsVat = (await getSetting(env.DB, 'customs_vat')) ?? '';
+}
+
+const ship = order.ship_address
+  ? (JSON.parse(order.ship_address) as ShippingAddress)
+  : null;
+const labelInternational =
+  !!shipFrom.country && !!ship?.country && needsCustomsDeclaration(shipFrom.country, ship.country);
+
+let customsReady = true;
+let customsGaps: string[] = [];
+if (canLabel && labelInternational) {
+  const products = await getProductsByIds(
+    env.DB,
+    items.map((i) => i.product_id).filter((pid): pid is number => pid != null),
+    { activeOnly: false },
+  );
+  const productsById = new Map<number, CustomsProductFields>(
+    products.map((p) => [
+      p.id,
+      {
+        hs_code: p.hs_code,
+        country_of_origin: p.country_of_origin,
+        customs_description: p.customs_description,
+        weight_grams: p.weight_grams,
+        requires_shipping: p.requires_shipping,
+      },
+    ]),
+  );
+  const built = buildCustomsDeclaration(
+    {
+      lines: items.map((i) => ({
+        name: i.name,
+        price_cents: i.price_cents,
+        quantity: i.quantity,
+        product_id: i.product_id,
+      })),
+      productsById,
+      currency: order.currency,
+      // The package weight is typed per package on this page; do not default to
+      // the whole order's weight, which would under-declare a split order.
+      parcelWeightGrams: 500,
+    },
+    i18n,
+  );
+  if (!built.ok) {
+    customsReady = false;
+    customsGaps = built.missing;
+  }
+}
+
+const willEmailCustomer =
+  !!order.email &&
+  order.payment_method !== 'demo' &&
+  !!(await getEmailProvider(Astro.locals.settings ?? (await getStoreSettings(env.DB))));
+
+const trackUrl = trackingUrl(shipment.carrier, shipment.tracking_number);
+const error = Astro.url.searchParams.get('error');
+const noticeMsg = Astro.url.searchParams.get('notice');
+const timeZone = Astro.locals.settings?.timeZone ?? getConfig().timeZone;
+const onCfg = getConfig().orderNumber;
+const systemSummary = items
+  .map((item) => `${item.name} × ${item.quantity}`)
+  .join(', ');
+---
+
+<AdminLayout title={t('adminOrders.shipment.title', { id: shipment.public_id })} active="orders">
+  <div class="container-shop py-8">
+    <a
+      href={`/admin/orders/${order.public_id}`}
+      class="text-xs uppercase tracking-widest text-gray-400 hover:text-brand"
+    >
+      {t('adminOrders.shipment.back')}
+    </a>
+
+    <div class="mt-3 flex flex-wrap items-end justify-between gap-4">
+      <div>
+        <h1 class="font-serif text-3xl tracking-tight">
+          {t('adminOrders.shipment.title', { id: shipment.public_id })}
+        </h1>
+        <p class="mt-1 text-sm text-gray-500">
+          {t('adminOrders.shipment.packageOf', {
+            ref: orderReference(order.public_id, order.id, onCfg),
+          })}
+          <span class="text-gray-400"> · {systemSummary}</span>
+        </p>
+      </div>
+      <span
+        class={`rounded-full px-3 py-1 text-xs uppercase tracking-wide ring-1 ${
+          shipped
+            ? 'bg-green-50 text-green-700 ring-green-200'
+            : 'bg-white text-gray-500 ring-line'
+        }`}
+      >
+        {shipmentStatus(shipment.status)}
+      </span>
+    </div>
+
+    {error && (
+      <p class="mt-6 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+        {error}
+      </p>
+    )}
+    {noticeMsg && (
+      <p class="mt-6 rounded-md border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-800">
+        {noticeMsg}
+      </p>
+    )}
+
+    <section class="mt-6 rounded-lg border border-line p-5">
+      <h2 class="mb-3 text-xs uppercase tracking-widest text-gray-400">
+        {t('adminOrders.shipment.items')}
+      </h2>
+      {items.length === 0 ? (
+        <p class="text-sm text-gray-500">{t('adminOrders.shipment.noItems')}</p>
+      ) : (
+        <table class="w-full text-sm">
+          <thead class="text-left text-xs uppercase tracking-widest text-gray-400">
+            <tr>
+              <th class="pb-2">{t('adminOrders.shipment.items')}</th>
+              <th class="pb-2 text-right">{t('adminOrders.shipment.quantity')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((item) => (
+              <tr class="border-t border-line">
+                <td class="py-2">{item.name}</td>
+                <td class="py-2 text-right tabular-nums">{item.quantity}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+
+    {labelBannerState && (
+      <section class="mt-6 rounded-lg border border-line p-5">
+        <h2 class="mb-3 text-xs uppercase tracking-widest text-gray-400">
+          {t('adminOrders.shipment.label')}
+        </h2>
+        {labelBannerState === 'in_flight' ? (
+          <p class="rounded-md border border-line bg-paper px-3 py-2 text-sm text-gray-600">
+            {t('adminOrders.detail.labelInFlight')}
+          </p>
+        ) : labelBannerState === 'uncertain' ? (
+          <div class="space-y-3 text-sm">
+            <p class="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-amber-900">
+              <Fragment
+                set:html={
+                  labelRecord?.error
+                    ? th('adminOrders.detail.labelUncertainReconcileWithError', {
+                        error: labelRecord.error,
+                      })
+                    : th('adminOrders.detail.labelUncertainReconcile')
+                }
+              />
+            </p>
+            <form method="POST" action={`/api/admin/shipments/${shipment.public_id}`}>
+              <input type="hidden" name="_action" value="label_reconcile" />
+              <button class="rounded-md bg-brand px-4 py-2 text-xs font-medium uppercase tracking-wider text-white hover:bg-brand-hover">
+                {t('adminOrders.detail.reconcile')}
+              </button>
+            </form>
+            <details class="text-xs text-amber-900/80">
+              <summary class="cursor-pointer">{t('adminOrders.detail.forceSummary')}</summary>
+              <p class="mt-2">{t('adminOrders.detail.forceHelp')}</p>
+              <form method="POST" action={`/api/admin/shipments/${shipment.public_id}`} class="mt-2">
+                <input type="hidden" name="_action" value="label_force_discard" />
+                <button class="rounded-md border border-amber-400 px-3 py-1.5 font-medium uppercase tracking-wider hover:bg-amber-100">
+                  {t('adminOrders.detail.forceDiscard')}
+                </button>
+              </form>
+            </details>
+          </div>
+        ) : labelBannerState === 'unreconciled' ? (
+          <div class="space-y-2 text-sm">
+            <p class="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-amber-900">
+              {t('adminOrders.shipment.labelUnreconciledHelp')}
+            </p>
+            {labelRecord?.label_url && (
+              <a
+                href={labelRecord.label_url}
+                target="_blank"
+                rel="noopener"
+                class="font-medium underline"
+              >
+                {t('adminOrders.detail.labelPdf')}
+              </a>
+            )}
+          </div>
+        ) : (
+          <p class="text-sm">
+            {t('adminOrders.detail.labelPurchased', {
+              provider: labelRecord?.provider ?? '',
+              service: labelRecord?.service ?? '',
+            })}
+            {labelRecord?.label_url && (
+              <>
+                {' '}
+                <a
+                  href={labelRecord.label_url}
+                  target="_blank"
+                  rel="noopener"
+                  class="text-accent hover:underline"
+                >
+                  {t('adminOrders.detail.labelPdf')}
+                </a>
+              </>
+            )}
+          </p>
+          <form
+            method="POST"
+            action={`/api/admin/shipments/${shipment.public_id}`}
+            class="mt-3"
+            onsubmit={`return confirm('${jsQuote(t('adminOrders.detail.markLabelRefundedConfirm'))}')`}
+          >
+            <input type="hidden" name="_action" value="label_mark_refunded" />
+            <button class="rounded-md border border-line px-3 py-1.5 text-xs font-medium uppercase tracking-wider text-muted hover:border-brand">
+              {t('adminOrders.detail.markLabelRefunded')}
+            </button>
+          </form>
+        )}
+      </section>
+    )}
+
+    {shipped ? (
+      <section class="mt-6 rounded-lg border border-line p-5">
+        <h2 class="mb-3 text-xs uppercase tracking-widest text-gray-400">
+          {t('adminOrders.shipment.tracking')}
+        </h2>
+        <div class="space-y-2 text-sm">
+          {shipment.tracking_number ? (
+            <p>
+              {carrierName(shipment.carrier, i18n)} ·{' '}
+              {trackUrl ? (
+                <a
+                  href={trackUrl}
+                  target="_blank"
+                  rel="noopener"
+                  class="text-accent hover:underline"
+                >
+                  {shipment.tracking_number}
+                </a>
+              ) : (
+                shipment.tracking_number
+              )}
+            </p>
+          ) : (
+            <p class="text-gray-500">{t('adminOrders.fulfillment.dispatched')}</p>
+          )}
+          {shipment.label_url && (
+            <p>
+              <a
+                href={shipment.label_url}
+                target="_blank"
+                rel="noopener"
+                class="text-accent hover:underline"
+              >
+                {t('adminOrders.shipment.label')}
+              </a>
+            </p>
+          )}
+          {shipment.shipped_at && (
+            <p class="text-gray-400">
+              {formatDate(shipment.shipped_at, undefined, timeZone, intl)}
+            </p>
+          )}
+          <form
+            method="POST"
+            action={`/api/admin/shipments/${shipment.public_id}`}
+            onsubmit={`return confirm('${jsQuote(t('adminOrders.shipment.unfulfillConfirm'))}')`}
+          >
+            <input type="hidden" name="_action" value="unfulfill" />
+            <button class="mt-2 text-xs uppercase tracking-widest text-gray-400 hover:text-red-600">
+              {t('adminOrders.shipment.markPending')}
+            </button>
+          </form>
+        </div>
+      </section>
+    ) : cancelled ? (
+      <section class="mt-6 rounded-lg border border-line p-5 text-sm">
+        <p class="text-gray-600">{t('adminOrders.shipment.cancelledHelp')}</p>
+        <a
+          href={`/admin/orders/${order.public_id}`}
+          class="mt-3 inline-block text-accent hover:underline"
+        >
+          {t('adminOrders.shipment.back')}
+        </a>
+      </section>
+    ) : (
+      <>
+        {canLabel && labelBannerState === null && (
+          <section class="mt-6 rounded-lg border border-line p-5">
+            <h2 class="mb-3 text-xs uppercase tracking-widest text-gray-400">
+              {t('adminOrders.detail.buyLabelTitle')}
+            </h2>
+            {labelInternational && !customsReady && labelRates.length === 0 ? (
+              <div class="space-y-2 text-sm text-gray-600">
+                <p>
+                  <Fragment
+                    set:html={th('adminOrders.detail.labelInternationalCustoms', {
+                      to: ship?.country ?? '',
+                      from: shipFrom.country ?? '',
+                    })}
+                  />
+                </p>
+                <ul class="list-disc space-y-1 pl-5 text-red-700">
+                  {customsGaps.map((gap) => (
+                    <li>{gap}</li>
+                  ))}
+                </ul>
+                <p class="text-xs text-gray-500">{t('adminOrders.detail.customsGapsHelp')}</p>
+              </div>
+            ) : (
+              <>
+                {labelRecord?.status === 'failed' && labelRecord.error && (
+                  <p class="mb-3 text-sm text-red-700">{labelRecord.error}</p>
+                )}
+                {labelRatesError && <p class="mb-3 text-sm text-red-700">{labelRatesError}</p>}
+                {labelRates.length > 0 ? (
+                  <>
+                    <form
+                      method="POST"
+                      action={`/api/admin/shipments/${shipment.public_id}`}
+                      class="space-y-2 text-sm"
+                    >
+                      <input type="hidden" name="_action" value="buy_label" />
+                      {labelRates.map((rate, index) => (
+                        <label class="flex items-center gap-3">
+                          <input
+                            type="radio"
+                            name="rate"
+                            value={rate.rateId}
+                            checked={index === 0}
+                            class="size-4"
+                          />
+                          <span class="flex-1">
+                            {rate.provider} {rate.service}
+                            {rate.estimatedDays != null && (
+                              <span class="text-gray-500">
+                                {' '}
+                                · {t('adminOrders.detail.estimatedDays', { days: rate.estimatedDays })}
+                              </span>
+                            )}
+                          </span>
+                          <span class="tabular-nums">
+                            {formatPrice(rate.amountCents, rate.currency, intl)}
+                          </span>
+                        </label>
+                      ))}
+                      <div class="flex items-center gap-4 pt-2">
+                        <button class="rounded-md bg-brand px-5 py-2 font-medium text-white hover:bg-brand-hover">
+                          {t('adminOrders.detail.buyLabel')}
+                        </button>
+                        <button
+                          type="submit"
+                          form="shipment-label-discard"
+                          class="text-xs uppercase tracking-widest text-gray-400 hover:text-brand"
+                        >
+                          {t('adminOrders.detail.startOver')}
+                        </button>
+                      </div>
+                      <p class="text-xs text-gray-500">
+                        {t('adminOrders.detail.buyHelp')}{' '}
+                        {willEmailCustomer
+                          ? t('adminOrders.detail.buyHelpEmail')
+                          : t('adminOrders.detail.buyHelpNoEmail')}
+                      </p>
+                    </form>
+                    <form
+                      method="POST"
+                      action={`/api/admin/shipments/${shipment.public_id}`}
+                      id="shipment-label-discard"
+                    >
+                      <input type="hidden" name="_action" value="label_discard" />
+                    </form>
+                  </>
+                ) : (
+                  <form
+                    method="POST"
+                    action={`/api/admin/shipments/${shipment.public_id}`}
+                    class="space-y-3 text-sm"
+                  >
+                    <input type="hidden" name="_action" value="label_rates" />
+                    <div class="grid gap-3 sm:grid-cols-3">
+                      <label class="block sm:col-span-3">
+                        <span class="block text-xs uppercase tracking-widest text-gray-400">
+                          {t('adminOrders.detail.shipFromName')}
+                        </span>
+                        <input
+                          name="from_name"
+                          value={shipFrom.name ?? ''}
+                          required
+                          class="mt-1 w-full rounded-md border border-line bg-paper px-3 py-2"
+                        />
+                      </label>
+                      <label class="block sm:col-span-2">
+                        <span class="block text-xs uppercase tracking-widest text-gray-400">
+                          {t('adminOrders.detail.shipFromEmail')}
+                        </span>
+                        <input
+                          name="from_email"
+                          type="email"
+                          value={shipFrom.email ?? ''}
+                          class="mt-1 w-full rounded-md border border-line bg-paper px-3 py-2"
+                        />
+                      </label>
+                      <label class="block">
+                        <span class="block text-xs uppercase tracking-widest text-gray-400">
+                          {t('adminOrders.detail.shipFromPhone')}
+                        </span>
+                        <input
+                          name="from_phone"
+                          type="tel"
+                          value={shipFrom.phone ?? ''}
+                          class="mt-1 w-full rounded-md border border-line bg-paper px-3 py-2"
+                        />
+                      </label>
+                      <label class="block sm:col-span-3">
+                        <span class="block text-xs uppercase tracking-widest text-gray-400">
+                          {t('adminOrders.detail.street')}
+                        </span>
+                        <input
+                          name="from_street1"
+                          value={shipFrom.street1 ?? ''}
+                          required
+                          class="mt-1 w-full rounded-md border border-line bg-paper px-3 py-2"
+                        />
+                      </label>
+                      <label class="block">
+                        <span class="block text-xs uppercase tracking-widest text-gray-400">
+                          {t('adminOrders.detail.city')}
+                        </span>
+                        <input
+                          name="from_city"
+                          value={shipFrom.city ?? ''}
+                          required
+                          class="mt-1 w-full rounded-md border border-line bg-paper px-3 py-2"
+                        />
+                      </label>
+                      <label class="block">
+                        <span class="block text-xs uppercase tracking-widest text-gray-400">
+                          {t('adminOrders.detail.state')}
+                        </span>
+                        <input
+                          name="from_state"
+                          value={shipFrom.state ?? ''}
+                          class="mt-1 w-full rounded-md border border-line bg-paper px-3 py-2"
+                        />
+                      </label>
+                      <label class="block">
+                        <span class="block text-xs uppercase tracking-widest text-gray-400">
+                          {t('adminOrders.detail.postalCode')}
+                        </span>
+                        <input
+                          name="from_zip"
+                          value={shipFrom.zip ?? ''}
+                          required
+                          class="mt-1 w-full rounded-md border border-line bg-paper px-3 py-2"
+                        />
+                      </label>
+                      <label class="block">
+                        <span class="block text-xs uppercase tracking-widest text-gray-400">
+                          {t('adminOrders.detail.country')}
+                        </span>
+                        <input
+                          name="from_country"
+                          value={shipFrom.country ?? 'US'}
+                          required
+                          maxlength="2"
+                          class="mt-1 w-full rounded-md border border-line bg-paper px-3 py-2 uppercase"
+                        />
+                      </label>
+                      <label class="block">
+                        <span class="block text-xs uppercase tracking-widest text-gray-400">
+                          {t('adminOrders.detail.length', { unit: dimUnit })}
+                        </span>
+                        <input
+                          name="parcel_length"
+                          value={parcelDefault.length ?? ''}
+                          required
+                          inputmode="decimal"
+                          class="mt-1 w-full rounded-md border border-line bg-paper px-3 py-2"
+                        />
+                      </label>
+                      <label class="block">
+                        <span class="block text-xs uppercase tracking-widest text-gray-400">
+                          {t('adminOrders.detail.width', { unit: dimUnit })}
+                        </span>
+                        <input
+                          name="parcel_width"
+                          value={parcelDefault.width ?? ''}
+                          required
+                          inputmode="decimal"
+                          class="mt-1 w-full rounded-md border border-line bg-paper px-3 py-2"
+                        />
+                      </label>
+                      <label class="block">
+                        <span class="block text-xs uppercase tracking-widest text-gray-400">
+                          {t('adminOrders.detail.height', { unit: dimUnit })}
+                        </span>
+                        <input
+                          name="parcel_height"
+                          value={parcelDefault.height ?? ''}
+                          required
+                          inputmode="decimal"
+                          class="mt-1 w-full rounded-md border border-line bg-paper px-3 py-2"
+                        />
+                      </label>
+                      <label class="block">
+                        <span class="block text-xs uppercase tracking-widest text-gray-400">
+                          {t('adminOrders.detail.packedWeight', { unit: weightUnit })}
+                        </span>
+                        <input
+                          name="parcel_weight"
+                          value=""
+                          required
+                          inputmode="decimal"
+                          class="mt-1 w-full rounded-md border border-line bg-paper px-3 py-2"
+                        />
+                      </label>
+                      <label class="block sm:col-span-2">
+                        <span class="block text-xs uppercase tracking-widest text-gray-400">
+                          {t('adminOrders.detail.customsEori')}
+                        </span>
+                        <input
+                          name="customs_eori"
+                          value={customsEori}
+                          class="mt-1 w-full rounded-md border border-line bg-paper px-3 py-2"
+                        />
+                      </label>
+                      <label class="block">
+                        <span class="block text-xs uppercase tracking-widest text-gray-400">
+                          {t('adminOrders.detail.customsVat')}
+                        </span>
+                        <input
+                          name="customs_vat"
+                          value={customsVat}
+                          class="mt-1 w-full rounded-md border border-line bg-paper px-3 py-2"
+                        />
+                      </label>
+                      <p class="sm:col-span-3 text-xs text-gray-500">
+                        {t('adminOrders.detail.customsHelp')}
+                      </p>
+                    </div>
+                    <button class="rounded-md bg-brand px-5 py-2 font-medium text-white hover:bg-brand-hover">
+                      {t('adminOrders.detail.getRates')}
+                    </button>
+                    <p class="text-xs text-gray-500">{t('adminOrders.detail.ratesHelp')}</p>
+                  </form>
+                )}
+              </>
+            )}
+          </section>
+        )}
+
+        <section class="mt-6 rounded-lg border border-line p-5">
+          <h2 class="mb-3 text-xs uppercase tracking-widest text-gray-400">
+            {t('adminOrders.shipment.markShipped')}
+          </h2>
+          <form
+            method="POST"
+            action={`/api/admin/shipments/${shipment.public_id}`}
+            class="flex flex-wrap items-end gap-3 text-sm"
+          >
+            <input type="hidden" name="_action" value="fulfill" />
+            <label class="block">
+              <span class="block text-xs uppercase tracking-widest text-gray-400">
+                {t('adminOrders.detail.carrier')}
+              </span>
+              <select name="carrier" class="mt-1 rounded-md border border-line bg-paper px-3 py-2">
+                {CARRIERS.map((carrier) => (
+                  <option value={carrier.code}>{carrierName(carrier.code, i18n)}</option>
+                ))}
+              </select>
+            </label>
+            <label class="block">
+              <span class="block text-xs uppercase tracking-widest text-gray-400">
+                {t('adminOrders.detail.trackingNumber')}
+              </span>
+              <input
+                name="tracking_number"
+                type="text"
+                class="mt-1 rounded-md border border-line bg-paper px-3 py-2"
+              />
+            </label>
+            <button class="rounded-md bg-brand px-5 py-2 font-medium text-white hover:bg-brand-hover">
+              {t('adminOrders.shipment.markShipped')}
+            </button>
+          </form>
+        </section>
+
+        <section class="mt-6 rounded-lg border border-red-200 p-5">
+          <h2 class="mb-3 text-xs uppercase tracking-widest text-gray-400">
+            {t('adminOrders.shipment.cancelPackage')}
+          </h2>
+          <form
+            method="POST"
+            action={`/api/admin/shipments/${shipment.public_id}`}
+            onsubmit={`return confirm('${jsQuote(t('adminOrders.shipment.cancelConfirm'))}')`}
+          >
+            <input type="hidden" name="_action" value="cancel_package" />
+            <button class="rounded-md border border-red-300 px-4 py-2 text-xs font-medium uppercase tracking-wider text-red-700 hover:bg-red-50">
+              {t('adminOrders.shipment.cancelPackage')}
+            </button>
+          </form>
+        </section>
+      </>
+    )}
+
+    {labelAttempts.length > 0 && (
+      <details class="mt-6 border-t border-line pt-4">
+        <summary class="cursor-pointer text-xs uppercase tracking-widest text-gray-500">
+          {t('adminOrders.detail.labelHistory', { count: labelAttempts.length })}
+        </summary>
+        <ol class="mt-3 space-y-3">
+          {labelAttempts.map((attempt) => (
+            <li class="rounded-md bg-paper px-3 py-2 text-xs text-gray-600">
+              <div class="flex flex-wrap items-baseline justify-between gap-2">
+                <span class="font-medium text-gray-800">
+                  {outcomeLabel(attempt.outcome)}
+                </span>
+                <time datetime={`${attempt.settled_at.replace(' ', 'T')}Z`}>
+                  {formatDate(attempt.settled_at, undefined, timeZone, intl)}
+                </time>
+              </div>
+              {(attempt.provider || attempt.service || attempt.amount_cents != null) && (
+                <p class="mt-1">
+                  {[attempt.provider, attempt.service].filter(Boolean).join(' ')}
+                  {attempt.amount_cents != null && (
+                    <> · {formatPrice(attempt.amount_cents, undefined, intl)}</>
+                  )}
+                </p>
+              )}
+              {attempt.tracking_number && (
+                <p class="mt-1">
+                  {t('adminOrders.detail.attemptTracking', {
+                    tracking: attempt.tracking_number,
+                  })}
+                </p>
+              )}
+              {attempt.transaction_id && (
+                <p class="mt-1">
+                  {t('adminOrders.detail.labelTransaction', {
+                    transaction: attempt.transaction_id,
+                  })}
+                </p>
+              )}
+              {attempt.label_url && (
+                <p class="mt-1">
+                  <a
+                    href={attempt.label_url}
+                    target="_blank"
+                    rel="noopener"
+                    class="underline"
+                  >
+                    {t('adminOrders.detail.labelPdf')}
+                  </a>
+                </p>
+              )}
+              {attempt.error && <p class="mt-1 text-red-700">{attempt.error}</p>}
+            </li>
+          ))}
+        </ol>
+      </details>
+    )}
+  </div>
+</AdminLayout>

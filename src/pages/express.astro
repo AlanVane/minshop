@@ -11,6 +11,11 @@ import { shippingFor } from '../features/shipping/effective';
 import { shipmentWeightFor } from '../features/shipping/lines';
 import { stripeDestination } from '../features/shipping/destination';
 import { readCart, resolveCart } from '../features/cart/cart';
+import {
+  hideMembersOnlyProducts,
+  memberLoginRedirect,
+  productRequiresMemberAccess,
+} from '../features/auth/memberAccess';
 import { enabledMethods } from '../features/payments';
 import ProductImage from '../features/products/ProductImage.astro';
 
@@ -46,6 +51,16 @@ let backHref = '/';
 if (isBuyNow && productPublicId) {
   const product = await getProductByPublicId(env.DB, productPublicId);
   if (!product || !product.active) return Astro.redirect('/', 303);
+  // /express resolves any public id, so it is an oracle for what the product
+  // page gates: without the same check a selective-mode visitor could read a
+  // members-only product's name, image and price here. Send them to member
+  // login first, then back to this exact picker (query included).
+  if (
+    hideMembersOnlyProducts(Astro.locals.settings, Astro.locals.memberAuthenticated) &&
+    (await productRequiresMemberAccess(env.DB, product.id))
+  ) {
+    return Astro.redirect(memberLoginRedirect(Astro.url.pathname + Astro.url.search), 303);
+  }
   backHref = `/products/${product.slug}`;
 
   const variantPublicId = parsePublicId(fld('variant_id'), 'variant');
@@ -97,6 +112,16 @@ if (isBuyNow && productPublicId) {
 } else {
   const { lines: cartLines } = await resolveCart(env.DB, readCart(Astro.cookies));
   if (cartLines.length === 0) return Astro.redirect('/cart', 303);
+  // resolveCart does not filter members_only, so a cookie written before the
+  // gate (or by hand) can still carry a gated line. Refuse the picker instead
+  // of rendering a name and price the visitor may not see.
+  if (hideMembersOnlyProducts(Astro.locals.settings, Astro.locals.memberAuthenticated)) {
+    for (const line of cartLines) {
+      if (await productRequiresMemberAccess(env.DB, line.product.id)) {
+        return Astro.redirect(memberLoginRedirect('/express'), 303);
+      }
+    }
+  }
   // Stock can drop between adding to the cart and checking out. Bounce to the cart
   // rather than rendering a total the shopper can't actually buy: this page has no
   // quantity or remove controls, and /cart already flags the offending line

@@ -69,6 +69,9 @@ const fileName = product?.file_name ?? t('adminProducts.form.defaultFileName');
     )
   }
 
+  {/* Optimistic concurrency: the route refuses the save if the row changed since render. */}
+  <input type="hidden" name="updated_at" value={product?.updated_at ?? ''} />
+
   <div>
     <label class="block text-sm font-medium" for="name">{t('adminProducts.form.name')}</label>
     <input id="name" name="name" type="text" required value={product?.name ?? ''} class={inputClass} />

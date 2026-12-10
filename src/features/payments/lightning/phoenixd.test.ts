@@ -63,6 +63,15 @@ describe('phoenixd backend', () => {
     expect(evt).toEqual({ paymentHash: 'hash-1', paid: true });
   });
 
+  it('verifyWebhook rejects a missing signature header before parsing', async () => {
+    // A body that would otherwise parse: the rejection must come from the
+    // missing header, not from malformed JSON.
+    const payload = JSON.stringify({ type: 'payment_received', paymentHash: 'hash-1' });
+    await expect(
+      createPhoenixdBackend(URL, PW).verifyWebhook(payload, new Headers()),
+    ).rejects.toThrow(/missing signature/);
+  });
+
   it('verifyWebhook rejects a tampered/forged signature', async () => {
     const payload = JSON.stringify({ type: 'payment_received', paymentHash: 'hash-1' });
     const headers = new Headers({ 'X-Phoenix-Signature': 'deadbeef' });

@@ -12,6 +12,26 @@ import type { D1Database } from '@cloudflare/workers-types';
 export const NOTIFICATION_KINDS = ['customer-receipt', 'owner-notification', 'order-shipped'] as const;
 
 /**
+ * Shipped mail is per package. The versioned kind carries the shipment public
+ * id, so two packages on one order get two rows instead of colliding on the
+ * (order_id, kind) primary key. The legacy fixed kind stays readable for rows
+ * queued before the cutover.
+ */
+export const SHIPMENT_SHIPPED_PREFIX = 'order-shipped:';
+export type ShipmentShippedKind = `${typeof SHIPMENT_SHIPPED_PREFIX}${string}`;
+
+export function isShipmentShippedKind(kind: string): kind is ShipmentShippedKind {
+  return (
+    kind.startsWith(SHIPMENT_SHIPPED_PREFIX) &&
+    kind.length > SHIPMENT_SHIPPED_PREFIX.length
+  );
+}
+
+export function shipmentShippedKind(publicId: string): ShipmentShippedKind {
+  return `${SHIPMENT_SHIPPED_PREFIX}${publicId}`;
+}
+
+/**
  * Versioned-kind family for guest-link reissue (see the public-ID plan): each
  * reissue queues `guest-link-reissue:<generation>` so a repeat reissue gets its
  * own row and idempotency key instead of colliding with the first. The
@@ -21,7 +41,10 @@ export const NOTIFICATION_KINDS = ['customer-receipt', 'owner-notification', 'or
 export const GUEST_LINK_REISSUE_PREFIX = 'guest-link-reissue:';
 export type GuestLinkReissueKind = `${typeof GUEST_LINK_REISSUE_PREFIX}${number}`;
 
-export type NotificationKind = (typeof NOTIFICATION_KINDS)[number] | GuestLinkReissueKind;
+export type NotificationKind =
+  | (typeof NOTIFICATION_KINDS)[number]
+  | GuestLinkReissueKind
+  | ShipmentShippedKind;
 
 export function isGuestLinkReissueKind(kind: string): kind is GuestLinkReissueKind {
   return kind.startsWith(GUEST_LINK_REISSUE_PREFIX) && reissueGeneration(kind) !== null;
@@ -75,6 +98,35 @@ export async function listUndeliveredKinds(
     .bind(orderId)
     .all<{ kind: string }>();
   return (results ?? []).map((r) => r.kind);
+}
+
+/**
+ * Rows the deliverer gave up on: dead (retries exhausted) or skipped (not
+ * applicable at delivery time). Read-only; the order page uses this to explain
+ * a missing email without exposing the outbox as a write surface.
+ */
+export interface FailedNotification {
+  kind: string;
+  state: 'dead' | 'skipped';
+  attempts: number;
+  last_error: string | null;
+  created_at: string;
+}
+
+export async function listFailedNotifications(
+  db: D1Database,
+  orderId: number,
+): Promise<FailedNotification[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT kind, state, attempts, last_error, created_at
+         FROM order_notifications
+        WHERE order_id = ? AND state IN ('dead', 'skipped')
+        ORDER BY created_at DESC, kind`,
+    )
+    .bind(orderId)
+    .all<FailedNotification>();
+  return results ?? [];
 }
 
 /** Attempts after which a row is abandoned as 'dead' (last_error says why). */

@@ -64,6 +64,27 @@ export function needsCustomsDeclaration(
   return a.length === 2 && b.length === 2 && a !== b;
 }
 
+/**
+ * Declared goods value for a parcel, in minor units: physical order lines only.
+ * Digital lines are not in the box, and shipping, tax and discount are not
+ * goods — so the value is never the order total.
+ */
+export function shippableValueCents(
+  lines: ReadonlyArray<{
+    price_cents: number;
+    quantity: number;
+    requires_shipping: number;
+  }>,
+): number {
+  return lines.reduce(
+    (sum, line) =>
+      line.requires_shipping === 1
+        ? sum + line.price_cents * line.quantity
+        : sum,
+    0,
+  );
+}
+
 /** Digits only, 6–13 chars (HS-6 through long national extensions). */
 export function normalizeHsCode(raw: string): string | null {
   const digits = raw.replace(/\D/g, "");

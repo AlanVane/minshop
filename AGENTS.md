@@ -8,7 +8,7 @@ recipes, and the traps.
 ## The loop (run this constantly)
 
 ```sh
-nvm use 22         # REQUIRED — the supported toolchain runs on Node 22
+nvm use 26         # REQUIRED — the supported toolchain runs on Node 26
 npm run verify     # complete storefront + D1 + MCP green/red gate
 ```
 
@@ -226,6 +226,11 @@ To swap/add a provider, write one adapter file + wire the factory:
   passwords) — reuses `token.ts` (signed HMAC) + the `EmailProvider`. Pages live
   under `pages/account/`. Swap to OAuth by replacing that module. Orders are keyed
   by email, so "my orders" = `listOrdersByEmail` (no per-user join needed).
+- **A package action:** use `features/shipments/db.ts` for create/ship/unshipped
+  and `features/shipping/labelStore.ts` for the shipment-scoped label state
+  machine. Admin routes are the only write entry; storefront reads only a
+  projection. Never resolve a shipment from a form field without checking it
+  belongs to the order in the URL.
 - **A search backend:** implement `SearchProvider` in `features/search/<name>.ts`;
   add a branch to `getSearchProvider()`. Semantic (`vector`) keeps the index in
   sync via `indexProduct`/`unindexProduct` called from the admin product routes.
@@ -235,17 +240,27 @@ To swap/add a provider, write one adapter file + wire the factory:
     `formatDate` (locale-aware). English output must stay byte-identical to the
     catalog's English.
 
+13. **Shipments own fulfillment.** `shipments` and `shipment_items` are the
+    authoritative package facts; `orders.tracking_*` and
+    `orders.fulfillment_status` are projections written only by
+    `features/shipments/projection.ts` in the same D1 batch. Never add a second
+    tracking column or write the projection directly. pickup and digital orders
+    stay order-level.
+
 ## Gotchas — preflight checklist
 
 These cost afternoons. Most are in the README "Gotchas" section too.
 
-- **Node ≥ 22.12** (`nvm use 22`). Use Node 22 (the tested/supported release line).
+- **Node ≥ 26** (`nvm use 26`). Use Node 26 (the tested/supported release line).
 - **Bare `<` / `<=` in an Astro `{expression}`** parses as a tag open → a
   misleading "Unable to assign attributes when using <> Fragment shorthand"
   error. Fix: flip operands (`0 >= x`), use `!==`, or compute the boolean in
   frontmatter. (`>` is fine; only `<` bites.)
-- **No `main`/`assets` in `wrangler.jsonc`** — the adapter supplies the worker
-  entry; setting `main` breaks a clean build.
+- **`main` stays in `wrangler.jsonc`; `assets` does not.** `main` points at
+  `src/worker.ts`, the custom entrypoint that re-exports Astro's handler and adds
+  the `scheduled` cron handler — removing it drops every scheduled sweep. `assets`
+  must stay unset because @astrojs/cloudflare supplies it; setting it breaks a
+  clean build.
 - **CSRF on POST:** Astro rejects cross-origin form POSTs (403). Browsers send
   `Origin` automatically; `curl` needs `-H "Origin: http://localhost:4321"` +
   `-H "Content-Type: application/x-www-form-urlencoded"`.

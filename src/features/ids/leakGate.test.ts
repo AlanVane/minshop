@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { findLeaks, findHtmlLeaks } from './leakGate';
+import { findLeaks, findHtmlLeaks } from '../../../test/helpers/leakGate';
 import { toCatalogProduct } from '../catalog/serialize';
 import { generateAccessToken } from './token';
 import type { Product } from '../products/db';

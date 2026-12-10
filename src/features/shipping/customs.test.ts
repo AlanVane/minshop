@@ -4,6 +4,7 @@ import {
   needsCustomsDeclaration,
   normalizeHsCode,
   normalizeOriginCountry,
+  shippableValueCents,
 } from './customs';
 
 describe('needsCustomsDeclaration', () => {
@@ -32,6 +33,31 @@ describe('normalizeOriginCountry', () => {
   });
   it('rejects junk', () => {
     expect(normalizeOriginCountry('GBR')).toBeNull();
+  });
+});
+
+describe('shippableValueCents', () => {
+  it('sums price times quantity for physical lines', () => {
+    expect(
+      shippableValueCents([
+        { price_cents: 2500, quantity: 2, requires_shipping: 1 },
+        { price_cents: 1000, quantity: 1, requires_shipping: 1 },
+      ]),
+    ).toBe(6000);
+  });
+  it('ignores digital lines', () => {
+    expect(
+      shippableValueCents([
+        { price_cents: 2500, quantity: 2, requires_shipping: 1 },
+        { price_cents: 900, quantity: 3, requires_shipping: 0 },
+      ]),
+    ).toBe(5000);
+  });
+  it('is zero when nothing physical is declared', () => {
+    expect(shippableValueCents([])).toBe(0);
+    expect(
+      shippableValueCents([{ price_cents: 500, quantity: 1, requires_shipping: 0 }]),
+    ).toBe(0);
   });
 });
 
@@ -104,6 +130,32 @@ describe('buildCustomsDeclaration', () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.missing[0]).toMatch(/HS code/);
+  });
+
+  it('fails closed when a line has no linked product', () => {
+    const result = buildCustomsDeclaration({
+      lines: [{ name: 'Mystery', price_cents: 500, quantity: 1, product_id: null }],
+      productsById: products,
+      currency: 'GBP',
+      parcelWeightGrams: 300,
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.missing[0]).toMatch(/Mystery/);
+    expect(result.missing[0]).toMatch(/no linked product/);
+  });
+
+  it('fails closed when the linked product was deleted', () => {
+    const result = buildCustomsDeclaration({
+      lines: [{ name: 'Gone', price_cents: 500, quantity: 1, product_id: 999 }],
+      productsById: products,
+      currency: 'GBP',
+      parcelWeightGrams: 300,
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.missing[0]).toMatch(/Gone/);
+    expect(result.missing[0]).toMatch(/#999/);
   });
 
   it('skips digital products', () => {

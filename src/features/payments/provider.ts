@@ -130,6 +130,15 @@ export interface RefundSyncInput {
   providerChargeId?: string | null;
   cumulativeRefundedCents: number;
   currency: string | null;
+  /**
+   * Set only by a provider refund-STATE event (`charge.refund.updated`,
+   * `refund.failed`): a refund that failed or was cancelled makes the
+   * provider's own cumulative total go DOWN, and that correction is
+   * authoritative. Ordinary `charge.refunded` stays monotonic — a lower
+   * total on it is an out-of-order replay, not a decrease, so honouring it
+   * would corrupt the refunded total.
+   */
+  allowDecrease?: boolean;
 }
 
 export interface PaymentProvider {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { Miniflare } from 'miniflare';
+import { createMiniflare } from '../helpers/miniflare.ts';
 import {
   recordExternalRefund,
   syncProviderRefund,
@@ -13,17 +13,13 @@ import {
   listUnmatchedRefundEvents,
 } from '../../src/features/refunds/db.ts';
 import { persistRefundEvent, applyRefundEvent } from '../../src/features/refunds/sync.ts';
+import { syncProviderRefundWithReview } from '../../src/features/refunds/providerRefund.ts';
 
 // Refund accounting against a real D1. The properties under test are the ones
 // a mocked database cannot show: that the guarded batches actually serialize,
 // that a replay applies nothing, and that the generated aggregate can't drift.
 
-const mf = new Miniflare({
-  modules: true,
-  script: 'export default { fetch() { return new Response("ok") } }',
-  compatibilityDate: '2026-07-20',
-  d1Databases: ['DB'],
-});
+const mf = createMiniflare();
 
 let failures = 0;
 const check = async (name, fn) => {
@@ -211,6 +207,18 @@ try {
     assert.equal(t.status, 'pending', 'must not be silently marked paid');
   });
 
+  await check('an unpaid order reports not_refundable, not insufficient_balance', async () => {
+    const id = await newOrder({ status: 'pending' });
+    const res = await recordExternalRefund(db, {
+      orderId: id,
+      amountCents: 1000,
+      idempotencyKey: 'k-unpaid-reason',
+    });
+    assert.equal(res.ok, false);
+    assert.equal(res.reason, 'not_refundable');
+    assert.equal((await totals(id)).r, 0);
+  });
+
   await check('concurrent refunds cannot exceed the order total', async () => {
     const id = await newOrder();
     const results = await Promise.all([
@@ -254,6 +262,63 @@ try {
     const t = await totals(id);
     assert.equal(t.p, 4000, 'provider component holds the absolute total');
     assert.equal(t.r, 4000);
+  });
+
+  await check('a pending order cannot take a provider sync, but a paid one can', async () => {
+    const pending = await newOrder({ status: 'pending', method: 'stripe' });
+    const rejected = await syncProviderRefund(db, {
+      orderId: pending,
+      cumulativeRefundedCents: 2500,
+      provider: 'stripe',
+      idempotencyKey: 's-pending',
+    });
+    assert.equal(rejected.ok, false);
+    assert.equal(rejected.reason, 'not_refundable');
+    assert.equal((await totals(pending)).p, 0, 'provider total must not move');
+    assert.equal((await listRefunds(db, pending)).length, 0, 'and leave no ledger row');
+
+    const missing = await syncProviderRefund(db, {
+      orderId: 999999,
+      cumulativeRefundedCents: 100,
+      provider: 'stripe',
+      idempotencyKey: 's-missing',
+    });
+    assert.equal(missing.reason, 'not_found', 'a missing row is still not_found');
+
+    const paid = await newOrder({ method: 'stripe' });
+    const applied = await syncProviderRefund(db, {
+      orderId: paid,
+      cumulativeRefundedCents: 2500,
+      provider: 'stripe',
+      idempotencyKey: 's-paid',
+    });
+    assert.equal(applied.ok, true);
+    assert.equal(applied.advanced, true);
+    assert.equal((await totals(paid)).p, 2500);
+  });
+
+  await check('the sync records the ledger kind it was given', async () => {
+    const api = await newOrder({ method: 'stripe' });
+    await syncProviderRefund(db, {
+      orderId: api,
+      cumulativeRefundedCents: 1000,
+      provider: 'stripe',
+      idempotencyKey: 's-kind-api',
+      kind: 'provider_api',
+    });
+    const apiRows = (await listRefunds(db, api)).filter((r) => r.kind === 'provider_api');
+    assert.equal(apiRows.length, 1);
+    assert.equal(apiRows[0].amount_cents, 1000, 'amount stays a delta');
+
+    const sync = await newOrder({ method: 'stripe' });
+    await syncProviderRefund(db, {
+      orderId: sync,
+      cumulativeRefundedCents: 1000,
+      provider: 'stripe',
+      idempotencyKey: 's-kind-sync',
+    });
+    const syncRows = (await listRefunds(db, sync)).filter((r) => r.kind === 'provider_sync');
+    assert.equal(syncRows.length, 1, 'the default kind is provider_sync');
   });
 
   await check('duplicate provider event is a no-op', async () => {
@@ -375,6 +440,61 @@ try {
     });
     assert.equal(res.ok, false);
     assert.equal((await totals(id)).r, before.r, 'second void must not decrement again');
+  });
+
+  await check('a voided manual refund can be recorded again with a fresh key', async () => {
+    // The route keys manual refunds by order+amount+note, historically with no
+    // per-render nonce. Once such a row is voided, the SAME key hits the unique
+    // index forever, so the corrected entry could never be recorded. The fix
+    // appends a nonce minted per render; this is that sequence end to end.
+    const id = await newOrder();
+    const staleKey = `manual:${id}:2500:`;
+
+    const first = await recordExternalRefund(db, {
+      orderId: id,
+      amountCents: 2500,
+      note: null,
+      idempotencyKey: staleKey,
+    });
+    assert.equal(first.ok, true);
+
+    const voided = await voidRecordedRefund(db, {
+      refundId: first.refund.id,
+      idempotencyKey: `void:${first.refund.id}`,
+    });
+    assert.equal(voided.ok, true);
+    assert.equal((await totals(id)).e, 0, 'the void removed the external amount');
+
+    const replayOld = await recordExternalRefund(db, {
+      orderId: id,
+      amountCents: 2500,
+      note: null,
+      idempotencyKey: staleKey,
+    });
+    assert.equal(replayOld.ok, false, 'the old key shape stays spent');
+    assert.equal(replayOld.reason, 'duplicate');
+
+    const freshKey = `${staleKey}nonce-b`;
+    const corrected = await recordExternalRefund(db, {
+      orderId: id,
+      amountCents: 2500,
+      note: null,
+      idempotencyKey: freshKey,
+    });
+    assert.equal(corrected.ok, true, 'fresh nonce after void is a real entry');
+    const t = await totals(id);
+    assert.equal(t.e, 2500, 'the external component moves again');
+    assert.equal(t.r, 2500);
+
+    const replayFresh = await recordExternalRefund(db, {
+      orderId: id,
+      amountCents: 2500,
+      note: null,
+      idempotencyKey: freshKey,
+    });
+    assert.equal(replayFresh.ok, false, 'replaying the corrected key is still a double-click');
+    assert.equal(replayFresh.reason, 'duplicate');
+    assert.equal((await totals(id)).e, 2500, 'replay must not increment');
   });
 
   await check('provider-authoritative refunds cannot be voided', async () => {
@@ -634,6 +754,141 @@ try {
     });
     assert.equal(await openReviewIfOverRefunded(db, id), null);
     assert.equal((await reviewOf(id)).rr, null);
+  });
+
+  await check('the provider-refund boundary reviews an in-flight manual refund', async () => {
+    // The admin refund action syncs after the provider call. $60 was recorded
+    // by hand while that call was in flight, then the provider reports its own
+    // cumulative $100: both are real money and together exceed the order, so
+    // the shared boundary must leave the conflict visible.
+    const id = await newOrder({ method: 'stripe' });
+    await recordExternalRefund(db, { orderId: id, amountCents: 6000, idempotencyKey: 'boundary-conf' });
+    const { synced, conflict } = await syncProviderRefundWithReview(db, {
+      orderId: id,
+      cumulativeRefundedCents: 10000,
+      provider: 'stripe',
+      idempotencyKey: 'admin:provider-refund:boundary:10000',
+    });
+    assert.equal(synced.ok, true);
+    assert.equal(conflict, 'exceeds_order_total', 'the provider-refund path must flag this');
+    const t = await totals(id);
+    assert.equal(t.p, 10000);
+    assert.equal(t.e, 6000);
+    assert.equal(t.r, 10000, 'the generated aggregate clamps');
+    const review = await reviewOf(id);
+    assert.equal(review.rr, 'exceeds_order_total');
+    assert.equal(review.ra, null, 'the conflict still needs a human');
+  });
+
+  await check('the provider-refund boundary opens no review when the total fits', async () => {
+    const id = await newOrder({ method: 'stripe' });
+    await recordExternalRefund(db, { orderId: id, amountCents: 3000, idempotencyKey: 'boundary-ok' });
+    const { synced, conflict } = await syncProviderRefundWithReview(db, {
+      orderId: id,
+      cumulativeRefundedCents: 4000,
+      provider: 'stripe',
+      idempotencyKey: 'admin:provider-refund:boundary:4000',
+    });
+    assert.equal(synced.ok, true);
+    assert.equal(conflict, null);
+    assert.equal((await reviewOf(id)).rr, null);
+  });
+
+  console.log('provider refund decreases');
+
+  const correctionRows = async (id) =>
+    (await listRefunds(db, id)).filter((r) => r.kind === 'provider_correction');
+
+  await check('a failed refund lowers the provider total and is flagged once', async () => {
+    // $100 refunded, then Stripe reports the refund failed and the charge's
+    // cumulative amount_refunded drops to $20. The provider is authoritative,
+    // so the order must follow — visibly, not by silently rewriting history.
+    const id = await withPi('pi_dec');
+    await syncProviderRefund(db, {
+      orderId: id,
+      cumulativeRefundedCents: 10000,
+      provider: 'stripe',
+      idempotencyKey: 'dec-full',
+    });
+    assert.equal((await totals(id)).status, 'refunded');
+
+    const input = evt({
+      eventId: 'ev_dec',
+      providerPaymentId: 'pi_dec',
+      cumulativeRefundedCents: 2000,
+      allowDecrease: true,
+    });
+    await persistRefundEvent(db, 'stripe', input);
+    const out = await applyRefundEvent(db, 'stripe', input);
+
+    assert.equal(out.status, 'review');
+    assert.equal(out.reason, 'provider_refund_decreased');
+    const t = await totals(id);
+    assert.equal(t.p, 2000, 'provider component follows the decrease');
+    assert.equal(t.r, 2000, 'derived aggregate follows it too');
+    assert.equal(t.status, 'paid', 'no longer fully refunded');
+    const rows = await correctionRows(id);
+    assert.equal(rows.length, 1, 'exactly one correction row');
+    assert.equal(rows[0].amount_cents, -8000, 'the ledger records the negative delta');
+    assert.equal(rows[0].status, 'succeeded');
+    const review = await reviewOf(id);
+    assert.equal(review.rr, 'provider_refund_decreased');
+    assert.equal(review.ra, null, 'a correction needs a human to look at it');
+    assert.equal((await eventStatus('ev_dec')).status, 'processed');
+  });
+
+  await check('replaying the same decrease adds no second correction', async () => {
+    const id = await withPi('pi_dec_replay');
+    await syncProviderRefund(db, {
+      orderId: id,
+      cumulativeRefundedCents: 10000,
+      provider: 'stripe',
+      idempotencyKey: 'dec-replay-full',
+    });
+    const input = evt({
+      eventId: 'ev_dec_replay',
+      providerPaymentId: 'pi_dec_replay',
+      cumulativeRefundedCents: 2000,
+      allowDecrease: true,
+    });
+    await persistRefundEvent(db, 'stripe', input);
+    assert.equal((await applyRefundEvent(db, 'stripe', input)).status, 'review');
+    const before = await totals(id);
+
+    // Stripe redelivers the same event id; the stored event is reused.
+    await persistRefundEvent(db, 'stripe', input);
+    const out = await applyRefundEvent(db, 'stripe', input);
+
+    assert.equal(out.status, 'no_change', 'the replay falls through to the no-op sync');
+    const after = await totals(id);
+    assert.equal(after.p, before.p, 'replay must not lower again');
+    assert.equal(after.r, before.r);
+    assert.equal((await correctionRows(id)).length, 1, 'no second ledger row');
+  });
+
+  await check('a lower total WITHOUT allowDecrease stays monotonic', async () => {
+    // charge.refunded repeats its cumulative total on every redelivery, so a
+    // lower number there is an out-of-order event, not a decrease.
+    const id = await withPi('pi_mono_dec');
+    await syncProviderRefund(db, {
+      orderId: id,
+      cumulativeRefundedCents: 10000,
+      provider: 'stripe',
+      idempotencyKey: 'mono-dec-full',
+    });
+    const input = evt({
+      eventId: 'ev_mono_dec',
+      providerPaymentId: 'pi_mono_dec',
+      cumulativeRefundedCents: 2000,
+    });
+    await persistRefundEvent(db, 'stripe', input);
+    const out = await applyRefundEvent(db, 'stripe', input);
+
+    assert.equal(out.status, 'no_change');
+    const t = await totals(id);
+    assert.equal(t.p, 10000, 'ordinary charge.refunded must not regress');
+    assert.equal(t.status, 'refunded');
+    assert.equal((await correctionRows(id)).length, 0, 'no correction row');
   });
 
   console.log('reconciliation queue');

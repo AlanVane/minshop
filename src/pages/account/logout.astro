@@ -1,7 +1,11 @@
 ---
 export const prerender = false;
 import { clearCustomerSession } from '../../features/auth/customer';
-// Clear the customer session cookie and return to the storefront.
+// Clear the customer session cookie and return to the storefront. POST only:
+// a cross-site link could otherwise sign the shopper out.
+if (Astro.request.method !== 'POST') {
+  return new Response(null, { status: 405, headers: { Allow: 'POST' } });
+}
 clearCustomerSession(Astro.cookies);
 return Astro.redirect('/', 303);
 ---

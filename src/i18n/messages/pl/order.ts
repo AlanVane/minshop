@@ -34,4 +34,6 @@ export const order = {
 
   // Carriers that have no brand name of their own
   'order.carrier.other': 'Inny',
+  "order.shipments.heading": "Shipments",
+  "order.shipments.package": "Package {number}",
 } satisfies Catalog;

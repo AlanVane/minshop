@@ -29,4 +29,6 @@ export const order = {
   "order.download.refunded": "訂單已全額退款，無法下載。",
   "order.download.fileUnavailable": "檔案暫時無法取得",
   "order.carrier.other": "其他",
+  "order.shipments.heading": "Shipments",
+  "order.shipments.package": "Package {number}",
 } satisfies Catalog;

@@ -125,6 +125,7 @@ export const adminProducts = {
   "adminProducts.api.chooseImage": "請選擇圖片。",
   "adminProducts.api.imageNotFound": "找不到圖片。",
   "adminProducts.api.unknownAction": "未知的操作。",
+  "adminProducts.api.staleEdit": "此商品已在其他分頁或工作階段變更。請重新載入編輯頁，合併變更後再儲存。",
   "adminProducts.categories.title": "商品分類",
   "adminProducts.categories.newCategory": "新增分類",
   "adminProducts.categories.colName": "名稱",

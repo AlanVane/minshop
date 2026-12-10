@@ -299,17 +299,35 @@ export async function reserveInventory(
   await releaseExpiredReservations(db, 50, purger);
 
   const targets = aggregateStockTargets(items);
-  const checks: string[] = [];
-  const checkValues: number[] = [];
-  for (const target of targets) {
-    if (target.variantId == null) {
-      checks.push('COALESCE((SELECT stock FROM products WHERE id = ? AND active = 1), -1) >= ?');
-      checkValues.push(target.productId, target.quantity);
-    } else {
-      checks.push('COALESCE((SELECT stock FROM product_variants WHERE id = ? AND active = 1), -1) >= ?');
-      checkValues.push(target.variantId, target.quantity);
-    }
-  }
+  // One JSON array per stock table keeps the check independent of cart size.
+  // Per-target placeholders crossed D1's 100-bound-parameter cap at ~49 distinct
+  // products; this uses two binds total and stays atomic inside the INSERT.
+  const productStock = JSON.stringify(
+    targets
+      .filter((target) => target.variantId == null)
+      .map((target) => ({ id: target.productId, qty: target.quantity })),
+  );
+  const variantStock = JSON.stringify(
+    targets
+      .filter((target) => target.variantId != null)
+      .map((target) => ({ id: target.variantId, qty: target.quantity })),
+  );
+  const inStockSql = `
+    NOT EXISTS (
+      SELECT 1 FROM json_each(?) AS target
+      WHERE COALESCE(
+        (SELECT stock FROM products
+          WHERE id = json_extract(target.value, '$.id') AND active = 1), -1
+      ) < json_extract(target.value, '$.qty')
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM json_each(?) AS target
+      WHERE COALESCE(
+        (SELECT stock FROM product_variants
+          WHERE id = json_extract(target.value, '$.id') AND active = 1), -1
+      ) < json_extract(target.value, '$.qty')
+    )
+  `;
 
   let results: D1Result<(StockUpdateRow & { public_id?: string })>[] | null = null;
   let claimedItems: ReservationItem[] = [];
@@ -333,11 +351,18 @@ export async function reserveInventory(
       .prepare(
         `INSERT INTO checkout_reservations (public_id, items, payment_method, expires_at)
          SELECT ?, ?, ?, datetime('now', ?)
-          WHERE ${checks.join(' AND ')}
+          WHERE ${inStockSql}
          ON CONFLICT(public_id) DO NOTHING
          RETURNING public_id`,
       )
-      .bind(publicId, JSON.stringify(claimedItems), paymentMethod, `+${ttlSeconds} seconds`, ...checkValues);
+      .bind(
+        publicId,
+        JSON.stringify(claimedItems),
+        paymentMethod,
+        `+${ttlSeconds} seconds`,
+        productStock,
+        variantStock,
+      );
     // Release 1 writes no claims, so the decrement results sit at a different
     // offset there. Index off the statements actually batched, never off the
     // item count — getting this wrong silently skips every stock purge.

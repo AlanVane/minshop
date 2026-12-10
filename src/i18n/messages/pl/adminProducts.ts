@@ -155,6 +155,7 @@ export const adminProducts = {
   'adminProducts.api.chooseImage': 'Wybierz obraz.',
   'adminProducts.api.imageNotFound': 'Nie znaleziono obrazu.',
   'adminProducts.api.unknownAction': 'Nieznana akcja.',
+  "adminProducts.api.staleEdit": "Ten produkt zmienił się w innej karcie lub sesji. Odśwież stronę edycji i scal zmiany przed ponownym zapisem.",
 
   // Category list, new, and edit (src/pages/admin/categories/**).
   'adminProducts.categories.title': 'Kategorie',
