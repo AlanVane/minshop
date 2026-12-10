@@ -62,13 +62,12 @@ P3 同日处理 62/62：57 项修复、5 项接受，逐项见 `docs/review-2026
 
 执行：`npm run db:migrate:remote`。这不是代码修改，需要明确批准后才能运行。当前决定：暂不执行，部署时按顺序应用 0048–0056。C-F1 已在本批修复，因此修复后的 0052–0056 可以一起应用；`0055` 必须先于产品编辑 CAS 的代码部署，`0056` 必须先于 C&D terminal 状态的代码部署。`bash test/integration/migration-upgrade.sh` 已在本地演练“已有数据的库升级”，首次部署步骤见 README 的 Database migrations 一节。
 
-### 9. 当前工作区未提交（P1–P3 评审修复）
+### 9. P1–P3 评审修复已提交并合并（完成）
 
-状态：2026-12-10 的 P1/P2/P3 修复仍在工作区，未提交、未 push、未部署；当前有 162 个变更（125 modified、36 untracked、1 deleted）。此前 magic-link、webhook、OpenNode sweep 等批次已按语义提交并合并到本地 `main`；本轮修复需要单独按语义分组提交。
+状态：2026-12-10 的修复按三个语义提交落到 `feat/multi-shipment`，PR #18 已合并到 `main`（merge commit `db4ed74`）；main 工作区干净，CI 通过。未部署、未执行远程迁移。
 
-### 10. 过期资料与分支清理（部分处理）
+### 10. 过期资料与分支清理（完成）
 
-- `docs/fork-review-2026-12-07.md`、`docs/pr-review-2026-12-07.md` 基于 `c964bf74`，其中多数 Wave 1/2 项已经合并，继续保留可能误导。
-- 本地 `merge/pr-*` 分支和与 `main` 无独有提交的 `fix/*` 分支可以清理。
-
-状态：保留三份历史评审文档。`fix/pending-tasks` 已合并到 `main` 并删除；`fix/astro-file-url`、`fix/zip-mime` 已删除；干净的 `merge/pr-*` worktree 和分支已删除。其余 23 个 worktree 有 staged 变更，未强制删除，对应分支保留。
+- 三份历史评审文档保留，作为历史记录。
+- 23 个旧的 `merge/pr-*` worktree 已审计：所有 staged blob 和分支提交都在 main 历史中，没有独有内容；worktree、本地分支、远端分支和 tracking ref 已全部删除。
+- 当前只剩 `main` 分支和主 worktree。
