@@ -101,12 +101,13 @@ P3 同日处理 62/62：57 项修复、5 项接受，逐项见 `docs/review-2026
 
 ### 9. P1–P3 评审修复已提交并合并（完成）
 
-状态：2026-12-10 的修复按语义提交落到 `feat/multi-shipment`，PR #18 已合并到 `main`（`db4ed74`）并 push；Verify workflow 在 `db4ed74` 上通过。2026-12-13 重审的 11 个 P2 已修，17 个 P3 已修、3 个延后、1 个接受，见本节顶部。修复提交在 `fix/review-p2-p3`（`3d9ac3c`、`e2f1a2d`）并已 push；R-A5、R-B6、R-B7、R-C5 的修复已提交、未 push。未部署、未执行远程迁移。
+状态：2026-12-10 的修复按语义提交落到 `feat/multi-shipment`，PR #18 已合并到 `main`（`db4ed74`）并 push；Verify workflow 在 `db4ed74` 上通过。2026-12-13 重审的 11 个 P2 已修，20 个 P3 已修、1 个接受，见本节顶部。修复提交在 `fix/review-p2-p3` 并已 push；PR #20 已创建，等待合并。未部署、未执行远程迁移。
 
 ### 10. 过期资料与分支清理（部分处理）
 
 - `docs/fork-review-2026-12-07.md`、`docs/pr-review-2026-12-07.md` 基于 `c964bf74`，其中多数 Wave 1/2 项已经合并，继续保留可能误导。
 - 23 个旧 `merge/pr-*` worktree 已清理，当前只有主 worktree。
-- 本地仍有未合并的 `chore/post-merge-wrap-up`（docs 收尾和 `create-minshop` 0.3.0），远端有 `fix/lockfile-registry`；本轮未动这些分支。
+- `chore/post-merge-wrap-up` 已通过 PR #19 合入 `main`，`create-minshop` 升到 0.3.0。
+- 远端 `fix/lockfile-registry` 仍保留，未合并。
 
-状态：保留三份历史评审文档。上述两个分支待决定合入或删除。
+状态：保留三份历史评审文档。PR #20 合并后删除 `fix/review-p2-p3`；`chore/post-merge-wrap-up` 可清理。
