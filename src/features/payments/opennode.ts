@@ -13,6 +13,8 @@ import {
 } from './lightning/pending';
 import { toMajorUnits } from '../../money';
 import { storeI18n } from '../../i18n/index.ts';
+import { constantTimeEqual } from '../auth/session.ts';
+import { fetchWithTimeout } from '../http/timeout.ts';
 
 /**
  * OpenNode — hosted Lightning checkout (custodial processor). Behaves like Stripe:
@@ -37,7 +39,7 @@ async function retrieveCharge(
   apiKey: string,
   chargeId: string,
 ): Promise<OpenNodeCharge> {
-  const res = await fetch(`${base}/v1/charge/${encodeURIComponent(chargeId)}`, {
+  const res = await fetchWithTimeout(`${base}/v1/charge/${encodeURIComponent(chargeId)}`, {
     headers: { Authorization: apiKey },
   });
   if (!res.ok) throw new Error(`OpenNode charge lookup failed: ${res.status}`);
@@ -79,9 +81,19 @@ export async function settleOpenNodeCharge(
       order: pendingToPaidOrder(pending),
     };
   }
-  // OpenNode treats these as terminal non-payments. expired is time-based;
-  // failed/underpaid mean the charge will not settle at the expected amount.
-  if (status === 'expired' || status === 'failed' || status === 'underpaid') {
+  // expired and failed are terminal non-payments. underpaid is different: the
+  // customer's sats may already be with the merchant, so releasing stock and
+  // forgetting the charge would lose money. Park it for a human instead.
+  if (status === 'underpaid') {
+    await db
+      .prepare(
+        "UPDATE pending_payments SET status = 'review' WHERE payment_hash = ? AND status = 'pending'",
+      )
+      .bind(chargeId)
+      .run();
+    return { type: 'opennode.underpaid' };
+  }
+  if (status === 'expired' || status === 'failed') {
     return { type: `opennode.${status}`, releaseReservationId: pending.public_id };
   }
   return { type: `opennode.${status || 'unknown'}` };
@@ -117,7 +129,7 @@ export function createOpenNodeProvider(
       const origin = new URL(params.successUrl).origin;
       const publicId = params.metadata?.public_id ?? crypto.randomUUID();
 
-      const res = await fetch(`${base}/v1/charges`, {
+      const res = await fetchWithTimeout(`${base}/v1/charges`, {
         method: 'POST',
         headers: { Authorization: apiKey, 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -186,7 +198,7 @@ export function createOpenNodeProvider(
       if (!id || !hashedOrder) throw new Error('OpenNode: webhook missing id/hashed_order');
 
       const expected = await hmacSha256Hex(apiKey, id);
-      if (hashedOrder.toLowerCase() !== expected) {
+      if (!constantTimeEqual(hashedOrder.toLowerCase(), expected)) {
         throw new Error('OpenNode: bad webhook signature');
       }
       return settleOpenNodeCharge(db, apiKey, base, id);

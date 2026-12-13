@@ -6,6 +6,7 @@ import type {
   LightningWebhookEvent,
 } from './backend';
 import { POLL_TIMEOUT_MS } from './backend';
+import { fetchWithTimeout } from '../../http/timeout.ts';
 
 /**
  * phoenixd backend — ACINQ's self-custodial headless Lightning daemon.
@@ -48,7 +49,7 @@ export function createPhoenixdBackend(baseUrl: string, password: string): Lightn
       if (p.externalId) body.set('externalId', p.externalId);
       if (p.expirySeconds) body.set('expirySeconds', String(p.expirySeconds));
 
-      const res = await fetch(`${base}/createinvoice`, {
+      const res = await fetchWithTimeout(`${base}/createinvoice`, {
         method: 'POST',
         headers: { Authorization: auth, 'content-type': 'application/x-www-form-urlencoded' },
         body,
@@ -64,7 +65,7 @@ export function createPhoenixdBackend(baseUrl: string, password: string): Lightn
       // page re-polls on a refresh loop — an unbounded fetch against a slow node
       // held the page for 19s+ in production. A timeout throws, the caller's
       // catch renders the page, and the refresh loop retries.
-      const res = await fetch(`${base}/payments/incoming/${encodeURIComponent(paymentHash)}`, {
+      const res = await fetchWithTimeout(`${base}/payments/incoming/${encodeURIComponent(paymentHash)}`, {
         headers: { Authorization: auth },
         signal: AbortSignal.timeout(POLL_TIMEOUT_MS),
       });

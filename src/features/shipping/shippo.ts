@@ -24,6 +24,7 @@ import { enI18n, type I18n } from "../../i18n/core.ts";
 import { toMajorUnits, toMinorUnits } from "../../money.ts";
 import type { CustomsDeclaration } from "./customs.ts";
 import type { WeightUnit } from "./weight.ts";
+import { fetchWithTimeout } from '../http/timeout.ts';
 
 const SHIPPO_BASE = "https://api.goshippo.com";
 
@@ -167,7 +168,7 @@ async function shippo(
 ): Promise<LabelResult<unknown>> {
   let res: Response;
   try {
-    res = await fetch(`${SHIPPO_BASE}${path}`, {
+    res = await fetchWithTimeout(`${SHIPPO_BASE}${path}`, {
       method: init?.method ?? "GET",
       headers: {
         authorization: `ShippoToken ${token}`,

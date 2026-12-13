@@ -15,6 +15,7 @@ import { listOrderSnapshotIssues, recordPaidOrder, resolveSnapshotIssue } from '
 import { pendingToPaidOrder } from '../../src/features/payments/lightning/pending.ts';
 import {
   claimNotification,
+  markNotificationFailed,
   markNotificationSent,
   MAX_ATTEMPTS,
 } from '../../src/features/email/outboxStore.ts';
@@ -37,7 +38,7 @@ try {
     // The columns recordPaidOrder and the expired-reservation guard touch.
     "CREATE TABLE pending_payments (public_id TEXT UNIQUE, payment_hash TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'pending', reservation_id TEXT, backend TEXT, expires_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')))",
     // Outbox rows are born inside the same batch (0032).
-    "CREATE TABLE order_notifications (order_id INTEGER NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0, lease_expires_at TEXT, last_error TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')), sent_at TEXT, PRIMARY KEY (order_id, kind))",
+    "CREATE TABLE order_notifications (order_id INTEGER NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0, lease_expires_at TEXT, next_attempt_at TEXT, last_error TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')), sent_at TEXT, PRIMARY KEY (order_id, kind))",
   ]) {
     await db.exec(sql);
   }
@@ -526,6 +527,33 @@ try {
   // ...while the live claim's (token 2) does.
   await markNotificationSent(db, nid, KIND, 2);
   assert.equal((await notifRow()).state, 'sent');
+
+  // A failed send waits for its backoff instead of burning the next cron tick.
+  const BACKOFF_KIND = 'backoff-test';
+  await db
+    .prepare("INSERT INTO order_notifications (order_id, kind) VALUES (?, ?)")
+    .bind(nid, BACKOFF_KIND)
+    .run();
+  assert.equal(await claimNotification(db, nid, BACKOFF_KIND), 1);
+  await markNotificationFailed(
+    db,
+    nid,
+    BACKOFF_KIND,
+    1,
+    new Error('provider down'),
+  );
+  assert.equal(
+    await claimNotification(db, nid, BACKOFF_KIND),
+    null,
+    'the next cron tick must respect next_attempt_at',
+  );
+  await db
+    .prepare(
+      "UPDATE order_notifications SET next_attempt_at = datetime('now', '-1 minute') WHERE order_id = ? AND kind = ?",
+    )
+    .bind(nid, BACKOFF_KIND)
+    .run();
+  assert.equal(await claimNotification(db, nid, BACKOFF_KIND), 2);
 
   // Spent-attempts park: an abandoned claim with no attempts left goes dead
   // instead of being reclaimed forever.

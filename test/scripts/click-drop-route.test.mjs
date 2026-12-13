@@ -47,6 +47,10 @@ describe('click_drop_push action', () => {
     expect(push.text).toContain('adminOrders.clickDrop.pushUncertain');
   });
 
+  it('pushes only the snapshot physical lines', () => {
+    expect(push.text).toContain('requires_shipping === 1');
+  });
+
   it('records the remote id after a successful push', () => {
     const pushAt = push.text.indexOf('pushOrderToClickDrop(');
     const recordAt = push.text.indexOf('recordClickDropPush(');

@@ -14,6 +14,7 @@ import type {
   PaymentProvider,
   WebhookResult,
 } from "./provider";
+import { fetchWithTimeout } from '../http/timeout.ts';
 
 /**
  * Paystack — hosted checkout for Nigerian, Ghanaian, South African, Kenyan,
@@ -252,7 +253,7 @@ async function paystackFetch<T>(
   const headers = new Headers(init.headers);
   headers.set("authorization", `Bearer ${config.secretKey}`);
   if (init.body != null) headers.set("content-type", "application/json");
-  const response = await fetch(`${baseUrl(config)}${path}`, {
+  const response = await fetchWithTimeout(`${baseUrl(config)}${path}`, {
     ...init,
     headers,
   });

@@ -30,6 +30,7 @@ import {
   type ShipFrom,
 } from "./labelProvider.ts";
 import type { WeightUnit } from "./weight.ts";
+import { fetchWithTimeout } from '../http/timeout.ts';
 
 const LIVE_QUOTE =
   "https://services3.transglobalexpress.co.uk/Quote/V2/GetQuote";
@@ -328,7 +329,7 @@ async function tgePost(
 ): Promise<LabelResult<unknown>> {
   let res: Response;
   try {
-    res = await fetch(url, {
+    res = await fetchWithTimeout(url, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({

@@ -6,7 +6,7 @@
 
 ## 2026-12-13 重审新增事项
 
-来源：`docs/review-2026-12-09.md` 的“2026-12-13 重审”。基线 `db4ed74`，先做只读复核（`npm run verify` 136 文件 / 1406 测试），随后修复全部 11 个 P2；P3 未改。修复后 `npm run verify` 通过（137 文件 / 1423 测试，日志 `/tmp/opencode/review-2026-12-13/verify-p2-final.log`）。7 个旧 P1 仍关闭；没有新 P0/P1。
+来源：`docs/review-2026-12-09.md` 的“2026-12-13 重审”。基线 `db4ed74`，先做只读复核（`npm run verify` 136 文件 / 1406 测试），随后修复全部 11 个 P2 和 13 个 P3；7 个 P3 延后、1 个接受。修复后 `npm run verify` 通过（137 文件 / 1430 测试，日志 `/tmp/opencode/review-2026-12-13/verify-p3-final.log`）。7 个旧 P1 仍关闭；没有新 P0/P1。
 
 P2（已修，2026-12-13；逐项修复与证据见评审报告的“P2 修复状态”）：
 
@@ -22,11 +22,12 @@ P2（已修，2026-12-13；逐项修复与证据见评审报告的“P2 修复�
 - R-D1（3.2-3 残留）：Lightning 节点错误或超出 sweep limit 时，worker 的 generic sweep 和 `reserveInventory` 预清理仍会释放其 reservation。只对 Lightning 行加 pending_payments 守卫（Demo 仍需 generic 释放），并给 retired backend 超时回退。
 - R-D2（3.2-1 残留）：`npm run db:migrate:remote` 绕过 `migrations/DO-NOT-APPLY`。加 guarded wrapper。
 
-P3 决定：
+P3 处理（2026-12-13）：
 
-- 下一批修：R-A4、R-A6、R-A7、R-B3、R-B4、R-B5、R-C7、R-C8、R-C9、R-D3、R-D4、R-D6、R-D8。
-- 延后：R-A5、R-B6、R-B7、R-C5、R-C6、R-D5、R-D7。
-- 接受：R-C10（0036 明确 NULL 不发货；如出现真实无地址 legacy 订单再加修复入口）。
+- 已修 13 项：R-A4、R-A6、R-A7、R-B3、R-B4、R-B5、R-C7、R-C8、R-C9、R-D3、R-D4、R-D6、R-D8。逐项见评审报告的“P3 处理状态”。
+- 延后 7 项：R-A5、R-B6、R-B7、R-C5、R-C6、R-D5、R-D7。
+- 接受 1 项：R-C10（0036 明确 NULL 不发货；如出现真实无地址 legacy 订单再加修复入口）。
+- P3 修复后 `npm run verify` 通过（137 文件 / 1430 测试，日志 `/tmp/opencode/review-2026-12-13/verify-p3-final.log`）。
 
 逐项位置、触发和证据见评审报告的“2026-12-13 重审”。
 
@@ -84,9 +85,9 @@ P3 同日处理 62/62：57 项修复、5 项接受，逐项见 `docs/review-2026
 
 ### 8. 远端 D1 迁移（部署前必须，暂不执行）
 
-`0048_normalize_order_emails.sql` 到 `0058_click_drop_push_uncertain.sql` 尚未应用到远程 D1。
+`0048_normalize_order_emails.sql` 到 `0059_order_notification_backoff.sql` 尚未应用到远程 D1。
 
-执行：`npm run db:migrate:remote`（已改为 guarded wrapper，`migrations/DO-NOT-APPLY` 存在时会拒绝）。这不是代码修改，需要明确批准后才能运行。当前决定：暂不执行，部署时按顺序应用 0048–0058。C-F1 已在本批修复，因此修复后的 0052–0056 可以一起应用；`0055` 必须先于产品编辑 CAS 的代码部署，`0056` 必须先于 C&D terminal 状态的代码部署，`0057` 必须先于退款事件重试的代码部署，`0058` 必须先于 C&D uncertain 标记的代码部署。`bash test/integration/migration-upgrade.sh` 已在本地演练“已有数据的库升级”，首次部署步骤见 README 的 Database migrations 一节。
+执行：`npm run db:migrate:remote`（已改为 guarded wrapper，`migrations/DO-NOT-APPLY` 存在时会拒绝）。这不是代码修改，需要明确批准后才能运行。当前决定：暂不执行，部署时按顺序应用 0048–0059。C-F1 已在本批修复，因此修复后的 0052–0056 可以一起应用；`0055` 必须先于产品编辑 CAS 的代码部署，`0056` 必须先于 C&D terminal 状态的代码部署，`0057` 必须先于退款事件重试的代码部署，`0058` 必须先于 C&D uncertain 标记的代码部署，`0059` 必须先于 outbox 退避的代码部署。`bash test/integration/migration-upgrade.sh` 已在本地演练“已有数据的库升级”，首次部署步骤见 README 的 Database migrations 一节。
 
 ### 9. P1–P3 评审修复已提交并合并（完成）
 

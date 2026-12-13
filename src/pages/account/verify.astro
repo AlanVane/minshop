@@ -5,15 +5,16 @@ import {
   verifyLoginToken,
   setCustomerSession,
 } from '../../features/auth/customer';
+import { secureCookieFor } from '../../features/auth/session.ts';
 
 // Consume a magic link: verify the token → set the session cookie → /account.
-// Invalid/expired → back to login with a hint. (Cookie is Secure only over https,
-// so it works in local http dev too.)
+// Invalid/expired → back to login with a hint. The cookie is Secure except on
+// loopback / .localhost, so local http dev still works.
 if (!(await accountsEnabled())) return Astro.redirect('/', 303);
 
 const email = await verifyLoginToken(Astro.url.searchParams.get('token'));
 if (!email) return Astro.redirect('/account/login?error=expired', 303);
 
-await setCustomerSession(Astro.cookies, email, Astro.url.protocol === 'https:');
+await setCustomerSession(Astro.cookies, email, secureCookieFor(Astro.url));
 return Astro.redirect('/account', 303);
 ---

@@ -12,6 +12,7 @@ import {
   pendingToPaidOrder,
 } from './lightning/pending';
 import { toMajorUnits, toMinorUnits, currencyDecimals } from '../../money';
+import { fetchWithTimeout } from '../http/timeout.ts';
 
 /**
  * SumUp — hosted card checkout. createCheckout returns a SumUp-hosted page URL;
@@ -55,7 +56,7 @@ async function sumupFetch<T>(
   const headers = new Headers(init.headers);
   headers.set('authorization', `Bearer ${config.apiKey}`);
   headers.set('content-type', 'application/json');
-  const response = await fetch(`${baseUrl(config)}${path}`, { ...init, headers });
+  const response = await fetchWithTimeout(`${baseUrl(config)}${path}`, { ...init, headers });
   if (!response.ok) {
     const detail = (await response.text()).slice(0, 500);
     throw new Error(`SumUp ${path} failed (${response.status}): ${detail}`);

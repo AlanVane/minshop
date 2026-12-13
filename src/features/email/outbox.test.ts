@@ -35,6 +35,7 @@ interface Row {
   state: string;
   attempts: number;
   lease_expires_at: string | null;
+  next_attempt_at?: string | null;
   last_error: string | null;
 }
 
@@ -102,10 +103,22 @@ function fakeDb(rows: Row[]): D1Database {
                 return {};
               }
               if (sql.startsWith(`UPDATE order_notifications\n          SET state = ?`)) {
-                const [state, err, id, kind, attempts] = args as [string, string, number, string, number];
+                const [state, err, , id, kind, attempts] = args as [
+                  string,
+                  string,
+                  string,
+                  number,
+                  string,
+                  number,
+                ];
                 const r = find(id, kind);
                 if (r?.state === 'processing' && r.attempts === attempts)
-                  Object.assign(r, { state, last_error: err, lease_expires_at: null });
+                  Object.assign(r, {
+                    state,
+                    last_error: err,
+                    lease_expires_at: null,
+                    next_attempt_at: state === 'dead' ? null : '2999-01-01 00:00:00',
+                  });
                 return {};
               }
               throw new Error(`unexpected run(): ${sql}`);

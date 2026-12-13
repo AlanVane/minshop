@@ -4,6 +4,7 @@ import type Stripe from 'stripe';
 import {
   inspectStripeSession,
   recordStripePending,
+  isStripeRefundStateEvent,
   stripeRefundIdempotencyKey,
   stripeRefundResult,
   stripeRefundSync,
@@ -259,6 +260,19 @@ describe('stripeRefundSync', () => {
         true,
       ),
     ).toBeNull();
+  });
+});
+
+describe('isStripeRefundStateEvent', () => {
+  it('accepts every event that may lower the provider total', () => {
+    expect(isStripeRefundStateEvent('charge.refund.updated')).toBe(true);
+    expect(isStripeRefundStateEvent('refund.updated')).toBe(true);
+    expect(isStripeRefundStateEvent('refund.failed')).toBe(true);
+  });
+
+  it('keeps creation events monotonic', () => {
+    expect(isStripeRefundStateEvent('charge.refunded')).toBe(false);
+    expect(isStripeRefundStateEvent('checkout.session.completed')).toBe(false);
   });
 });
 

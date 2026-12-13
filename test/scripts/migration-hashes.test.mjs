@@ -14,11 +14,11 @@ import { describe, expect, it } from 'vitest';
  * rewrite has to be deliberate: delete the entry in the same commit that breaks
  * the schema history, and the diff says why.
  *
- * Known exception, recorded once: 3a9bd59 rewrote COMMENTS in 0025_refunds.sql
- * (the refunded_cents explanation) after the migration had shipped. Comment-only,
- * no runtime effect, so its hash below is the post-edit file and no store is
- * inconsistent. It stays an exception, not a precedent: the next edit to an
- * applied migration is a new migration.
+ * Known comment-only corrections: 3a9bd59 rewrote COMMENTS in 0025_refunds.sql,
+ * and 2026-12-13 corrected the retry claims in 0052/0053 before any remote
+ * application. None changed runtime SQL, so the hashes below are the post-edit
+ * files. These stay exceptions, not a precedent: the next edit to an applied
+ * migration is a new migration.
  *
  * Files that are not listed are NOT an error. A new additive migration should
  * not have to edit this file to merge, so only baselined names are checked.
@@ -79,8 +79,8 @@ const BASELINE = {
   '0049_order_snapshot_issues.sql': '2b68c189a2df76e37b63a0baecb26c4265817c7ecd051d8078761dcbee63f753',
   '0050_query_indexes.sql': 'd52882ce548686fcb70de8df3e6e7a0b157cce01d9f0ac68ab1a5210599a4c9c',
   '0051_customer_login_nonces.sql': '4af1760daed1a0b007ca73864e3f99aa99c27aaf233272b97573dd7374d81f2d',
-  '0052_shipments.sql': 'a5084c5e15ccf952f89bb214defa78e844446e4ec0da53686724b819535c285b',
-  '0053_shipment_labels.sql': '2c54cbd8163667083c06b3233d963eb32697ad2f387ec41c478834c41964980c',
+  '0052_shipments.sql': 'ba7629e8531c04bd2e556e7f7d6b2311259d6afbb908ba468776926882b005f2',
+  '0053_shipment_labels.sql': 'a19a1c604a2164469b2d14ab9e2487cddd9bc9f63a5ab2544be01a712d8c48b1',
   '0054_shipment_projection.sql': '50241587a06bf3dc44690490bc38abffb2a4346ad1aa23d2cf9254f8c6b4579d',
   '0055_products_updated_at.sql': '45af0d4f0f7bf285caf0c323893269ab3b5c4c6679ef53ff1e2ca26964c87236',
   '0056_click_drop_sync_dead.sql': '559e38a0b7d7c2831ca92b985f8bd525d1f226e9e0e944f1a995959d080c9dd5',
@@ -90,6 +90,14 @@ const sha256 = (name) =>
   createHash('sha256')
     .update(readFileSync(new URL(name, MIGRATIONS)))
     .digest('hex');
+
+describe('migration checkout line endings', () => {
+  it('normalizes SQL files to LF so the byte hashes are stable on Windows', () => {
+    expect(readFileSync('.gitattributes', 'utf8')).toContain(
+      'migrations/*.sql text eol=lf',
+    );
+  });
+});
 
 describe('applied migrations are read-only', () => {
   const files = new Set(

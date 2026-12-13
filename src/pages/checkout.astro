@@ -106,6 +106,15 @@ let lines: CheckoutLine[] = [];
 if (productPublicId) {
   const product = await getProductByPublicId(env.DB, productPublicId);
   if (product && product.active) {
+    // Gate before the variant check: otherwise a missing/forged variant on a
+    // gated product redirects to its product page with the variant label,
+    // confirming the slug and label to an anonymous visitor.
+    if (
+      hideMembersOnlyProducts(Astro.locals.settings, Astro.locals.memberAuthenticated) &&
+      (await productRequiresMemberAccess(env.DB, product.id))
+    ) {
+      return Astro.redirect(memberLoginRedirect('/checkout'), 303);
+    }
     const variants = await listVariants(env.DB, product.id);
     const variant =
       variants.length > 0 && buyNowVariantId

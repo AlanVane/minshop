@@ -17,6 +17,7 @@ import { enI18n, type I18n } from "../../i18n/core.ts";
 import { toMajorUnits } from "../../money.ts";
 import { toIso3 } from "./iso3.ts";
 import type { Order, OrderItem, ShippingAddress } from "../orders/db.ts";
+import { fetchWithTimeout } from '../http/timeout.ts';
 
 const API_BASE = "https://api.parcel.royalmail.com/api/v1";
 /** C&D merchant UI — order detail path uses the numeric orderIdentifier. */
@@ -266,7 +267,7 @@ export async function pushOrderToClickDrop(
 
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}/orders`, {
+    res = await fetchWithTimeout(`${API_BASE}/orders`, {
       method: "POST",
       headers: {
         authorization: `Bearer ${apiKey}`,
@@ -379,7 +380,7 @@ export async function fetchClickDropOrder(
 ): Promise<ClickDropResult<ClickDropRemoteStatus>> {
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}/orders/${orderIdentifier}`, {
+    res = await fetchWithTimeout(`${API_BASE}/orders/${orderIdentifier}`, {
       headers: {
         authorization: `Bearer ${apiKey}`,
         accept: "application/json",

@@ -29,7 +29,7 @@ export interface PendingPayment {
   ship_address: string | null; // JSON (ShippingAddress) or null
   /** Explicit link for post-0021 rows; null preserves legacy settlement. */
   reservation_id: string | null;
-  status: string; // 'pending' | 'settled' | 'expired'
+  status: string; // 'pending' | 'settled' | 'expired' | 'review'
   expires_at: string | null;
   created_at: string;
 }

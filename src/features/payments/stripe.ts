@@ -277,6 +277,7 @@ export async function settleStripeSession(
 ): Promise<WebhookResult | null> {
   const stripe = new Stripe(secretKey, {
     httpClient: Stripe.createFetchHttpClient(),
+    timeout: 10_000,
   });
   return inspectStripeSession(stripe, sessionId, pending);
 }
@@ -324,6 +325,19 @@ export function stripeRefundIdempotencyKey(sessionId: string): string {
 }
 
 /**
+ * Events that may carry a refund-STATE change, including a decrease when a
+ * refund fails or is cancelled. `charge.refund.updated` is deprecated but still
+ * sent for refunds with a charge; `refund.updated` covers the rest.
+ */
+export function isStripeRefundStateEvent(type: string): boolean {
+  return (
+    type === 'charge.refund.updated' ||
+    type === 'refund.failed' ||
+    type === 'refund.updated'
+  );
+}
+
+/**
  * Normalize Stripe's refund status for the admin route. `pending` and
  * `requires_action` are real refunds that have not completed; treating them as
  * success would mark the order fully refunded and mail the customer before any
@@ -357,6 +371,7 @@ export function createStripeProvider(
 ): PaymentProvider {
   const stripe = new Stripe(secretKey, {
     httpClient: Stripe.createFetchHttpClient(),
+    timeout: 10_000,
   });
 
   return {
@@ -476,11 +491,8 @@ export function createStripeProvider(
       // reports a SMALLER `amount_refunded`. The event object is the Refund,
       // which does not carry the charge's running total, so re-read the charge
       // and let the sync correct the order downward.
-      if (
-        event.type === 'charge.refund.updated' ||
-        event.type === 'refund.failed'
-      ) {
-        const refund = event.data.object;
+      if (isStripeRefundStateEvent(event.type)) {
+        const refund = event.data.object as Stripe.Refund;
         const chargeId =
           typeof refund.charge === 'string'
             ? refund.charge

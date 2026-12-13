@@ -166,8 +166,11 @@ export async function claimNotification(
               attempts = attempts + 1,
               lease_expires_at = datetime('now', '+${LEASE_SECONDS} seconds')
         WHERE order_id = ? AND kind = ? AND attempts < ${MAX_ATTEMPTS}
-          AND (state = 'pending'
-               OR (state = 'processing' AND lease_expires_at < datetime('now')))
+          AND (
+            (state = 'pending'
+              AND (next_attempt_at IS NULL OR datetime(next_attempt_at) <= datetime('now')))
+            OR (state = 'processing' AND lease_expires_at < datetime('now'))
+          )
         RETURNING attempts`,
     )
     .bind(orderId, kind)
@@ -230,12 +233,17 @@ export async function markNotificationFailed(
   await db
     .prepare(
       `UPDATE order_notifications
-          SET state = ?, lease_expires_at = NULL, last_error = ?
+          SET state = ?, lease_expires_at = NULL, last_error = ?,
+              next_attempt_at = CASE
+                WHEN ? = 'dead' THEN NULL
+                ELSE datetime('now', '+' || (attempts * 5) || ' minutes')
+              END
         WHERE order_id = ? AND kind = ? AND state = 'processing' AND attempts = ?`,
     )
     .bind(
       terminal || attempts >= MAX_ATTEMPTS ? 'dead' : 'pending',
       message.slice(0, 500),
+      terminal || attempts >= MAX_ATTEMPTS ? 'dead' : 'pending',
       orderId,
       kind,
       attempts,

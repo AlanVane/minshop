@@ -11,6 +11,7 @@ import {
 } from './provider';
 import { createPendingPayment, getPendingByHash, pendingToPaidOrder } from './lightning/pending';
 import { toMajorUnits, toMinorUnits, currencyDecimals } from '../../money';
+import { fetchWithTimeout } from '../http/timeout.ts';
 
 /**
  * PayPal Checkout (Orders API v2). Hosted approval page; the return URL and the
@@ -67,7 +68,7 @@ async function accessToken(config: PayPalConfig): Promise<string> {
   if (cachedToken?.key === key && Date.now() < cachedToken.expiresAt - 60_000) {
     return cachedToken.token;
   }
-  const response = await fetch(`${baseUrl(config)}/v1/oauth2/token`, {
+  const response = await fetchWithTimeout(`${baseUrl(config)}/v1/oauth2/token`, {
     method: 'POST',
     headers: {
       authorization: `Basic ${btoa(`${config.clientId}:${config.clientSecret}`)}`,
@@ -96,7 +97,7 @@ async function paypalFetch<T>(
   headers.set('authorization', `Bearer ${token}`);
   headers.set('content-type', 'application/json');
   if (init.idempotencyKey) headers.set('PayPal-Request-Id', init.idempotencyKey);
-  const response = await fetch(`${baseUrl(config)}${path}`, { ...init, headers });
+  const response = await fetchWithTimeout(`${baseUrl(config)}${path}`, { ...init, headers });
   if (!response.ok) {
     const detail = (await response.text()).slice(0, 500);
     throw new Error(`PayPal ${path} failed (${response.status}): ${detail}`);

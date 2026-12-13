@@ -147,11 +147,29 @@ function cronsOf(config) {
   return [...crons].sort();
 }
 
+function settingsOf(config) {
+  return {
+    compatibility_date: config.compatibility_date ?? null,
+    compatibility_flags: config.compatibility_flags ?? [],
+    cache: config.cache ?? null,
+    observability: config.observability ?? null,
+    ratelimits: (config.ratelimits ?? [])
+      .map((entry) => ({
+        name: entry.name,
+        limit: entry.simple?.limit ?? null,
+        period: entry.simple?.period ?? null,
+      }))
+      .sort((a, b) => String(a.name).localeCompare(String(b.name))),
+  };
+}
+
 function factsOf(source, label) {
   const config = parseJsonc(source, label);
   return {
     bindings: [...new Set(bindingIdentifiers(config))].sort(),
     crons: cronsOf(config),
+    settings: settingsOf(config),
+    vars: config.vars ?? {},
   };
 }
 
@@ -174,6 +192,21 @@ function expectNoDrift(left, right, leftName, rightName) {
     `bindings in ${rightName} but missing from ${leftName}`,
   ).toEqual([]);
   expect(left.crons, `${leftName} and ${rightName} cron schedules differ`).toEqual(right.crons);
+  expect(
+    left.settings,
+    `${leftName} and ${rightName} runtime settings differ`,
+  ).toEqual(right.settings);
+
+  // Vars may intentionally differ: the template seeds wizard defaults, while a
+  // live store may rely on config.ts / D1. A key present in BOTH files with a
+  // different value is still drift.
+  const sharedKeys = Object.keys(left.vars).filter((key) => key in right.vars);
+  expect(
+    Object.fromEntries(sharedKeys.map((key) => [key, left.vars[key]])),
+    `${leftName} and ${rightName} shared vars differ`,
+  ).toEqual(
+    Object.fromEntries(sharedKeys.map((key) => [key, right.vars[key]])),
+  );
 }
 
 describe('wrangler config drift (working tree)', () => {

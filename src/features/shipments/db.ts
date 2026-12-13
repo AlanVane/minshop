@@ -329,7 +329,7 @@ export async function shipShipment(
           WHERE id = ? AND status = 'shipped' AND changes() > 0
          ON CONFLICT(order_id, kind) DO UPDATE SET
            state = 'pending', attempts = 0, lease_expires_at = NULL,
-           sent_at = NULL, last_error = NULL
+           next_attempt_at = NULL, sent_at = NULL, last_error = NULL
          WHERE order_notifications.state IN ('skipped', 'sent')`,
       )
       .bind(shipmentId),

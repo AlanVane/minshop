@@ -1,5 +1,7 @@
 -- 0053: move label state from the order to the shipment. Additive in intent,
--- but a primary-key change needs a table rebuild.
+-- but a primary-key change needs a table rebuild. The rebuild is one-shot; the
+-- guards below make a partial copy abort instead of dropping rows, but they do
+-- not make the DDL rerunnable.
 --
 -- The old `shipping_labels.shipment_id` was the provider's opaque quote id
 -- (Shippo shipment, TGE quote). The local package now also has an id, so the

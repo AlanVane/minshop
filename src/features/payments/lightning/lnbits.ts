@@ -6,6 +6,7 @@ import type {
   LightningWebhookEvent,
 } from './backend';
 import { POLL_TIMEOUT_MS } from './backend';
+import { fetchWithTimeout } from '../../http/timeout.ts';
 
 /**
  * LNbits backend — works against a self-hosted instance or a hosted/community
@@ -43,7 +44,7 @@ export function createLnbitsBackend(baseUrl: string, apiKey: string): LightningB
       for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
         let res: Response;
         try {
-          res = await fetch(`${base}/api/v1/payments`, { method: 'POST', headers, body });
+          res = await fetchWithTimeout(`${base}/api/v1/payments`, { method: 'POST', headers, body });
         } catch (e) {
           lastError = e instanceof Error ? e.message : String(e);
           if (attempt < MAX_ATTEMPTS) {
@@ -71,7 +72,7 @@ export function createLnbitsBackend(baseUrl: string, apiKey: string): LightningB
 
     async getIncoming(paymentHash: string): Promise<IncomingStatus> {
       // Bounded like phoenixd's — see POLL_TIMEOUT_MS in backend.ts.
-      const res = await fetch(`${base}/api/v1/payments/${encodeURIComponent(paymentHash)}`, {
+      const res = await fetchWithTimeout(`${base}/api/v1/payments/${encodeURIComponent(paymentHash)}`, {
         headers: { 'X-Api-Key': apiKey },
         signal: AbortSignal.timeout(POLL_TIMEOUT_MS),
       });

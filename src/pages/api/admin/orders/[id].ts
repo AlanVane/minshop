@@ -458,7 +458,12 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
     } catch {
       return fail(t("adminOrders.api.addressUnreadable"));
     }
-    const lines = await listOrderItems(env.DB, id);
+    // Digital lines travel on the order but not in the parcel. Declaring them
+    // in C&D would overstate contents, customs value and weight, so only the
+    // snapshot's physical lines are pushed.
+    const lines = (await listOrderItems(env.DB, id)).filter(
+      (line) => line.requires_shipping === 1,
+    );
     // C&D needs per-line customs facts and weights. Read them from the
     // catalogue (including inactive products — the order was sold when it was
     // active); a line whose product is gone passes nulls and C&D will reject it
@@ -814,6 +819,7 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
               price_cents: i.price_cents,
               quantity: i.quantity,
               product_id: i.product_id,
+              requires_shipping: i.requires_shipping,
             })),
             productsById,
             currency: existing.currency,
