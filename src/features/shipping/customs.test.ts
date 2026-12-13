@@ -173,6 +173,45 @@ describe('buildCustomsDeclaration', () => {
     expect(result.declaration.items).toHaveLength(1);
   });
 
+  it('trusts the order snapshot when the product flag changed later', () => {
+    const nowDigital = new Map([
+      [1, { ...products.get(1)!, requires_shipping: 0 }],
+    ]);
+    const kept = buildCustomsDeclaration({
+      lines: [
+        {
+          name: 'Tee',
+          price_cents: 2500,
+          quantity: 1,
+          product_id: 1,
+          requires_shipping: 1,
+        },
+      ],
+      productsById: nowDigital,
+      currency: 'GBP',
+      parcelWeightGrams: 300,
+    });
+    expect(kept.ok).toBe(true);
+    if (!kept.ok) return;
+    expect(kept.declaration.items).toHaveLength(1);
+
+    const dropped = buildCustomsDeclaration({
+      lines: [
+        {
+          name: 'PDF',
+          price_cents: 500,
+          quantity: 1,
+          product_id: 1,
+          requires_shipping: 0,
+        },
+      ],
+      productsById: products,
+      currency: 'GBP',
+      parcelWeightGrams: 300,
+    });
+    expect(dropped.ok).toBe(false);
+  });
+
   it('splits parcel weight when product weight is unknown', () => {
     const map = new Map([
       [

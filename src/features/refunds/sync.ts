@@ -45,9 +45,9 @@ export async function persistRefundEvent(
     .prepare(
       `INSERT INTO refund_sync_events (
          provider_event_id, provider, provider_payment_id, provider_charge_id,
-         cumulative_refunded_cents, currency, status, created_at
+         cumulative_refunded_cents, currency, allow_decrease, status, created_at
        )
-       VALUES (?, ?, ?, ?, ?, ?, 'pending', datetime('now'))
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', datetime('now'))
        ON CONFLICT(provider_event_id) DO NOTHING`,
     )
     .bind(
@@ -57,6 +57,7 @@ export async function persistRefundEvent(
       input.providerChargeId ?? null,
       input.cumulativeRefundedCents,
       input.currency,
+      input.allowDecrease ? 1 : 0,
     )
     .run();
 }

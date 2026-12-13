@@ -3,6 +3,7 @@ import { env } from 'cloudflare:workers';
 import { authenticateMemberCode, signMemberSession } from '../../features/auth/member';
 import { getStoreSettings } from '../../features/settings/db';
 import { memberAccessMode } from '../../features/auth/memberAccess';
+import { secureCookieFor } from '../../features/auth/session.ts';
 
 export const prerender = false;
 
@@ -22,10 +23,9 @@ export const POST: APIRoute = async ({ request, cookies, redirect, locals }) => 
   const id = code && code.length <= 256 ? await authenticateMemberCode(env.DB, code) : null;
   if (!id) return redirect(`/login?error=1&next=${encodeURIComponent(next)}`, 303);
   const url = new URL(request.url);
-  const loopback = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
   cookies.set('member_session', await signMemberSession(id, secret), {
     httpOnly: true,
-    secure: !loopback,
+    secure: secureCookieFor(url),
     sameSite: 'lax',
     path: '/',
     maxAge: 30 * 24 * 60 * 60,

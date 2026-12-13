@@ -108,5 +108,6 @@ export const storefront = {
   // Member gating needs the settings read; when it fails the storefront
   // refuses the request rather than falling open to a public store.
   "storefront.memberLogin.unavailable": "Member access is temporarily unavailable. Try again shortly.",
+  "storefront.unavailable": "The store is temporarily unavailable. Try again shortly.",
 
 } satisfies Record<`storefront.${string}`, Message>;

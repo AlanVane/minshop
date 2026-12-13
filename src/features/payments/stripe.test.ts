@@ -4,7 +4,9 @@ import type Stripe from 'stripe';
 import {
   inspectStripeSession,
   recordStripePending,
+  isStripeRefundStateEvent,
   stripeRefundIdempotencyKey,
+  stripeRefundResult,
   stripeRefundSync,
   type StripeCheckoutClient,
 } from './stripe';
@@ -145,6 +147,70 @@ describe('inspectStripeSession', () => {
     expect(await inspectStripeSession(client, 'cs_open', pending)).toBeNull();
     expect(retrieve).toHaveBeenCalledWith('cs_open');
   });
+
+  it('releases a complete async session whose PaymentIntent failed', async () => {
+    const session = {
+      id: 'cs_async_failed',
+      payment_status: 'unpaid',
+      status: 'complete',
+      amount_total: 1000,
+      currency: 'usd',
+      payment_intent: {
+        id: 'pi_failed',
+        status: 'requires_payment_method',
+        amount: 1000,
+        currency: 'usd',
+      },
+    } as unknown as Stripe.Checkout.Session;
+    const { client } = fakeClient(session);
+
+    expect(await inspectStripeSession(client, 'cs_async_failed', pending)).toEqual({
+      type: 'checkout.session.async_payment_failed',
+      releaseReservationId: 'res_1',
+    });
+  });
+
+  it('settles a complete async session whose PaymentIntent succeeded', async () => {
+    const session = {
+      id: 'cs_async_paid',
+      payment_status: 'unpaid',
+      status: 'complete',
+      amount_total: 1000,
+      currency: 'usd',
+      payment_intent: {
+        id: 'pi_paid',
+        status: 'succeeded',
+        amount: 1000,
+        currency: 'usd',
+      },
+    } as unknown as Stripe.Checkout.Session;
+    const { client } = fakeClient(session);
+
+    const result = await inspectStripeSession(client, 'cs_async_paid', pending);
+    expect(result?.order?.providerSessionId).toBe('cs_async_paid');
+    expect(result?.settlePendingPaymentId).toBe('cs_async_paid');
+  });
+
+  it('keeps a complete async session while the PaymentIntent is processing', async () => {
+    const session = {
+      id: 'cs_async_processing',
+      payment_status: 'unpaid',
+      status: 'complete',
+      amount_total: 1000,
+      currency: 'usd',
+      payment_intent: {
+        id: 'pi_processing',
+        status: 'processing',
+        amount: 1000,
+        currency: 'usd',
+      },
+    } as unknown as Stripe.Checkout.Session;
+    const { client } = fakeClient(session);
+
+    expect(
+      await inspectStripeSession(client, 'cs_async_processing', pending),
+    ).toBeNull();
+  });
 });
 
 describe('stripeRefundSync', () => {
@@ -197,8 +263,46 @@ describe('stripeRefundSync', () => {
   });
 });
 
+describe('isStripeRefundStateEvent', () => {
+  it('accepts every event that may lower the provider total', () => {
+    expect(isStripeRefundStateEvent('charge.refund.updated')).toBe(true);
+    expect(isStripeRefundStateEvent('refund.updated')).toBe(true);
+    expect(isStripeRefundStateEvent('refund.failed')).toBe(true);
+  });
+
+  it('keeps creation events monotonic', () => {
+    expect(isStripeRefundStateEvent('charge.refunded')).toBe(false);
+    expect(isStripeRefundStateEvent('checkout.session.completed')).toBe(false);
+  });
+});
+
 describe('stripeRefundIdempotencyKey', () => {
   it('scopes a refund to its checkout session', () => {
     expect(stripeRefundIdempotencyKey('cs_test_123')).toBe('refund-cs_test_123');
+  });
+});
+
+describe('stripeRefundResult', () => {
+  it('keeps a pending refund out of the succeeded path', () => {
+    expect(stripeRefundResult({ id: 're_1', status: 'pending' })).toEqual({
+      id: 're_1',
+      status: 'pending',
+      providerStatus: 'pending',
+    });
+    expect(
+      stripeRefundResult({ id: 're_2', status: 'requires_action' }).status,
+    ).toBe('pending');
+  });
+
+  it('treats failed and canceled as failures, succeeded as success', () => {
+    expect(stripeRefundResult({ id: 're_3', status: 'failed' }).status).toBe(
+      'failed',
+    );
+    expect(stripeRefundResult({ id: 're_4', status: 'canceled' }).status).toBe(
+      'failed',
+    );
+    expect(
+      stripeRefundResult({ id: 're_5', status: 'succeeded' }).status,
+    ).toBe('succeeded');
   });
 });

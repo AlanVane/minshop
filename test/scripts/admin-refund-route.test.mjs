@@ -24,6 +24,10 @@ const panel = readFileSync(
   new URL('../../src/features/refunds/RefundPanel.astro', import.meta.url),
   'utf8',
 );
+const refundEvents = readFileSync(
+  new URL('../../src/pages/api/admin/refunds.ts', import.meta.url),
+  'utf8',
+);
 
 describe('admin order refund action', () => {
   it('is a distinct block in the route', () => {
@@ -44,6 +48,16 @@ describe('admin order refund action', () => {
   it('tags a merchant-initiated refund as provider_api', () => {
     expect(refundAction).toContain('kind: "provider_api"');
   });
+
+  it('uses a retryable request key and the provider refund id for the ledger', () => {
+    expect(refundAction).toContain('countProviderRefundCorrections');
+    expect(refundAction).toContain('refund?.id ?? order.amount_total_cents');
+  });
+
+  it('does not mark a pending refund as completed', () => {
+    expect(refundAction).toContain('refund?.status === "pending"');
+    expect(refundAction).toContain('adminOrders.api.refundPending');
+  });
 });
 
 describe('sync_refund action', () => {
@@ -53,10 +67,12 @@ describe('sync_refund action', () => {
     expect(syncRefundAction).toMatch(/amount <= 0/);
   });
 
-  it('keeps the reason in the idempotency key', () => {
-    expect(syncRefundAction).toContain(
-      '`admin:sync:${id}:${amount}:${reason ?? ""}`',
-    );
+  it('keeps the reason and appends a per-render nonce to the key', () => {
+    expect(syncRefundAction).toContain('`admin:sync:${id}:${amount}:${reason ?? ""}');
+    // Without the nonce a re-sync of the same total after a correction collides
+    // with the corrected row's key and is reported as a duplicate forever.
+    expect(syncRefundAction).toContain('form.get("refund_nonce")');
+    expect(syncRefundAction).toMatch(/\$\{\s*nonce \? `:\$\{nonce\}` : ""\s*\}/);
   });
 });
 
@@ -72,6 +88,14 @@ describe('order action fallback', () => {
   });
 });
 
+describe('refund event retry', () => {
+  it('preserves allowDecrease recorded with the event', () => {
+    expect(refundEvents).toMatch(
+      /stored\.allow_decrease === 1 && \{ allowDecrease: true \}/,
+    );
+  });
+});
+
 describe('manual refund idempotency nonce', () => {
   it('mints a fresh nonce per render and submits it with record_refund', () => {
     expect(panel).toMatch(/crypto\.randomUUID\(\)/);
@@ -83,5 +107,12 @@ describe('manual refund idempotency nonce', () => {
   it('reads the nonce and appends it to the ledger key only when present', () => {
     expect(recordRefundAction).toContain('form.get("refund_nonce")');
     expect(recordRefundAction).toMatch(/\$\{\s*nonce \? `:\$\{nonce\}` : ""\s*\}/);
+  });
+
+  it('submits the same per-render nonce with sync_refund', () => {
+    const from = panel.indexOf('value="sync_refund"');
+    expect(from).toBeGreaterThan(-1);
+    const syncForm = panel.slice(from, panel.indexOf('</form>', from));
+    expect(syncForm).toContain('name="refund_nonce"');
   });
 });

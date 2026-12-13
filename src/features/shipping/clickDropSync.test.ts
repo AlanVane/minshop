@@ -21,14 +21,30 @@ vi.mock("../settings/db.ts", () => ({
   getStoreSettings: vi.fn(async () => ({})),
 }));
 
-import {
-  listOrdersAwaitingClickDropSync,
-  syncOneClickDropOrder,
-} from "./clickDropSync.ts";
+import { syncOneClickDropOrder } from "./clickDropSync.ts";
+import { listOrdersAwaitingClickDropSync } from "./clickDropSyncStore.ts";
 import { fulfillOrder, getOrder } from "../orders/db.ts";
 import { listRemainingOrderItems, listShipments } from "../shipments/db.ts";
 
-const db = {} as D1Database;
+let db: D1Database;
+let statements: string[];
+
+/** Captures the statements the sync issues; no result rows are needed here. */
+function recordingDb() {
+  const captured: string[] = [];
+  const fake = {
+    prepare(sql: string) {
+      captured.push(sql);
+      return {
+        bind: () => ({
+          run: async () => ({ success: true }),
+          all: async () => ({ results: [] }),
+        }),
+      };
+    },
+  } as unknown as D1Database;
+  return { db: fake, statements: captured };
+}
 
 function makeOrder(overrides: Record<string, unknown> = {}): Order {
   return {
@@ -48,8 +64,14 @@ function stubRemote(row: Record<string, unknown>) {
   return fetchMock;
 }
 
+const recordedAttempt = () =>
+  statements.some((sql) =>
+    /click_drop_sync_attempts = click_drop_sync_attempts \+ 1/.test(sql),
+  );
+
 beforeEach(() => {
   vi.clearAllMocks();
+  ({ db, statements } = recordingDb());
   vi.mocked(fulfillOrder).mockResolvedValue(true);
   vi.mocked(getOrder).mockResolvedValue(null);
   vi.mocked(listShipments).mockResolvedValue([]);
@@ -61,19 +83,33 @@ afterEach(() => {
 });
 
 describe("syncOneClickDropOrder", () => {
-  it("leaves a printed-but-not-despatched parcel pending", async () => {
+  it("leaves a printed-but-not-despatched parcel pending and backs it off", async () => {
     const fetchMock = stubRemote({ orderIdentifier: 99 });
 
     const outcome = await syncOneClickDropOrder(db, "key", makeOrder());
 
     expect(outcome.status).toBe("pending");
     expect(fulfillOrder).not.toHaveBeenCalled();
+    expect(recordedAttempt()).toBe(true);
+    expect(statements.join("\n")).toContain("click_drop_next_sync_at");
     expect(fetchMock).toHaveBeenCalledWith(
       "https://api.parcel.royalmail.com/api/v1/orders/99",
       expect.objectContaining({
         headers: expect.objectContaining({ authorization: "Bearer key" }),
       }),
     );
+  });
+
+  it("resets the backoff on a manual sync", async () => {
+    stubRemote({ orderIdentifier: 99 });
+
+    const outcome = await syncOneClickDropOrder(db, "key", makeOrder(), {
+      manual: true,
+    });
+
+    expect(outcome.status).toBe("pending");
+    expect(statements.join("\n")).toContain("click_drop_sync_attempts = 0");
+    expect(statements.join("\n")).not.toContain("click_drop_sync_attempts + 1");
   });
 
   it("fulfills the order from a despatched parcel and records tracking", async () => {
@@ -96,6 +132,8 @@ describe("syncOneClickDropOrder", () => {
       "royal_mail",
       "TT123456789GB",
     );
+    // A fulfilled order leaves the queue, so it needs no rotation write.
+    expect(recordedAttempt()).toBe(false);
   });
 
   it("is a no-op on an already fulfilled order", async () => {
@@ -110,6 +148,7 @@ describe("syncOneClickDropOrder", () => {
 
     expect(outcome).toEqual({ status: "already_fulfilled" });
     expect(fetchMock).not.toHaveBeenCalled();
+    expect(recordedAttempt()).toBe(false);
   });
 
   it("skips an order that was never pushed to Click & Drop", async () => {
@@ -126,9 +165,10 @@ describe("syncOneClickDropOrder", () => {
     if (outcome.status === "skipped")
       expect(outcome.reason).toContain("not been pushed");
     expect(fetchMock).not.toHaveBeenCalled();
+    expect(recordedAttempt()).toBe(false);
   });
 
-  it("skips a multi-package order", async () => {
+  it("skips a multi-package order but still rotates it out of the queue", async () => {
     vi.mocked(listShipments).mockResolvedValue([{}, {}] as never);
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
@@ -139,6 +179,20 @@ describe("syncOneClickDropOrder", () => {
     if (outcome.status === "skipped")
       expect(outcome.reason).toContain("more than one package");
     expect(fetchMock).not.toHaveBeenCalled();
+    expect(recordedAttempt()).toBe(true);
+  });
+
+  it("ignores a cancelled package when deciding whether the order is multi-package", async () => {
+    vi.mocked(listShipments).mockResolvedValue([
+      { status: "cancelled" },
+      { status: "pending" },
+    ] as never);
+    const fetchMock = stubRemote({ orderIdentifier: 99 });
+
+    const outcome = await syncOneClickDropOrder(db, "key", makeOrder());
+
+    expect(outcome.status).toBe("pending");
+    expect(fetchMock).toHaveBeenCalled();
   });
 
   it("skips a partially packed order so the label cannot cover unpacked units", async () => {
@@ -153,9 +207,10 @@ describe("syncOneClickDropOrder", () => {
     if (outcome.status === "skipped")
       expect(outcome.reason).toContain("unpacked items");
     expect(fetchMock).not.toHaveBeenCalled();
+    expect(recordedAttempt()).toBe(true);
   });
 
-  it("propagates an uncertain remote failure", async () => {
+  it("propagates an uncertain remote failure and backs the order off", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => {
@@ -167,6 +222,24 @@ describe("syncOneClickDropOrder", () => {
 
     expect(outcome).toMatchObject({ status: "error", uncertain: true });
     expect(fulfillOrder).not.toHaveBeenCalled();
+    expect(recordedAttempt()).toBe(true);
+  });
+
+  it("revives an order whose dead marker was set by an earlier 404", async () => {
+    stubRemote({ orderIdentifier: 99 });
+
+    const outcome = await syncOneClickDropOrder(
+      db,
+      "key",
+      makeOrder({ click_drop_sync_dead_at: "2026-12-10 00:00:00" }),
+    );
+
+    expect(outcome.status).toBe("pending");
+    expect(statements.join("\n")).toContain("click_drop_sync_dead_at = NULL");
+    // Reviving resets the backoff, so the recovered order is polled again on
+    // the normal cadence rather than inheriting the parked attempt count.
+    expect(statements.join("\n")).toContain("click_drop_sync_attempts = 0");
+    expect(recordedAttempt()).toBe(true);
   });
 });
 
@@ -174,12 +247,14 @@ describe("syncOneClickDropOrder", () => {
  * Minimal D1 stand-in for the dead-order write and the cron list read: only
  * the statements this sweep issues are modelled.
  */
-function fakeOrderDb(rows: Array<{ id: number; click_drop_sync_dead_at: string | null }>) {
-  const statements: string[] = [];
+function fakeOrderDb(
+  rows: Array<{ id: number; click_drop_sync_dead_at: string | null }>,
+) {
+  const captured: string[] = [];
   let deadMarks = 0;
   const db = {
     prepare(sql: string) {
-      statements.push(sql);
+      captured.push(sql);
       return {
         bind: (...args: unknown[]) => ({
           run: async () => {
@@ -201,8 +276,37 @@ function fakeOrderDb(rows: Array<{ id: number; click_drop_sync_dead_at: string |
       };
     },
   } as unknown as D1Database;
-  return { db, statements, deadMarks: () => deadMarks };
+  return { db, statements: captured, deadMarks: () => deadMarks };
 }
+
+describe("Click & Drop sync queue", () => {
+  it("orders by last poll and skips orders inside their backoff window", async () => {
+    const store = fakeOrderDb([{ id: 7, click_drop_sync_dead_at: null }]);
+
+    await listOrdersAwaitingClickDropSync(store.db);
+
+    const sql = store.statements.join("\n");
+    expect(sql).toContain("click_drop_next_sync_at IS NULL");
+    expect(sql).toContain("ORDER BY click_drop_synced_at ASC");
+  });
+
+  it("does not reschedule an order already marked dead", async () => {
+    const rows = [{ id: 7, click_drop_sync_dead_at: null }];
+    const store = fakeOrderDb(rows);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("", { status: 404 })),
+    );
+
+    await syncOneClickDropOrder(store.db, "key", makeOrder());
+
+    expect(
+      store.statements.every(
+        (sql) => !sql.includes("click_drop_sync_attempts"),
+      ),
+    ).toBe(true);
+  });
+});
 
 describe("syncOneClickDropOrder on a deleted Click & Drop order", () => {
   it("marks it dead once and drops it from later cron passes", async () => {
@@ -246,7 +350,11 @@ describe("syncOneClickDropOrder on a deleted Click & Drop order", () => {
     expect(outcome).toMatchObject({ status: "error", uncertain: true });
     expect(store.deadMarks()).toBe(0);
     expect(rows[0]!.click_drop_sync_dead_at).toBeNull();
-    expect((await listOrdersAwaitingClickDropSync(store.db)).length).toBe(1);
+    expect(
+      store.statements.some((sql) =>
+        sql.includes("click_drop_sync_attempts = click_drop_sync_attempts + 1"),
+      ),
+    ).toBe(true);
   });
 
   it("does not mark a network failure dead", async () => {
@@ -263,6 +371,6 @@ describe("syncOneClickDropOrder on a deleted Click & Drop order", () => {
 
     expect(outcome).toMatchObject({ status: "error", uncertain: true });
     expect(store.deadMarks()).toBe(0);
-    expect((await listOrdersAwaitingClickDropSync(store.db)).length).toBe(1);
+    expect(rows[0]!.click_drop_sync_dead_at).toBeNull();
   });
 });

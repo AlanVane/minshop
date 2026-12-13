@@ -67,5 +67,6 @@ export const storefront = {
 
   "storefront.memberLogin.notConfigured": "會員存取尚未設定。",
   "storefront.memberLogin.unavailable": "會員存取暫時無法使用，請稍後再試。",
+  "storefront.unavailable": "商店暫時無法使用，請稍後再試。",
 
 } satisfies Catalog;

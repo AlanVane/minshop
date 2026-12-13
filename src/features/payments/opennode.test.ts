@@ -128,8 +128,8 @@ describe('settleOpenNodeCharge', () => {
     );
   });
 
-  it.each(['expired', 'failed', 'underpaid'])(
-    'releases only a terminal non-payment: %s',
+  it.each(['expired', 'failed'])(
+    'releases a terminal non-payment: %s',
     async (status) => {
       vi.stubGlobal('fetch', vi.fn(async () => chargeResponse(status)));
       const result = await settleOpenNodeCharge(
@@ -142,6 +142,18 @@ describe('settleOpenNodeCharge', () => {
       expect(result.releaseReservationId).toBe(pendingRow.public_id);
     },
   );
+
+  it('parks an underpaid charge for a human instead of releasing the hold', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => chargeResponse('underpaid')));
+    const result = await settleOpenNodeCharge(
+      fakeDb(pendingRow),
+      KEY,
+      'https://api.test',
+      CHARGE_ID,
+    );
+    expect(result.type).toBe('opennode.underpaid');
+    expect(result.releaseReservationId).toBeUndefined();
+  });
 
   it('keeps the hold while the invoice may still be payable', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => chargeResponse('processing')));
@@ -226,7 +238,7 @@ describe('OpenNode provider — verifyWebhook', () => {
     expect(result.releaseReservationId).toBeUndefined();
   });
 
-  it.each(['expired', 'failed', 'underpaid'])(
+  it.each(['expired', 'failed'])(
     'releases the hold when the API reports terminal %s, whatever the body says',
     async (status) => {
       stubCharge(status);
@@ -237,6 +249,15 @@ describe('OpenNode provider — verifyWebhook', () => {
       expect(result.releaseReservationId).toBe(pendingRow.public_id);
     },
   );
+
+  it('parks underpaid without releasing, whatever the body says', async () => {
+    stubCharge('underpaid');
+    const provider = createOpenNodeProvider(fakeDb(pendingRow), KEY, API);
+    const result = await provider.verifyWebhook(await signedBody('paid'), new Headers());
+    expect(result.type).toBe('opennode.underpaid');
+    expect(result.order).toBeUndefined();
+    expect(result.releaseReservationId).toBeUndefined();
+  });
 
   it('returns the settled order on a replay without polling the API', async () => {
     const fetchMock = stubCharge('paid');

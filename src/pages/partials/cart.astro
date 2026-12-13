@@ -1,9 +1,16 @@
 ---
 import { env } from 'cloudflare:workers';
 import { formatPrice } from '../../config';
-import { readCart, resolveCart, cartCount } from '../../features/cart/cart';
+import { readCart, resolveCart } from '../../features/cart/cart';
+import {
+  hideMembersOnlyProducts,
+  memberAccessMode,
+  productRequiresMemberAccess,
+  readMemberAccessSettings,
+} from '../../features/auth/memberAccess';
+import { memberSessionIsActive } from '../../features/auth/member';
 import ProductImage from '../../features/products/ProductImage.astro';
-import { getSetting } from '../../features/settings/db';
+import { getSetting, getStoreSettings } from '../../features/settings/db';
 
 // Astro partial: renders ONLY this fragment (no surrounding document), so the
 // cart drawer can fetch and inject it. Server-rendered, so pricing/stock still
@@ -11,14 +18,36 @@ import { getSetting } from '../../features/settings/db';
 export const partial = true;
 export const prerender = false;
 
+const { t } = Astro.locals.i18n;
 const cart = readCart(Astro.cookies);
-const [{ lines, subtotalCents }, imageDeliverySetting] = await Promise.all([
+const [memberSettings, resolved, imageDeliverySetting] = await Promise.all([
+  readMemberAccessSettings(() => getStoreSettings(env.DB)),
   resolveCart(env.DB, cart),
   getSetting(env.DB, 'image_delivery'),
 ]);
+if (!memberSettings.available) {
+  return new Response(t('storefront.unavailable'), { status: 503 });
+}
+let { lines, subtotalCents } = resolved;
+const memberAuthenticated =
+  memberAccessMode(memberSettings.settings) !== 'off' && env.AUTH_SECRET
+    ? await memberSessionIsActive(
+        env.DB,
+        Astro.cookies.get('member_session')?.value,
+        env.AUTH_SECRET,
+      )
+    : false;
+// The drawer must not become the disclosure path the cart page and checkout
+// already close: filter gated lines out instead of rendering their fields.
+if (hideMembersOnlyProducts(memberSettings.settings, memberAuthenticated)) {
+  const gated = await Promise.all(
+    lines.map((line) => productRequiresMemberAccess(env.DB, line.product.id)),
+  );
+  lines = lines.filter((_, index) => !gated[index]);
+  subtotalCents = lines.reduce((sum, line) => sum + line.lineTotalCents, 0);
+}
 const imageDelivery = imageDeliverySetting === 'cloudflare' ? 'cloudflare' : 'original';
-const count = cartCount(cart);
-const { t } = Astro.locals.i18n;
+const count = lines.reduce((sum, line) => sum + line.qty, 0);
 ---
 
 <div data-cart-count={count}>

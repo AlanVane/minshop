@@ -293,6 +293,10 @@ export type ProviderSyncResult =
  *
  * The ledger records only the DELTA the total advanced by, so refund history
  * sums to the provider component rather than double-counting it.
+ *
+ * A provider refund id already in the ledger claims nothing. That column has a
+ * unique index, so without the guard a second sync of one provider refund
+ * object would throw out of the batch instead of reporting the no-op it is.
  */
 export async function syncProviderRefund(
   db: D1Database,
@@ -343,6 +347,10 @@ export async function syncProviderRefund(
            FROM orders
           WHERE id = ? AND provider_refunded_cents < ?
             AND status IN ${REFUNDABLE_STATUSES}
+            AND (? IS NULL OR NOT EXISTS (
+                  SELECT 1 FROM refunds
+                   WHERE provider = ? AND provider_refund_id = ?
+                ))
          ON CONFLICT(idempotency_key) DO NOTHING
          RETURNING id`,
       )
@@ -359,6 +367,9 @@ export async function syncProviderRefund(
         idempotencyKey,
         orderId,
         cumulativeRefundedCents,
+        providerRefundId,
+        provider,
+        providerRefundId,
       ),
 
     db
@@ -714,6 +725,26 @@ export async function listRefunds(db: D1Database, orderId: number): Promise<Refu
 }
 
 /**
+ * How many times a provider refund has been corrected downward. A failed
+ * Stripe refund is reported first as a success and later as a smaller total;
+ * the correction count is the attempt discriminator that lets the next Refund
+ * click use a fresh provider idempotency key instead of replaying the failed
+ * response for 24 hours.
+ */
+export async function countProviderRefundCorrections(
+  db: D1Database,
+  orderId: number,
+): Promise<number> {
+  const row = await db
+    .prepare(
+      "SELECT COUNT(*) AS n FROM refunds WHERE order_id = ? AND kind = 'provider_correction'",
+    )
+    .bind(orderId)
+    .first<{ n: number }>();
+  return row?.n ?? 0;
+}
+
+/**
  * Flag an order for reconciliation. A new conflict clears a previous
  * acknowledgement, so an acknowledged-then-broken-again order reopens rather
  * than staying quietly resolved.
@@ -785,6 +816,8 @@ export interface RefundSyncEvent {
   provider_charge_id: string | null;
   cumulative_refunded_cents: number;
   currency: string | null;
+  /** 1 when this event may lower the provider total (refund failed/cancelled). */
+  allow_decrease: number;
   status: string;
   attempts: number;
   last_error: string | null;

@@ -51,9 +51,10 @@ CREATE INDEX idx_shipment_items_order_item ON shipment_items(order_item_id);
 -- the order has no shippable line: a paid label is money, and the shipment is
 -- the only thing that can own its state after 0053.
 --
--- Idempotent: a half-applied file can leave the shipments table populated while
--- the migration is still unapplied, and a re-run must not mint a second package
--- for an order that already has one.
+-- Retry-safe backfill: if a previous attempt created the tables but stopped
+-- before the inserts, the guards below prevent a second package for an order
+-- that already has one. The DDL itself is one-shot: a run that starts from the
+-- top fails at ALTER/CREATE, so inspect D1 instead of rerunning blindly.
 INSERT INTO shipments (
   public_id, order_id, status, carrier, tracking_number, label_url, shipped_at,
   created_at, updated_at

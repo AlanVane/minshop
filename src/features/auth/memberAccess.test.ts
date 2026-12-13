@@ -3,6 +3,7 @@ import {
   isMemberPublicPath,
   memberAccessMode,
   publicProductVisibilitySql,
+  readMemberAccessMode,
   readMemberAccessSettings,
 } from './memberAccess';
 
@@ -31,6 +32,32 @@ describe('readMemberAccessSettings', () => {
     });
     expect(result).toEqual({ available: false });
     expect(result).not.toHaveProperty('settings');
+  });
+});
+
+describe('readMemberAccessMode', () => {
+  const dbWith = (value: string | null | Error) =>
+    ({
+      prepare() {
+        return {
+          async first() {
+            if (value instanceof Error) throw value;
+            return value === null ? null : { value };
+          },
+        };
+      },
+    }) as never;
+
+  it('reads the mode without loading the full settings document', async () => {
+    await expect(readMemberAccessMode(dbWith('store'))).resolves.toBe('store');
+    await expect(readMemberAccessMode(dbWith('selective'))).resolves.toBe('selective');
+    await expect(readMemberAccessMode(dbWith(null))).resolves.toBe('off');
+  });
+
+  it('returns null when even the mode row is unreadable', async () => {
+    await expect(
+      readMemberAccessMode(dbWith(new Error('no such table: settings'))),
+    ).resolves.toBeNull();
   });
 });
 

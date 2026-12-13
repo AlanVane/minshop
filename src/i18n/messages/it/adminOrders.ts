@@ -42,6 +42,16 @@ export const adminOrders = {
   },
   'adminOrders.list.refundEventsHelp':
     'Il tuo provider di pagamento ha segnalato questi rimborsi, ma non è stato possibile applicarli. Per ora non è stato detratto nulla dai tuoi ricavi.',
+  'adminOrders.list.underpaidTitle': 'Pagamenti insufficienti ({count})',
+  'adminOrders.list.underpaidHelp':
+    'OpenNode ha segnalato questi pagamenti come insufficienti. Le scorte sono ancora bloccate. Rimborsa il cliente in OpenNode e libera la prenotazione, oppure accetta la differenza e registra l’ordine all’importo ricevuto.',
+  'adminOrders.list.underpaidReceived': 'Ricevuto',
+  'adminOrders.list.underpaidRelease': 'Rimborsato, libera scorte',
+  'adminOrders.list.underpaidReleaseConfirm':
+    'Libera solo dopo aver rimborsato il cliente in OpenNode. Questo libera le scorte e chiude la verifica.',
+  'adminOrders.list.underpaidAccept': 'Accetta la differenza e registra l’ordine',
+  'adminOrders.list.underpaidAcceptHelp':
+    'L’ordine viene registrato all’importo ricevuto. La differenza rispetto alle righe resta visibile.',
   'adminOrders.list.conflictsWith':
     'In conflitto con <a href="{href}" class="underline">l’ordine #{ref}</a>',
   'adminOrders.list.refundErrorCurrencyMismatch': 'valuta non corrispondente',
@@ -247,6 +257,8 @@ export const adminOrders = {
   'adminOrders.api.refundUnsupported':
     'I rimborsi non sono supportati per questo metodo di pagamento: restituisci tu il denaro, poi usa «Registra rimborso».',
   'adminOrders.api.refundFailed': 'Rimborso non riuscito: {error}',
+  'adminOrders.api.refundPending':
+    'Il provider ha accettato il rimborso ma non lo ha ancora completato. Verrà registrato quando il provider lo conferma.',
   'adminOrders.api.orderNotFound': 'Ordine non trovato.',
   'adminOrders.api.refundAmountRequired': 'Inserisci un importo di rimborso maggiore di zero.',
   'adminOrders.api.refundDuplicate': 'Questo rimborso è già registrato: non è stato modificato nulla.',
@@ -317,6 +329,14 @@ export const adminOrders = {
     'Ancora nessun ordine corrisponde a quel pagamento. L’evento resta in coda: puoi riprovare dopo che l’ID di pagamento dell’ordine sarà stato inserito.',
   'adminOrders.refundEvents.cannotDismiss':
     'Questo rimborso non è ancora stato associato a un ordine, quindi non può essere ignorato: nasconderebbe denaro che si è mosso davvero. Usa Riprova quando l’ID di pagamento dell’ordine esiste.',
+
+  'adminOrders.underpaid.notFound': 'Questa verifica non è più in attesa.',
+  'adminOrders.underpaid.releaseFailed':
+    'La prenotazione non è più attiva, probabilmente perché l’ordine è già stato registrato. Controlla l’ordine prima di liberare.',
+  'adminOrders.underpaid.released': 'Segnato come rimborsato e scorte liberate.',
+  'adminOrders.underpaid.invalidAmount':
+    'Inserisci un importo tra 0,01 e il totale del pagamento.',
+  'adminOrders.underpaid.accepted': 'Ordine registrato all’importo ricevuto.',
 
   'adminOrders.labels.parcelDimensions':
     'Inserisci lunghezza, larghezza e altezza del pacco come numeri positivi.',
@@ -422,9 +442,20 @@ export const adminOrders = {
   "adminOrders.detail.clickDropSyncNote": "; sincronizziamo lo stato stampato/spedito automaticamente (circa ogni 5 minuti) o con il pulsante sotto.",
   "adminOrders.detail.clickDropSyncDead": "Sincronizzazione Click & Drop interrotta: ordine mancante.",
   "adminOrders.detail.clickDropOpen": "Apri in Click & Drop",
+  "adminOrders.detail.clickDropUncertain":
+    "L’ultimo invio potrebbe aver creato un ordine Click & Drop, ma la risposta è andata persa. Controlla Click & Drop prima di riprovare; un duplicato non verrebbe registrato qui.",
+  "adminOrders.detail.clickDropClearUncertain":
+    "Nessun ordine Click & Drop è stato creato: cancella e riprova",
+  "adminOrders.detail.clickDropClearConfirm":
+    "Cancella solo dopo aver controllato Click & Drop. Se esiste un ordine, cancellare permette a un nuovo tentativo di crearne un duplicato.",
   "adminOrders.detail.clickDropSync": "Sincronizza stato da Click & Drop",
   "adminOrders.detail.clickDropCreate": "Crea questa spedizione in Click & Drop, poi aprila lì per acquistare/stampare l’etichetta (i PDF programmatici richiedono un account OBA).",
   "adminOrders.detail.clickDropPush": "Invia a Click & Drop",
+  "adminOrders.detail.clickDropRepush": "Invia di nuovo a Click & Drop",
+  "adminOrders.detail.clickDropRepushHelp":
+    "L’ordine remoto non è stato trovato. Se Click & Drop lo mostra ancora, usa Sincronizza. Un nuovo invio crea un nuovo ordine Click & Drop, quindi controlla la dashboard per evitare un duplicato.",
+  "adminOrders.detail.clickDropRepushConfirm":
+    "Inviare di nuovo questo ordine a Click & Drop? Fallo solo se non esiste già un ordine Click & Drop; altrimenti verrebbe creato un duplicato.",
   "adminOrders.clickDrop.incompleteAddress": "L’indirizzo di spedizione di questo ordine è incompleto — Click & Drop richiede nome, via, città e paese.",
   "adminOrders.clickDrop.noWeight": "Questo ordine non ha un peso imballato. Imposta il peso di spedizione prima di inviarlo a Click & Drop.",
   "adminOrders.clickDrop.unreachable": "Click & Drop non è raggiungibile in questo momento.",
@@ -433,7 +464,8 @@ export const adminOrders = {
   "adminOrders.clickDrop.answered": "Click & Drop ha risposto {status}.",
   "adminOrders.clickDrop.noOrderId": "Click & Drop non ha restituito un id ordine.",
   "adminOrders.clickDrop.notFound": "Quell’ordine Click & Drop non è stato trovato.",
-  "adminOrders.clickDrop.syncDead": "L’ordine Click & Drop {id} non è stato trovato — la sincronizzazione automatica si è fermata.",
+  "adminOrders.clickDrop.syncDead": "L’ordine Click & Drop {id} non è stato trovato; la sincronizzazione automatica si è fermata. Sincronizza di nuovo se l’API è tornata disponibile, oppure invia di nuovo per creare un nuovo ordine Click & Drop.",
+  "adminOrders.clickDrop.repushNotDead": "Questo ordine non è contrassegnato come mancante in Click & Drop, quindi non c’è nulla da inviare di nuovo.",
   "adminOrders.clickDrop.tooHeavy": "Questo ordine pesa più di 30 kg — Click & Drop non può creare un’etichetta.",
   "adminOrders.clickDrop.emptyPayload": "Click & Drop ha restituito un payload ordine vuoto.",
   "adminOrders.clickDrop.skippedNotPushed": "L’ordine non è stato inviato a Click & Drop.",
@@ -443,6 +475,8 @@ export const adminOrders = {
   "adminOrders.clickDrop.pushUncertain": "{error} — controlla Click & Drop per un duplicato prima di riprovare.",
   "adminOrders.clickDrop.pushedExisting": "Ordine Click & Drop {id} — apri {url} per stampare l’etichetta.",
   "adminOrders.clickDrop.pushed": "Inviato a Click & Drop come ordine {id}. Apri il link su questo ordine per stampare l’etichetta nella dashboard Royal Mail.",
+  "adminOrders.clickDrop.cleared": "Avviso di invio incerto cancellato. Puoi riprovare.",
+  "adminOrders.clickDrop.uncertainMissing": "Non c’è nessun invio incerto da cancellare.",
   "adminOrders.clickDrop.apiKeyMissing": "Aggiungi prima una chiave API Click & Drop nelle Impostazioni.",
   "adminOrders.clickDrop.syncedWithTracking": "Click & Drop mostra il pacco come spedito. Tracciamento {tracking} registrato e ordine evaso.",
   "adminOrders.clickDrop.syncedWithoutTracking": "Click & Drop mostra il pacco come stampato/spedito. Ordine contrassegnato come evaso (nessun numero di tracciamento nel record C&D).",
@@ -522,7 +556,13 @@ export const adminOrders = {
   "adminOrders.detail.notificationStateSkipped": "Saltata",
   "adminOrders.detail.notificationAttempts": "Tentativi: {count}",
   "adminOrders.detail.notificationLastError": "Ultimo errore: {error}",
+  "adminOrders.detail.notificationRetry": "Riprova",
+  "adminOrders.detail.notificationRetryConfirm": "Riprovare ora questa notifica? La consegna viene tentata subito; in caso di errore continua secondo la pianificazione di backoff.",
+  "adminOrders.api.notificationUnknownKind": "Tipo di notifica sconosciuto. Nessuna modifica effettuata.",
+  "adminOrders.api.notificationNotDead": "Solo una notifica non riuscita può essere ritentata.",
+  "adminOrders.api.notificationRetried": "Notifica rimessa in coda e consegna tentata.",
   "adminOrders.refunds.reviewProviderRefundDecreased": "Il totale dei rimborsi del provider è diminuito: probabilmente un rimborso è fallito o è stato annullato. I totali sono stati corretti; verifica che corrispondano a quanto ti aspetti.",
+  "adminOrders.refunds.reviewProviderRefundPending": "Un rimborso è in attesa presso il provider di pagamento. I totali verranno aggiornati al completamento.",
   "adminOrders.refunds.kindProviderCorrection": "Totale provider corretto",
   "adminOrders.api.unknownOrderAction": "Azione ordine sconosciuta. Nessuna modifica effettuata.",
   "adminOrders.api.labelNothingToMarkRefunded": "Questo pacco non ha un’etichetta acquistata da segnare come rimborsata.",

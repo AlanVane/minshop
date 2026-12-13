@@ -63,6 +63,19 @@ export function guestLinkReissueKind(generation: number): GuestLinkReissueKind {
 }
 
 /**
+ * Every kind the deliverer and the admin retry accept: the fixed kinds plus
+ * the versioned shipment and reissue families. Shared so a row can only be
+ * retried if delivery would recognise it.
+ */
+export function isNotificationKind(kind: string): kind is NotificationKind {
+  return (
+    (NOTIFICATION_KINDS as readonly string[]).includes(kind) ||
+    isGuestLinkReissueKind(kind) ||
+    isShipmentShippedKind(kind)
+  );
+}
+
+/**
  * Queue one notification row outside the settlement batch (reissue). INSERT OR
  * IGNORE: the (order_id, kind) PK makes a repeat of the SAME versioned kind a
  * no-op, which is exactly the idempotency the versioned kind exists to scope.
@@ -102,8 +115,9 @@ export async function listUndeliveredKinds(
 
 /**
  * Rows the deliverer gave up on: dead (retries exhausted) or skipped (not
- * applicable at delivery time). Read-only; the order page uses this to explain
- * a missing email without exposing the outbox as a write surface.
+ * applicable at delivery time). The order page reads this to explain a missing
+ * email; dead rows also get a retry action, which goes through
+ * requeueDeadNotification rather than writing state from the page.
  */
 export interface FailedNotification {
   kind: string;
@@ -127,6 +141,57 @@ export async function listFailedNotifications(
     .bind(orderId)
     .all<FailedNotification>();
   return results ?? [];
+}
+
+/**
+ * Revive one dead row for another delivery attempt — the admin's explicit way
+ * out. Only `dead` qualifies: `skipped` means the send was never applicable
+ * (a retry would re-derive the same answer), and `sent` must never be re-sent.
+ * The whole retry budget is reset so the row gets the same five attempts a
+ * fresh row would; the claim, sweep, and fencing tokens then own it again.
+ * Returns whether this call actually moved a row.
+ */
+export async function requeueDeadNotification(
+  db: D1Database,
+  orderId: number,
+  kind: NotificationKind,
+): Promise<boolean> {
+  const result = await db
+    .prepare(
+      `UPDATE order_notifications
+          SET state = 'pending', attempts = 0, lease_expires_at = NULL,
+              next_attempt_at = NULL, sent_at = NULL, last_error = NULL
+        WHERE order_id = ? AND kind = ? AND state = 'dead'`,
+    )
+    .bind(orderId, kind)
+    .run();
+  return (result.meta?.changes ?? 0) > 0;
+}
+
+/**
+ * Orders with a row the sweep may attempt: a pending row past the age floor
+ * AND past its own backoff, or a processing row whose lease expired. The
+ * backoff filter is what stops a few retrying orders from occupying every
+ * sweep batch while due rows wait behind them.
+ */
+export async function listStaleNotificationOrders(
+  db: D1Database,
+  limit: number,
+  minAgeSeconds: number,
+): Promise<number[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT DISTINCT order_id FROM order_notifications
+        WHERE (state = 'pending'
+               AND created_at < datetime('now', ?1)
+               AND (next_attempt_at IS NULL OR datetime(next_attempt_at) <= datetime('now')))
+           OR (state = 'processing' AND lease_expires_at < datetime('now'))
+        ORDER BY created_at
+        LIMIT ?2`,
+    )
+    .bind(`-${minAgeSeconds} seconds`, limit)
+    .all<{ order_id: number }>();
+  return (results ?? []).map((row) => row.order_id);
 }
 
 /** Attempts after which a row is abandoned as 'dead' (last_error says why). */
@@ -166,8 +231,11 @@ export async function claimNotification(
               attempts = attempts + 1,
               lease_expires_at = datetime('now', '+${LEASE_SECONDS} seconds')
         WHERE order_id = ? AND kind = ? AND attempts < ${MAX_ATTEMPTS}
-          AND (state = 'pending'
-               OR (state = 'processing' AND lease_expires_at < datetime('now')))
+          AND (
+            (state = 'pending'
+              AND (next_attempt_at IS NULL OR datetime(next_attempt_at) <= datetime('now')))
+            OR (state = 'processing' AND lease_expires_at < datetime('now'))
+          )
         RETURNING attempts`,
     )
     .bind(orderId, kind)
@@ -230,12 +298,17 @@ export async function markNotificationFailed(
   await db
     .prepare(
       `UPDATE order_notifications
-          SET state = ?, lease_expires_at = NULL, last_error = ?
+          SET state = ?, lease_expires_at = NULL, last_error = ?,
+              next_attempt_at = CASE
+                WHEN ? = 'dead' THEN NULL
+                ELSE datetime('now', '+' || (attempts * 5) || ' minutes')
+              END
         WHERE order_id = ? AND kind = ? AND state = 'processing' AND attempts = ?`,
     )
     .bind(
       terminal || attempts >= MAX_ATTEMPTS ? 'dead' : 'pending',
       message.slice(0, 500),
+      terminal || attempts >= MAX_ATTEMPTS ? 'dead' : 'pending',
       orderId,
       kind,
       attempts,

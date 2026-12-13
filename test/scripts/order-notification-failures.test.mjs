@@ -3,14 +3,18 @@ import { describe, expect, it } from 'vitest';
 
 // Merchant visibility for email the customer never got. A dead/skipped outbox
 // row carries last_error, but without a reader the only way to find it was D1.
-// Pin the contract: the order page renders the read-only list, and the store
-// function reads exactly the dead/skipped states (no writes).
+// Pin the contract: the order page renders the list and offers retry for dead
+// rows, and the store revives exactly that state (never sent/skipped).
 const source = readFileSync(
   new URL('../../src/pages/admin/orders/[id].astro', import.meta.url),
   'utf8',
 );
 const store = readFileSync(
   new URL('../../src/features/email/outboxStore.ts', import.meta.url),
+  'utf8',
+);
+const route = readFileSync(
+  new URL('../../src/pages/api/admin/orders/[id].ts', import.meta.url),
   'utf8',
 );
 
@@ -45,5 +49,21 @@ describe('order notification failures', () => {
     expect(store).toMatch(/state IN \('dead', 'skipped'\)/);
     expect(store).toContain('last_error');
     expect(store).toContain('created_at');
+  });
+
+  it('offers retry only for dead rows, posting the kind to the order route', () => {
+    expect(section).toContain("row.state === 'dead'");
+    expect(section).toContain('notification_retry');
+    expect(section).toContain('name="kind"');
+    expect(section).toContain('notificationRetryConfirm');
+  });
+
+  it('revives one dead row through the store, guarded by state and order', () => {
+    expect(store).toContain('export async function requeueDeadNotification');
+    expect(store).toMatch(/state = 'dead'/);
+    expect(route).toContain('action === "notification_retry"');
+    expect(route).toContain('isNotificationKind(kind)');
+    expect(route).toContain('requeueDeadNotification(env.DB, id, kind)');
+    expect(route).toContain('deliverOrderNotifications');
   });
 });

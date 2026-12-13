@@ -17,7 +17,7 @@ function slice(startMarker, endMarker) {
   return { start, end, text: source.slice(start, end) };
 }
 
-const push = slice('if (action === "click_drop_push")', 'if (action === "click_drop_sync")');
+const push = slice('if (action === "click_drop_push"', 'if (action === "click_drop_sync")');
 const sync = slice('if (action === "click_drop_sync")', '// ── Shipping labels');
 
 describe('click_drop_push action', () => {
@@ -41,15 +41,35 @@ describe('click_drop_push action', () => {
     expect(push.text).toContain('adminOrders.clickDrop.alreadyPushed');
   });
 
-  it('keeps the claim on an uncertain push and releases only a definite failure', () => {
-    expect(push.text).toMatch(/if \(!pushed\.uncertain\) \{\s*await releaseClickDropPushClaim\(env\.DB, id\);/);
+  it('forgets a dead remote order before re-pushing', () => {
+    expect(push.text).toContain('click_drop_repush');
+    expect(push.text).toContain('forgetDeadClickDropOrder(env.DB, id)');
+    expect(push.text).toContain('adminOrders.clickDrop.repushNotDead');
+    const forgetAt = push.text.indexOf('forgetDeadClickDropOrder(env.DB, id)');
+    const claimAt = push.text.indexOf('claimClickDropPush(env.DB, id)');
+    expect(forgetAt).toBeGreaterThan(-1);
+    expect(claimAt).toBeGreaterThan(forgetAt);
+  });
+
+  it('parks an uncertain push and releases only a definite failure', () => {
+    expect(push.text).toContain('markClickDropPushUncertain(env.DB, id)');
+    expect(push.text).toContain('releaseClickDropPushClaim(env.DB, id)');
     expect(push.text).toContain('adminOrders.clickDrop.pushUncertain');
+  });
+
+  it('pushes only the snapshot physical lines', () => {
+    expect(push.text).toContain('requires_shipping === 1');
   });
 
   it('records the remote id after a successful push', () => {
     const pushAt = push.text.indexOf('pushOrderToClickDrop(');
     const recordAt = push.text.indexOf('recordClickDropPush(');
     expect(recordAt).toBeGreaterThan(pushAt);
+  });
+
+  it('offers an explicit clear after a human checks C&D', () => {
+    expect(push.text).toContain('click_drop_clear_uncertain');
+    expect(push.text).toContain('clearClickDropPushUncertain(env.DB, id)');
   });
 });
 

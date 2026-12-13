@@ -235,6 +235,37 @@ export async function inspectStripeSession(
       releaseReservationId: pending.reservation_id ?? pending.public_id,
     };
   }
+  // Delayed payment methods can leave a COMPLETE session permanently `unpaid`:
+  // the session no longer expires, so waiting for `status === 'expired'` holds
+  // stock forever. The PaymentIntent is the authority for what happened next.
+  // A lost async success settles; a failed/canceled intent releases; anything
+  // still processing keeps the hold for the next pass.
+  if (session.status === 'complete' && session.payment_status === 'unpaid') {
+    const expanded = await client.checkout.sessions.retrieve(sessionId, {
+      expand: ['payment_intent'],
+    });
+    const intent =
+      typeof expanded.payment_intent === 'object' &&
+      expanded.payment_intent !== null
+        ? expanded.payment_intent
+        : null;
+    if (
+      intent?.status === 'succeeded' &&
+      intent.amount === expanded.amount_total &&
+      intent.currency === expanded.currency
+    ) {
+      return buildStripePaidResult(client, expanded, 'stripe.paid');
+    }
+    if (
+      intent?.status === 'canceled' ||
+      intent?.status === 'requires_payment_method'
+    ) {
+      return {
+        type: 'checkout.session.async_payment_failed',
+        releaseReservationId: pending.reservation_id ?? pending.public_id,
+      };
+    }
+  }
   return null;
 }
 
@@ -246,6 +277,7 @@ export async function settleStripeSession(
 ): Promise<WebhookResult | null> {
   const stripe = new Stripe(secretKey, {
     httpClient: Stripe.createFetchHttpClient(),
+    timeout: 10_000,
   });
   return inspectStripeSession(stripe, sessionId, pending);
 }
@@ -293,6 +325,41 @@ export function stripeRefundIdempotencyKey(sessionId: string): string {
 }
 
 /**
+ * Events that may carry a refund-STATE change, including a decrease when a
+ * refund fails or is cancelled. `charge.refund.updated` is deprecated but still
+ * sent for refunds with a charge; `refund.updated` covers the rest.
+ */
+export function isStripeRefundStateEvent(type: string): boolean {
+  return (
+    type === 'charge.refund.updated' ||
+    type === 'refund.failed' ||
+    type === 'refund.updated'
+  );
+}
+
+/**
+ * Normalize Stripe's refund status for the admin route. `pending` and
+ * `requires_action` are real refunds that have not completed; treating them as
+ * success would mark the order fully refunded and mail the customer before any
+ * money moved. `canceled` is terminal, like `failed`.
+ */
+export function stripeRefundResult(refund: {
+  id: string;
+  status?: string | null;
+}): { id: string; status: 'succeeded' | 'pending' | 'failed'; providerStatus?: string } {
+  return {
+    id: refund.id,
+    status:
+      refund.status === 'succeeded'
+        ? 'succeeded'
+        : refund.status === 'failed' || refund.status === 'canceled'
+          ? 'failed'
+          : 'pending',
+    providerStatus: refund.status ?? undefined,
+  };
+}
+
+/**
  * Stripe adapter for the PaymentProvider port. createFetchHttpClient() is
  * required on Workers (no Node HTTP), and webhook verification must use the
  * async (WebCrypto) path.
@@ -304,6 +371,7 @@ export function createStripeProvider(
 ): PaymentProvider {
   const stripe = new Stripe(secretKey, {
     httpClient: Stripe.createFetchHttpClient(),
+    timeout: 10_000,
   });
 
   return {
@@ -423,11 +491,8 @@ export function createStripeProvider(
       // reports a SMALLER `amount_refunded`. The event object is the Refund,
       // which does not carry the charge's running total, so re-read the charge
       // and let the sync correct the order downward.
-      if (
-        event.type === 'charge.refund.updated' ||
-        event.type === 'refund.failed'
-      ) {
-        const refund = event.data.object;
+      if (isStripeRefundStateEvent(event.type)) {
+        const refund = event.data.object as Stripe.Refund;
         const chargeId =
           typeof refund.charge === 'string'
             ? refund.charge
@@ -466,7 +531,10 @@ export function createStripeProvider(
       return { type: event.type };
     },
 
-    async refund(sessionId: string): Promise<void> {
+    async refund(
+      sessionId: string,
+      opts?: { idempotencyKey?: string },
+    ) {
       const session = await stripe.checkout.sessions.retrieve(sessionId);
       const pi =
         typeof session.payment_intent === 'string'
@@ -475,10 +543,14 @@ export function createStripeProvider(
       if (!pi) {
         throw new Error('No payment intent found for this session');
       }
-      await stripe.refunds.create(
+      const refund = await stripe.refunds.create(
         { payment_intent: pi },
-        { idempotencyKey: stripeRefundIdempotencyKey(sessionId) },
+        {
+          idempotencyKey:
+            opts?.idempotencyKey ?? stripeRefundIdempotencyKey(sessionId),
+        },
       );
+      return stripeRefundResult(refund);
     },
 
     // Orders settled before minshop stored the PaymentIntent have only a

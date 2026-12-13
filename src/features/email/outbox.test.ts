@@ -23,6 +23,7 @@ vi.mock('../orders/guestAccess.ts', () => ({
 }));
 
 import { deliverOrderNotifications } from './outbox';
+import { isNotificationKind } from './outboxStore';
 import { getEmailProvider } from './index';
 import { getOrder, listOrderItemsWithImages } from '../orders/db';
 import { getGuestAccess } from '../orders/guestAccess.ts';
@@ -35,6 +36,7 @@ interface Row {
   state: string;
   attempts: number;
   lease_expires_at: string | null;
+  next_attempt_at?: string | null;
   last_error: string | null;
 }
 
@@ -102,10 +104,22 @@ function fakeDb(rows: Row[]): D1Database {
                 return {};
               }
               if (sql.startsWith(`UPDATE order_notifications\n          SET state = ?`)) {
-                const [state, err, id, kind, attempts] = args as [string, string, number, string, number];
+                const [state, err, , id, kind, attempts] = args as [
+                  string,
+                  string,
+                  string,
+                  number,
+                  string,
+                  number,
+                ];
                 const r = find(id, kind);
                 if (r?.state === 'processing' && r.attempts === attempts)
-                  Object.assign(r, { state, last_error: err, lease_expires_at: null });
+                  Object.assign(r, {
+                    state,
+                    last_error: err,
+                    lease_expires_at: null,
+                    next_attempt_at: state === 'dead' ? null : '2999-01-01 00:00:00',
+                  });
                 return {};
               }
               throw new Error(`unexpected run(): ${sql}`);
@@ -373,7 +387,50 @@ describe('deliverOrderNotifications', () => {
     );
     expect(rows[0].state).toBe('sent');
     expect(send.mock.calls[0][0].idempotencyKey).toBe(
-      'order-shipped:shp_h5tm8qp3vn/shp_h5tm8qp3vn',
+      'order-shipped:shp_h5tm8qp3vn/shp_h5tm8qp3vn/2026-01-01T00:00:00',
+    );
+  });
+
+  it('changes the idempotency key when a package is reshipped', async () => {
+    const base = {
+      id: 1,
+      public_id: 'shp_h5tm8qp3vn',
+      order_id: 7,
+      status: 'shipped',
+      carrier: 'usps',
+      tracking_number: '9400FIRST',
+      label_url: null,
+      shipped_at: '2026-01-01 00:00:00',
+      created_at: '2026-01-01 00:00:00',
+      updated_at: '2026-01-01 00:00:00',
+    };
+    vi.mocked(getShipmentByPublicId).mockResolvedValue(base as never);
+    const rows: Row[] = [
+      {
+        order_id: 7,
+        kind: 'order-shipped:shp_h5tm8qp3vn',
+        state: 'pending',
+        attempts: 0,
+        lease_expires_at: null,
+        last_error: null,
+      },
+    ];
+    await deliverOrderNotifications(fakeDb(rows), 7, 'https://x', SETTINGS);
+
+    rows[0].state = 'pending';
+    rows[0].attempts = 0;
+    vi.mocked(getShipmentByPublicId).mockResolvedValue({
+      ...base,
+      tracking_number: '9400SECOND',
+      shipped_at: '2026-01-02 00:00:00',
+      updated_at: '2026-01-02 00:00:00',
+    } as never);
+    await deliverOrderNotifications(fakeDb(rows), 7, 'https://x', SETTINGS);
+
+    expect(send.mock.calls[0][0].idempotencyKey).toContain('2026-01-01T00:00:00');
+    expect(send.mock.calls[1][0].idempotencyKey).toContain('2026-01-02T00:00:00');
+    expect(send.mock.calls[0][0].idempotencyKey).not.toBe(
+      send.mock.calls[1][0].idempotencyKey,
     );
   });
 
@@ -445,5 +502,23 @@ describe('deliverOrderNotifications', () => {
     await deliverOrderNotifications(fakeDb(rows), 7, 'https://x', SETTINGS);
     expect(rows[0].state).toBe('sent');
     expect(send).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('isNotificationKind', () => {
+  it('accepts the fixed kinds and both versioned families', () => {
+    expect(isNotificationKind('customer-receipt')).toBe(true);
+    expect(isNotificationKind('owner-notification')).toBe(true);
+    expect(isNotificationKind('order-shipped')).toBe(true);
+    expect(isNotificationKind('order-shipped:shp_abc123')).toBe(true);
+    expect(isNotificationKind('guest-link-reissue:3')).toBe(true);
+  });
+
+  it('rejects malformed versioned kinds and unknown values', () => {
+    expect(isNotificationKind('order-shipped:')).toBe(false);
+    expect(isNotificationKind('guest-link-reissue:')).toBe(false);
+    expect(isNotificationKind('guest-link-reissue:0')).toBe(false);
+    expect(isNotificationKind('guest-link-reissue:abc')).toBe(false);
+    expect(isNotificationKind('whatever')).toBe(false);
   });
 });

@@ -53,6 +53,16 @@ export const adminOrders = {
   },
   'adminOrders.list.refundEventsHelp':
     'Operator płatności zgłosił te zwroty środków, ale nie udało się ich zastosować. Nic nie zostało jeszcze odjęte od przychodu.',
+  'adminOrders.list.underpaidTitle': 'Płatności niedopłacone ({count})',
+  'adminOrders.list.underpaidHelp':
+    'OpenNode zgłosił te płatności jako niedopłacone. Zapas jest nadal zablokowany. Zwróć środki klientowi w OpenNode i zwolnij rezerwację albo zaakceptuj różnicę i zapisz zamówienie na otrzymaną kwotę.',
+  'adminOrders.list.underpaidReceived': 'Otrzymano',
+  'adminOrders.list.underpaidRelease': 'Zwrócono, zwolnij zapas',
+  'adminOrders.list.underpaidReleaseConfirm':
+    'Zwolnij dopiero po zwrocie środków klientowi w OpenNode. To uwolni zapas i zamknie weryfikację.',
+  'adminOrders.list.underpaidAccept': 'Akceptuj różnicę i zapisz zamówienie',
+  'adminOrders.list.underpaidAcceptHelp':
+    'Zamówienie zostanie zapisane na otrzymaną kwotę. Różnica względem pozycji pozostanie widoczna.',
   'adminOrders.list.conflictsWith':
     'Konflikt z <a href="{href}" class="underline">zamówieniem nr {ref}</a>',
   'adminOrders.list.refundErrorCurrencyMismatch': 'niezgodność waluty',
@@ -260,6 +270,8 @@ export const adminOrders = {
   'adminOrders.api.refundUnsupported':
     'Ta metoda płatności nie obsługuje zwrotów – zwróć pieniądze samodzielnie, a następnie użyj opcji „Zarejestruj zwrot”.',
   'adminOrders.api.refundFailed': 'Zwrot środków nie powiódł się: {error}',
+  'adminOrders.api.refundPending':
+    'Operator zaakceptował zwrot, ale go jeszcze nie zakończył. Zostanie zapisany, gdy operator go potwierdzi.',
   'adminOrders.api.orderNotFound': 'Nie znaleziono zamówienia.',
   'adminOrders.api.refundAmountRequired': 'Podaj kwotę zwrotu większą od zera.',
   'adminOrders.api.refundDuplicate': 'Ten zwrot jest już zapisany – nic nie zostało zmienione.',
@@ -330,6 +342,14 @@ export const adminOrders = {
     'Nadal żadne zamówienie nie odpowiada tej płatności. Zdarzenie pozostaje w kolejce – możesz ponowić próbę, gdy identyfikator płatności zamówienia zostanie uzupełniony.',
   'adminOrders.refundEvents.cannotDismiss':
     'Ten zwrot nie został jeszcze przypisany do zamówienia, więc nie można go odrzucić – ukryłoby to pieniądze, które faktycznie zostały przelane. Użyj opcji Ponów, gdy identyfikator płatności zamówienia będzie już dostępny.',
+
+  'adminOrders.underpaid.notFound': 'Ta weryfikacja nie czeka już na decyzję.',
+  'adminOrders.underpaid.releaseFailed':
+    'Rezerwacja nie jest już aktywna, prawdopodobnie zamówienie zostało już zapisane. Sprawdź zamówienie przed zwolnieniem.',
+  'adminOrders.underpaid.released': 'Oznaczono jako zwrócone i zwolniono zapas.',
+  'adminOrders.underpaid.invalidAmount':
+    'Wpisz kwotę od 0,01 do pełnej kwoty płatności.',
+  'adminOrders.underpaid.accepted': 'Zapisano zamówienie na otrzymaną kwotę.',
 
   // Shippo label errors (features/shipping/labels.ts).
   'adminOrders.labels.parcelDimensions':
@@ -439,9 +459,20 @@ export const adminOrders = {
   "adminOrders.detail.clickDropSyncNote": "; status wydruku/wysyłki synchronizujemy automatycznie (około co 5 minut) lub przyciskiem poniżej.",
   "adminOrders.detail.clickDropSyncDead": "Synchronizacja Click & Drop zatrzymana: brak zamówienia.",
   "adminOrders.detail.clickDropOpen": "Otwórz w Click & Drop",
+  "adminOrders.detail.clickDropUncertain":
+    "Ostatnie wysłanie mogło utworzyć zamówienie Click & Drop, ale odpowiedź zaginęła. Sprawdź Click & Drop przed ponowną próbą; duplikat nie zostałby tu zapisany.",
+  "adminOrders.detail.clickDropClearUncertain":
+    "Nie utworzono zamówienia Click & Drop — wyczyść i spróbuj ponownie",
+  "adminOrders.detail.clickDropClearConfirm":
+    "Wyczyść tylko po sprawdzeniu Click & Drop. Jeśli zamówienie istnieje, wyczyszczenie pozwoli ponownej próbie utworzyć duplikat.",
   "adminOrders.detail.clickDropSync": "Synchronizuj status z Click & Drop",
   "adminOrders.detail.clickDropCreate": "Utwórz tę przesyłkę w Click & Drop, a następnie otwórz ją tam, aby kupić/wydrukować etykietę (programowe PDF-y wymagają konta OBA).",
   "adminOrders.detail.clickDropPush": "Wyślij do Click & Drop",
+  "adminOrders.detail.clickDropRepush": "Wyślij ponownie do Click & Drop",
+  "adminOrders.detail.clickDropRepushHelp":
+    "Nie znaleziono zdalnego zamówienia. Jeśli Click & Drop nadal je wyświetla, użyj synchronizacji. Ponowne wysłanie utworzy nowe zamówienie Click & Drop, więc najpierw sprawdź panel, aby nie wydrukować etykiety dwa razy.",
+  "adminOrders.detail.clickDropRepushConfirm":
+    "Wysłać to zamówienie ponownie do Click & Drop? Zrób to tylko wtedy, gdy w Click & Drop nie ma już tego zamówienia; w przeciwnym razie powstanie duplikat.",
   "adminOrders.clickDrop.incompleteAddress": "Adres wysyłki tego zamówienia jest niekompletny — Click & Drop wymaga nazwy, ulicy, miasta i kraju.",
   "adminOrders.clickDrop.noWeight": "To zamówienie nie ma zapakowanej wagi. Ustaw wagę wysyłki przed wysłaniem do Click & Drop.",
   "adminOrders.clickDrop.unreachable": "Click & Drop jest teraz nieosiągalny.",
@@ -450,7 +481,8 @@ export const adminOrders = {
   "adminOrders.clickDrop.answered": "Click & Drop odpowiedział {status}.",
   "adminOrders.clickDrop.noOrderId": "Click & Drop nie zwrócił identyfikatora zamówienia.",
   "adminOrders.clickDrop.notFound": "Nie znaleziono tego zamówienia Click & Drop.",
-  "adminOrders.clickDrop.syncDead": "Nie znaleziono zamówienia Click & Drop {id} — automatyczna synchronizacja została zatrzymana.",
+  "adminOrders.clickDrop.syncDead": "Nie znaleziono zamówienia Click & Drop {id}; automatyczna synchronizacja została zatrzymana. Zsynchronizuj ponownie, jeśli API wróciło, albo wyślij ponownie, aby utworzyć nowe zamówienie Click & Drop.",
+  "adminOrders.clickDrop.repushNotDead": "To zamówienie nie jest oznaczone jako brakujące w Click & Drop, więc nie ma czego wysyłać ponownie.",
   "adminOrders.clickDrop.tooHeavy": "To zamówienie waży ponad 30 kg — Click & Drop nie może utworzyć dla niego etykiety.",
   "adminOrders.clickDrop.emptyPayload": "Click & Drop zwrócił pusty ładunek zamówienia.",
   "adminOrders.clickDrop.skippedNotPushed": "Zamówienie nie zostało wysłane do Click & Drop.",
@@ -460,6 +492,8 @@ export const adminOrders = {
   "adminOrders.clickDrop.pushUncertain": "{error} — sprawdź w Click & Drop, czy nie ma duplikatu, przed ponowną próbą.",
   "adminOrders.clickDrop.pushedExisting": "Zamówienie Click & Drop {id} — otwórz {url}, aby wydrukować etykietę.",
   "adminOrders.clickDrop.pushed": "Wysłano do Click & Drop jako zamówienie {id}. Otwórz link w tym zamówieniu, aby wydrukować etykietę w panelu Royal Mail.",
+  "adminOrders.clickDrop.cleared": "Wyczyszczono niepewne wysłanie. Możesz spróbować ponownie.",
+  "adminOrders.clickDrop.uncertainMissing": "Nie ma niepewnego wysłania do wyczyszczenia.",
   "adminOrders.clickDrop.apiKeyMissing": "Najpierw dodaj klucz API Click & Drop w Ustawieniach.",
   "adminOrders.clickDrop.syncedWithTracking": "Click & Drop pokazuje tę przesyłkę jako wysłaną. Numer śledzenia {tracking} zapisany, a zamówienie oznaczone jako zrealizowane.",
   "adminOrders.clickDrop.syncedWithoutTracking": "Click & Drop pokazuje tę przesyłkę jako wydrukowaną/wysłaną. Zamówienie oznaczone jako zrealizowane (brak numeru śledzenia w rekordzie C&D).",
@@ -539,7 +573,13 @@ export const adminOrders = {
   "adminOrders.detail.notificationStateSkipped": "Pominięte",
   "adminOrders.detail.notificationAttempts": "Próby: {count}",
   "adminOrders.detail.notificationLastError": "Ostatni błąd: {error}",
+  "adminOrders.detail.notificationRetry": "Ponów",
+  "adminOrders.detail.notificationRetryConfirm": "Ponowić teraz to powiadomienie? Dostawa zostanie podjęta natychmiast; w razie błędu ponawianie będzie kontynuowane według harmonogramu backoff.",
+  "adminOrders.api.notificationUnknownKind": "Nieznany typ powiadomienia. Nic nie zmieniono.",
+  "adminOrders.api.notificationNotDead": "Ponowić można tylko nieudane powiadomienie.",
+  "adminOrders.api.notificationRetried": "Powiadomienie wróciło do kolejki i podjęto próbę dostawy.",
   "adminOrders.refunds.reviewProviderRefundDecreased": "Suma zwrotów u operatora płatności spadła – prawdopodobnie zwrot się nie powiódł lub został anulowany. Sumy zostały poprawione; sprawdź, czy zgadza się to z oczekiwaniami.",
+  "adminOrders.refunds.reviewProviderRefundPending": "Zwrot oczekuje u operatora płatności. Sumy zaktualizują się po jego zakończeniu.",
   "adminOrders.refunds.kindProviderCorrection": "Skorygowana suma operatora płatności",
   "adminOrders.api.unknownOrderAction": "Nieznana akcja zamówienia. Nic nie zmieniono.",
   "adminOrders.api.labelNothingToMarkRefunded": "Ta paczka nie ma kupionej etykiety do oznaczenia jako zwrócona.",

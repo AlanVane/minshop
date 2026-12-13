@@ -21,6 +21,20 @@ describe('withTimeout', () => {
     await assertion;
   });
 
+  it('absorbs a rejection that arrives after the deadline', async () => {
+    vi.useFakeTimers();
+    let rejectLate: (error: Error) => void = () => {};
+    const late = new Promise<string>((_resolve, reject) => {
+      rejectLate = reject;
+    });
+    const result = withTimeout(late, 1_000, 'late sweep');
+    const assertion = expect(result).rejects.toThrow('late sweep timed out');
+    await vi.advanceTimersByTimeAsync(1_000);
+    await assertion;
+    rejectLate(new Error('provider failed after the sweep moved on'));
+    await vi.runAllTimersAsync();
+  });
+
   it('clears its timer on both settle paths', async () => {
     vi.useFakeTimers();
 

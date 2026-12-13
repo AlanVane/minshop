@@ -46,8 +46,8 @@ async function hmac(secret: string, value: string): Promise<string> {
 /**
  * Member sessions and admin sessions share AUTH_SECRET, so the HMAC key is
  * domain-separated: a token signed for one cookie family can never verify as the
- * other, and the two formats (4 vs 5 fields) aren't the only thing keeping them
- * apart.
+ * other. Both formats happen to have four fields, so the HMAC domain prefix is
+ * the actual separator, not a field-count mismatch.
  */
 function sessionKey(secret: string): string {
   return `member-session:${secret}`;
@@ -106,4 +106,15 @@ export async function memberCodeIsActive(db: D1Database, id: number): Promise<bo
     .bind(id)
     .first<{ active: number }>();
   return row?.active === 1;
+}
+
+/** Verify the signed cookie AND the database row behind it. */
+export async function memberSessionIsActive(
+  db: D1Database,
+  token: string | undefined,
+  secret: string,
+  now = Date.now() / 1000,
+): Promise<boolean> {
+  const id = await memberSessionCodeId(token, secret, now);
+  return id !== null && (await memberCodeIsActive(db, id));
 }

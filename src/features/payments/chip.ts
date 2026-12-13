@@ -12,6 +12,7 @@ import {
   pendingToPaidOrder,
   type PendingPayment,
 } from "./lightning/pending";
+import { fetchWithTimeout } from '../http/timeout.ts';
 
 /**
  * CHIP Collect (chip-in.asia) — hosted checkout for Malaysian payments (FPX,
@@ -193,7 +194,7 @@ async function chipFetch<T>(
   const headers = new Headers(init.headers);
   headers.set("authorization", `Bearer ${config.apiKey}`);
   if (init.body != null) headers.set("content-type", "application/json");
-  const response = await fetch(`${baseUrl(config)}${path}`, {
+  const response = await fetchWithTimeout(`${baseUrl(config)}${path}`, {
     ...init,
     headers,
   });

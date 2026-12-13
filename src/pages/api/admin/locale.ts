@@ -1,5 +1,6 @@
 import type { APIRoute } from 'astro';
 import { ADMIN_LOCALE_COOKIE, isLocale } from '../../../i18n/index.ts';
+import { secureCookieFor } from '../../../features/auth/session.ts';
 
 const ONE_YEAR = 60 * 60 * 24 * 365;
 
@@ -17,7 +18,7 @@ export const POST: APIRoute = async ({ request, cookies, redirect, url }) => {
       path: '/',
       httpOnly: true,
       sameSite: 'lax',
-      secure: url.protocol === 'https:',
+      secure: secureCookieFor(url),
       maxAge: ONE_YEAR,
     });
   }

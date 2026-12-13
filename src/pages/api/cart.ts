@@ -12,6 +12,7 @@ import {
   productRequiresMemberAccess,
 } from '../../features/auth/memberAccess';
 import { memberSessionCodeId, memberCodeIsActive } from '../../features/auth/member';
+import { secureCookieFor } from '../../features/auth/session.ts';
 
 export const prerender = false;
 
@@ -45,7 +46,7 @@ export const POST: APIRoute = async ({ request, cookies, url, redirect, locals }
         else delete cart[key];
       }
     }
-    writeCart(cookies, cart, url.protocol === 'https:');
+    writeCart(cookies, cart, secureCookieFor(url));
     return done();
   }
 
@@ -103,6 +104,6 @@ export const POST: APIRoute = async ({ request, cookies, url, redirect, locals }
   );
   cart[key] = Math.min((cart[key] ?? 0) + 1, CART_QTY_MAX);
 
-  writeCart(cookies, cart, url.protocol === 'https:');
+  writeCart(cookies, cart, secureCookieFor(url));
   return done();
 };

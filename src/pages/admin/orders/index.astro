@@ -25,6 +25,8 @@ import {
   orderMethodOptions,
 } from '../../../features/orders/filter';
 import { listUnmatchedRefundEvents } from '../../../features/refunds/db';
+import { listReviewPendingPayments } from '../../../features/payments/lightning/pending';
+import { toMajorUnits } from '../../../money';
 import {
   parseOrderOrLegacyPublicId,
   parsePublicId,
@@ -102,6 +104,7 @@ const arrow = (col: string) => (sort === col ? (dir === 'asc' ? ' ↑' : ' ↓')
 // Refunds a provider reported that no order claims — real money that moved, so
 // they surface here rather than sitting silently in a table.
 const unmatched = await listUnmatchedRefundEvents(env.DB);
+const reviewPayments = await listReviewPendingPayments(env.DB);
 const inventoryExceptions = await listUnresolvedInventoryExceptions(env.DB);
 const snapshotIssues = await listUnresolvedSnapshotIssues(env.DB);
 // The conflicting order for each matched event, so the warning can link and
@@ -114,6 +117,8 @@ const conflictOrders = new Map(
   ),
 );
 const listError = Astro.url.searchParams.get('error');
+const listNotice = Astro.url.searchParams.get('notice');
+const jsQuote = (value: string) => value.replace(/[\\']/g, '\\$&');
 // Refund-event failure codes are data; only the ones the UI knows get a label.
 const refundErrorLabel = (code: string) =>
   code === 'currency_mismatch'
@@ -162,6 +167,13 @@ const refundErrorLabel = (code: string) =>
     listError && (
       <p class="mb-6 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
         {listError}
+      </p>
+    )
+  }
+  {
+    listNotice && (
+      <p class="mb-6 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+        {listNotice}
       </p>
     )
   }
@@ -227,6 +239,72 @@ const refundErrorLabel = (code: string) =>
                   </form>
                 </Fragment>
               )}
+            </li>
+          ))}
+        </ul>
+      </section>
+    )
+  }
+  {
+    reviewPayments.length > 0 && (
+      <section class="mb-8 rounded-lg border border-amber-300 bg-amber-50 px-5 py-4">
+        <h2 class="text-sm font-medium text-amber-900">
+          {t('adminOrders.list.underpaidTitle', { count: reviewPayments.length })}
+        </h2>
+        <p class="mt-1 text-xs text-amber-800">
+          {t('adminOrders.list.underpaidHelp')}
+        </p>
+        <ul class="mt-3 space-y-3">
+          {reviewPayments.map((payment) => (
+            <li class="rounded-md border border-amber-200 bg-white/70 p-3 text-xs text-amber-900">
+              <div class="flex flex-wrap items-center gap-3">
+                <span class="font-mono">{payment.payment_hash}</span>
+                <span class="tabular-nums">
+                  {formatPrice(payment.amount_total_cents, payment.currency, intl)}
+                </span>
+                <span>{payment.email ?? '—'}</span>
+                <span>{formatDate(payment.created_at, undefined, timeZone, intl)}</span>
+                <span class="font-mono text-faint">{payment.reservation_id ?? '—'}</span>
+              </div>
+              <div class="mt-3 flex flex-wrap items-end gap-4">
+                <form
+                  method="POST"
+                  action="/api/admin/payments/review"
+                  onsubmit={`return confirm('${jsQuote(t('adminOrders.list.underpaidReleaseConfirm'))}')`}
+                >
+                  <input type="hidden" name="payment_hash" value={payment.payment_hash} />
+                  <input type="hidden" name="_action" value="release" />
+                  <button
+                    type="submit"
+                    class="rounded-md border border-amber-400 px-3 py-1.5 font-medium uppercase tracking-wider text-amber-900 hover:bg-amber-100"
+                  >
+                    {t('adminOrders.list.underpaidRelease')}
+                  </button>
+                </form>
+                <form method="POST" action="/api/admin/payments/review" class="flex items-end gap-2">
+                  <input type="hidden" name="payment_hash" value={payment.payment_hash} />
+                  <input type="hidden" name="_action" value="accept" />
+                  <label class="flex flex-col gap-1">
+                    <span>{t('adminOrders.list.underpaidReceived')}</span>
+                    <input
+                      type="number"
+                      name="received"
+                      step="any"
+                      min="0.01"
+                      max={toMajorUnits(payment.amount_total_cents, payment.currency)}
+                      value={toMajorUnits(payment.amount_total_cents, payment.currency)}
+                      class="w-28 rounded-md border border-amber-300 bg-paper px-2 py-1 text-right tabular-nums"
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    class="rounded-md bg-brand px-3 py-1.5 font-medium uppercase tracking-wider text-white hover:bg-brand-hover"
+                  >
+                    {t('adminOrders.list.underpaidAccept')}
+                  </button>
+                </form>
+              </div>
+              <p class="mt-2 text-amber-800">{t('adminOrders.list.underpaidAcceptHelp')}</p>
             </li>
           ))}
         </ul>

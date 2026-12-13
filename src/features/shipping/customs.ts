@@ -22,6 +22,12 @@ export interface CustomsOrderLine {
   price_cents: number;
   quantity: number;
   product_id: number | null;
+  /**
+   * The order snapshot's physical flag. When present it wins over the current
+   * catalogue value, so a product toggled digital after the sale cannot drop a
+   * line the consignment value already counts.
+   */
+  requires_shipping?: number;
 }
 
 export interface CustomsLine {
@@ -115,6 +121,7 @@ export function buildCustomsDeclaration(
 ): CustomsBuildResult {
   const shippable = input.lines.filter((l) => {
     if (l.quantity <= 0) return false;
+    if (l.requires_shipping !== undefined) return l.requires_shipping === 1;
     if (l.product_id == null) return true;
     const p = input.productsById.get(l.product_id);
     return !p || p.requires_shipping === 1;

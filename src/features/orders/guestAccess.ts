@@ -156,8 +156,8 @@ export async function guestOrderUrl(
  *     is terminally unpayable — that IS the provider truth for these rails);
  *   - a registry row > 7 days old with no order, no live reservation, and no
  *     live pending payment (provider setup died mid-checkout).
- * LIMIT keeps it piggyback-sized; it rides along on settlements like the
- * notification sweep.
+ * LIMIT keeps each pass bounded; the scheduled sweep (src/worker.ts) regularly
+ * drives it.
  */
 export async function sweepAbandonedGuestAccess(db: D1Database, limit = 5): Promise<number> {
   const hidden = await db

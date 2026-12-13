@@ -15,7 +15,10 @@ import { listOrderSnapshotIssues, recordPaidOrder, resolveSnapshotIssue } from '
 import { pendingToPaidOrder } from '../../src/features/payments/lightning/pending.ts';
 import {
   claimNotification,
+  listStaleNotificationOrders,
+  markNotificationFailed,
   markNotificationSent,
+  requeueDeadNotification,
   MAX_ATTEMPTS,
 } from '../../src/features/email/outboxStore.ts';
 
@@ -34,10 +37,10 @@ try {
     "CREATE TABLE order_item_ids (public_id TEXT PRIMARY KEY, order_public_id TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))",
     "CREATE TABLE order_inventory_exceptions (id INTEGER PRIMARY KEY AUTOINCREMENT, public_id TEXT NOT NULL UNIQUE, order_id INTEGER NOT NULL, product_id INTEGER NOT NULL, variant_id INTEGER, requested_qty INTEGER NOT NULL, consumed_qty INTEGER NOT NULL, shortfall_qty INTEGER NOT NULL, resolved_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')))",
     "CREATE TABLE order_snapshot_issues (order_id INTEGER PRIMARY KEY, source TEXT NOT NULL, reference TEXT, raw TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')), resolved_at TEXT, resolved_by TEXT)",
-    // Just the columns recordPaidOrder's batched settle statement touches.
-    "CREATE TABLE pending_payments (payment_hash TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'pending')",
+    // The columns recordPaidOrder and the expired-reservation guard touch.
+    "CREATE TABLE pending_payments (public_id TEXT UNIQUE, payment_hash TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'pending', reservation_id TEXT, backend TEXT, expires_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')))",
     // Outbox rows are born inside the same batch (0032).
-    "CREATE TABLE order_notifications (order_id INTEGER NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0, lease_expires_at TEXT, last_error TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')), sent_at TEXT, PRIMARY KEY (order_id, kind))",
+    "CREATE TABLE order_notifications (order_id INTEGER NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0, lease_expires_at TEXT, next_attempt_at TEXT, last_error TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')), sent_at TEXT, PRIMARY KEY (order_id, kind))",
   ]) {
     await db.exec(sql);
   }
@@ -231,6 +234,37 @@ try {
   assert.equal(await releaseInventoryReservation(db, active.public_id), true);
   assert.equal(await releaseInventoryReservation(db, active.public_id), false);
   assert.equal((await db.prepare('SELECT stock FROM products WHERE id = ?').bind(product.id).first()).stock, 5);
+
+  // A paid Lightning invoice whose node answer was lost must survive the
+  // generic sweep until the Lightning sweep settles it. Demo keeps the generic
+  // release path because it has no provider sweep.
+  const invoiceHold = crypto.randomUUID();
+  assert.equal(
+    await reserveInventory(db, invoiceHold, [{ ...item, quantity: 1 }], 600, 'lightning'),
+    true,
+  );
+  await db
+    .prepare("UPDATE checkout_reservations SET expires_at = datetime('now', '-1 minute') WHERE public_id = ?")
+    .bind(invoiceHold)
+    .run();
+  await db
+    .prepare(
+      `INSERT INTO pending_payments
+         (public_id, payment_hash, status, reservation_id, backend, expires_at)
+       VALUES (?, 'pending-invoice', 'pending', ?, 'phoenixd', datetime('now'))`,
+    )
+    .bind(invoiceHold, invoiceHold)
+    .run();
+  await releaseExpiredReservations(db);
+  assert(
+    await getActiveReservationItems(db, invoiceHold),
+    'a pending invoice protects its hold from the generic sweep',
+  );
+  await db
+    .prepare("UPDATE pending_payments SET status = 'expired' WHERE payment_hash = 'pending-invoice'")
+    .run();
+  await releaseExpiredReservations(db);
+  assert.equal(await getActiveReservationItems(db, invoiceHold), null);
 
   // Settlement consumes an active hold once; duplicate delivery is a no-op.
   const reservationId = crypto.randomUUID();
@@ -496,6 +530,57 @@ try {
   await markNotificationSent(db, nid, KIND, 2);
   assert.equal((await notifRow()).state, 'sent');
 
+  // A failed send waits for its backoff instead of burning the next cron tick.
+  const BACKOFF_KIND = 'backoff-test';
+  await db
+    .prepare("INSERT INTO order_notifications (order_id, kind) VALUES (?, ?)")
+    .bind(nid, BACKOFF_KIND)
+    .run();
+  assert.equal(await claimNotification(db, nid, BACKOFF_KIND), 1);
+  await markNotificationFailed(
+    db,
+    nid,
+    BACKOFF_KIND,
+    1,
+    new Error('provider down'),
+  );
+  assert.equal(
+    await claimNotification(db, nid, BACKOFF_KIND),
+    null,
+    'the next cron tick must respect next_attempt_at',
+  );
+  await db
+    .prepare(
+      "UPDATE order_notifications SET next_attempt_at = datetime('now', '-1 minute') WHERE order_id = ? AND kind = ?",
+    )
+    .bind(nid, BACKOFF_KIND)
+    .run();
+  assert.equal(await claimNotification(db, nid, BACKOFF_KIND), 2);
+
+  // The sweep must skip rows still in backoff, otherwise three retrying orders
+  // occupy the whole batch and due rows wait behind them.
+  await db
+    .prepare(
+      `INSERT INTO order_notifications
+         (order_id, kind, created_at, next_attempt_at)
+       VALUES
+         (9001, 'customer-receipt', datetime('now', '-10 minutes'), datetime('now', '+5 minutes')),
+         (9002, 'customer-receipt', datetime('now', '-10 minutes'), datetime('now', '+10 minutes')),
+         (9003, 'customer-receipt', datetime('now', '-10 minutes'), datetime('now', '+20 minutes')),
+         (9004, 'customer-receipt', datetime('now', '-10 minutes'), NULL),
+         (9005, 'customer-receipt', datetime('now', '-10 minutes'), NULL)`,
+    )
+    .run();
+  await db
+    .prepare(
+      `UPDATE order_notifications
+          SET state = 'processing', lease_expires_at = datetime('now', '-1 minute')
+        WHERE order_id = 9005`,
+    )
+    .run();
+  const stale = await listStaleNotificationOrders(db, 10, 120);
+  assert.deepEqual(stale.sort((a, b) => a - b), [9004, 9005]);
+
   // Spent-attempts park: an abandoned claim with no attempts left goes dead
   // instead of being reclaimed forever.
   await db
@@ -513,6 +598,28 @@ try {
     .first();
   assert.equal(parked.state, 'dead');
   assert.match(parked.last_error, /interrupted/);
+
+  // Admin retry is the only way out of 'dead': the row returns to pending
+  // with a fresh retry budget and no residue of the failed attempts...
+  assert.equal(await requeueDeadNotification(db, nid, 'owner-notification'), true);
+  const revived = await db
+    .prepare(
+      `SELECT state, attempts, lease_expires_at, next_attempt_at, sent_at, last_error
+         FROM order_notifications WHERE order_id = ? AND kind = 'owner-notification'`,
+    )
+    .bind(nid)
+    .first();
+  assert.equal(revived.state, 'pending');
+  assert.equal(revived.attempts, 0);
+  assert.equal(revived.lease_expires_at, null);
+  assert.equal(revived.next_attempt_at, null);
+  assert.equal(revived.sent_at, null);
+  assert.equal(revived.last_error, null);
+  // ...and it is claimable again, exactly like a fresh row.
+  assert.equal(await claimNotification(db, nid, 'owner-notification'), 1);
+  await markNotificationSent(db, nid, 'owner-notification', 1);
+  // A sent row is not dead, so retry must not send it a second time.
+  assert.equal(await requeueDeadNotification(db, nid, 'owner-notification'), false);
 
   // A terminal hold keeps its exact entitlement snapshot and item identity.
   // If the restored unit was resold before a delayed paid event arrives, the

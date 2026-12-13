@@ -5,6 +5,7 @@
  * every checkout. Source is config-driven (default Coinbase spot — no API key).
  */
 import { minorUnitsPerMajor } from '../../../money';
+import { fetchWithTimeout } from '../../http/timeout.ts';
 
 interface CachedRate {
   fiatPerBtc: number;
@@ -30,7 +31,7 @@ export async function getBtcRate(currency: string, rateUrl: string): Promise<num
   if (hit && Date.now() - hit.at < RATE_TTL_MS) return hit.fiatPerBtc;
 
   const url = rateUrl.replace('{currency}', cur);
-  const res = await fetch(url, { headers: { accept: 'application/json' } });
+  const res = await fetchWithTimeout(url, { headers: { accept: 'application/json' } });
   if (!res.ok) throw new Error(`BTC rate fetch failed: ${res.status}`);
   const body = (await res.json()) as { data?: { amount?: string } };
   const fiatPerBtc = Number(body?.data?.amount);

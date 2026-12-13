@@ -357,6 +357,7 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
               price_cents: i.price_cents,
               quantity: i.quantity,
               product_id: i.product_id,
+              requires_shipping: 1,
             })),
             productsById,
             currency: order.currency,

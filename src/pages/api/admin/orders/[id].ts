@@ -9,6 +9,9 @@ import {
   recordClickDropPush,
   claimClickDropPush,
   releaseClickDropPushClaim,
+  markClickDropPushUncertain,
+  clearClickDropPushUncertain,
+  forgetDeadClickDropOrder,
   type ShippingAddress,
   resolveInventoryException,
   resolveSnapshotIssue,
@@ -52,13 +55,20 @@ import {
   acknowledgeRefundReview,
   refundableCents,
   openReviewIfOverRefunded,
+  openRefundReview,
+  countProviderRefundCorrections,
   getRefundByPublicId,
 } from "../../../../features/refunds/db";
+import type { ProviderRefundResult } from "../../../../features/payments/provider";
 import { syncProviderRefundWithReview } from "../../../../features/refunds/providerRefund";
 import { sendRefundNotice } from "../../../../features/refunds/notify";
 import { getEmailProvider } from "../../../../features/email";
 import { reissueGuestAccess } from "../../../../features/orders/guestAccess.ts";
 import { deliverOrderNotifications } from "../../../../features/email/outbox";
+import {
+  isNotificationKind,
+  requeueDeadNotification,
+} from "../../../../features/email/outboxStore";
 import { getStoreSettings } from "../../../../features/settings/db";
 import { shouldSendCustomerOrderEmail } from "../../../../features/email/orderPolicy";
 import {
@@ -173,6 +183,27 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
     return notice(t("adminOrders.api.reissued"));
   }
 
+  // The only way out of a dead row: a human, after fixing whatever the last
+  // error names, resets the retry budget and attempts delivery now. Skipped is
+  // not retryable — it means the send was never applicable, and a repeat would
+  // just re-derive that answer.
+  if (action === "notification_retry") {
+    const kind = String(form.get("kind") ?? "");
+    if (!isNotificationKind(kind)) {
+      return fail(t("adminOrders.api.notificationUnknownKind"));
+    }
+    if (!(await requeueDeadNotification(env.DB, id, kind))) {
+      return fail(t("adminOrders.api.notificationNotDead"));
+    }
+    try {
+      await deliverOrderNotifications(env.DB, id, new URL(request.url).origin);
+    } catch (err) {
+      // The row is pending again; the scheduled sweep will pick it up.
+      console.error("Notification retry delivery failed:", err);
+    }
+    return notice(t("adminOrders.api.notificationRetried"));
+  }
+
   // Refund through the provider. Moves money.
   if (action === "refund") {
     const order = await getOrder(env.DB, id);
@@ -194,6 +225,13 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
     if (refundableCents(order) <= 0)
       return fail(t("adminOrders.api.refundAlreadyFull"));
 
+    // A failed Stripe refund is reported first as a success and later as a
+    // smaller total. Counting corrections gives the next attempt a fresh
+    // provider idempotency key instead of replaying the failed response for
+    // 24 hours, while a double-click sees the same state and therefore the
+    // same key.
+    const corrections = await countProviderRefundCorrections(env.DB, id);
+    let refund: ProviderRefundResult | void = undefined;
     try {
       // NULL predates payment_method and was always Stripe. Falling through to
       // the store's CURRENT default would send a legacy card refund at whatever
@@ -204,23 +242,43 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
       if (!provider.refund) {
         return fail(t("adminOrders.api.refundUnsupported"));
       }
-      await provider.refund(order.provider_session_id);
+      refund = await provider.refund(order.provider_session_id, {
+        idempotencyKey: `refund-${order.provider_session_id}:${order.provider_refunded_cents}:${corrections}`,
+      });
     } catch (err) {
       return fail(
         t("adminOrders.api.refundFailed", { error: (err as Error).message }),
       );
     }
+    if (refund?.status === "failed") {
+      return fail(
+        t("adminOrders.api.refundFailed", {
+          error: refund.providerStatus ?? "failed",
+        }),
+      );
+    }
+    // A pending/requires_action refund is real but not money returned yet.
+    // Do not mark the order refunded or mail the customer; the provider's
+    // completion/failure event (or a manual sync) records the final state.
+    if (refund?.status === "pending") {
+      await openRefundReview(env.DB, id, "provider_refund_pending");
+      return notice(t("adminOrders.api.refundPending"));
+    }
     // Absolute, not additive: the provider now holds the full total. The
     // charge.refunded webhook that follows reports the same number and is
     // therefore a no-op rather than a second refund. The helper also reviews
     // the combined total, because a hand-recorded refund can land while the
-    // provider call is in flight.
+    // provider call is in flight. The provider refund id (when the adapter
+    // reports one) is the ledger key: a retried request returns the same id,
+    // while a new attempt after a failure gets a new one.
     const { synced, conflict } = await syncProviderRefundWithReview(env.DB, {
       orderId: id,
       cumulativeRefundedCents: order.amount_total_cents,
       provider: order.payment_method ?? "stripe",
       kind: "provider_api",
-      idempotencyKey: `admin:provider-refund:${id}:${order.amount_total_cents}`,
+      idempotencyKey: `admin:provider-refund:${id}:${
+        refund?.id ?? order.amount_total_cents
+      }`,
       reason: reason ?? "Full refund issued from minshop",
       createdBy: admin,
     });
@@ -249,8 +307,9 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
     if (!Number.isFinite(amount) || amount <= 0) {
       return fail(t("adminOrders.api.refundAmountRequired"));
     }
-    // Per-render nonce from the record-refund form. Trimmed and length-bounded
-    // so a stray newline cannot split the ledger key.
+    // Per-render nonce from the refund panel (record_refund and sync_refund
+    // share it). Trimmed and length-bounded so a stray newline cannot split the
+    // ledger key.
     const nonce =
       String(form.get("refund_nonce") ?? "")
         .trim()
@@ -307,11 +366,24 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
       return fail(t("adminOrders.api.syncOverTotal"));
     }
 
+    // Same per-render nonce as record_refund. A correction that lowered the
+    // provider total leaves the key of the sync it corrected behind, so without
+    // the nonce an absolute re-sync of the same amount and reason would collide
+    // with that dead key and report "already recorded" while the books stay
+    // short. The monotonic guard in syncProviderRefund still collapses a
+    // double-click, which reuses one rendered form and therefore one nonce.
+    const nonce =
+      String(form.get("refund_nonce") ?? "")
+        .trim()
+        .slice(0, 64) || null;
+
     const result = await syncProviderRefund(env.DB, {
       orderId: id,
       cumulativeRefundedCents: amount,
       provider: order.payment_method ?? "stripe",
-      idempotencyKey: `admin:sync:${id}:${amount}:${reason ?? ""}`,
+      idempotencyKey: `admin:sync:${id}:${amount}:${reason ?? ""}${
+        nonce ? `:${nonce}` : ""
+      }`,
       providerRefundId:
         String(form.get("provider_refund_id") ?? "").trim() || null,
       reason: reason ?? "Synced by hand from the provider dashboard",
@@ -395,10 +467,13 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
   // ── Royal Mail Click & Drop (push, not label purchase) ────────────────────
   // Creates a C&D order so the merchant can print in the dashboard. Does not
   // mark the minshop order fulfilled and does not buy a PDF (OBA-only API).
-  if (action === "click_drop_push") {
+  // `click_drop_repush` is the recovery path for a dead marker: the remote
+  // order 404s, so the recorded pointer and terminal state must be forgotten
+  // before a new remote order can be created.
+  if (action === "click_drop_push" || action === "click_drop_repush") {
     const token = await getSecret(env.DB, "royal_mail_click_drop_api_key");
     if (!token) return fail(t("adminOrders.clickDrop.apiKeyMissing"));
-    if (existing.click_drop_order_id != null) {
+    if (action === "click_drop_push" && existing.click_drop_order_id != null) {
       return notice(
         t("adminOrders.clickDrop.alreadyPushed", {
           id: existing.click_drop_order_id ?? "",
@@ -426,7 +501,12 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
     } catch {
       return fail(t("adminOrders.api.addressUnreadable"));
     }
-    const lines = await listOrderItems(env.DB, id);
+    // Digital lines travel on the order but not in the parcel. Declaring them
+    // in C&D would overstate contents, customs value and weight, so only the
+    // snapshot's physical lines are pushed.
+    const lines = (await listOrderItems(env.DB, id)).filter(
+      (line) => line.requires_shipping === 1,
+    );
     // C&D needs per-line customs facts and weights. Read them from the
     // catalogue (including inactive products — the order was sold when it was
     // active); a line whose product is gone passes nulls and C&D will reject it
@@ -453,6 +533,16 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
         sku: product?.slug ?? null,
       };
     });
+    // The dead remote pointer blocks both the poll and the normal push, so a
+    // confirmed re-push forgets it here, after every other precondition passed.
+    // A refused re-push therefore leaves the marker intact instead of erasing
+    // the only record of the missing C&D order.
+    if (
+      action === "click_drop_repush" &&
+      !(await forgetDeadClickDropOrder(env.DB, id))
+    ) {
+      return fail(t("adminOrders.clickDrop.repushNotDead"));
+    }
     // Fence the remote create before it happens. C&D does not dedupe by
     // orderReference, so two tabs that both passed the checks above would both
     // POST. The claim is a lease in click_drop_pushed_at; the loser is told a
@@ -466,10 +556,13 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
       i18n,
     );
     if (!pushed.ok) {
-      // An uncertain result may have created the remote order. Keep the claim
-      // so a retry cannot duplicate it; only a definite failure may be retried
-      // immediately.
-      if (!pushed.uncertain) {
+      // An uncertain result may have created the remote order. Keep a durable
+      // marker, not just the 10-minute lease, so a retry after the lease
+      // expires cannot create a second C&D order. Only a definite failure may
+      // be retried immediately.
+      if (pushed.uncertain) {
+        await markClickDropPushUncertain(env.DB, id);
+      } else {
         await releaseClickDropPushClaim(env.DB, id);
       }
       return fail(
@@ -498,6 +591,14 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
     );
   }
 
+  // A human confirmed the uncertain push created no remote order. Clearing the
+  // marker also clears the lease, so the merchant can push again immediately.
+  if (action === "click_drop_clear_uncertain") {
+    const cleared = await clearClickDropPushUncertain(env.DB, id);
+    if (!cleared) return fail(t("adminOrders.clickDrop.uncertainMissing"));
+    return notice(t("adminOrders.clickDrop.cleared"));
+  }
+
   if (action === "click_drop_sync") {
     const token = await getSecret(env.DB, "royal_mail_click_drop_api_key");
     if (!token) return fail(t("adminOrders.clickDrop.apiKeyMissing"));
@@ -506,6 +607,8 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
     const outcome = await syncOneClickDropOrder(env.DB, token, order, {
       origin: new URL(request.url).origin,
       i18n,
+      // An explicit check must not count toward the cron's backoff.
+      manual: true,
     });
     if (outcome.status === "fulfilled") {
       return notice(
@@ -771,6 +874,7 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
               price_cents: i.price_cents,
               quantity: i.quantity,
               product_id: i.product_id,
+              requires_shipping: i.requires_shipping,
             })),
             productsById,
             currency: existing.currency,

@@ -43,12 +43,22 @@ import {
 import { reservationItems } from '../features/orders/reservationItems.ts';
 import { encodeCheckoutSnapshot } from '../features/orders/checkoutSnapshot.ts';
 import { purgeStockProductCache } from '../features/cache/purge';
+import { MAX_FORM_BYTES, readUrlEncodedForm } from '../features/http/requestBody';
 
 const cfg = getConfig();
 const i18n = Astro.locals.i18n;
 const { t, th } = i18n;
 const isPost = Astro.request.method === 'POST';
-const form = isPost ? await Astro.request.formData() : null;
+let form: URLSearchParams | null = null;
+if (isPost) {
+  const parsed = await readUrlEncodedForm(Astro.request, MAX_FORM_BYTES);
+  if (!parsed.ok) {
+    return parsed.reason === 'too_large'
+      ? new Response(t('checkout.pay.bodyTooLarge'), { status: 413 })
+      : new Response(null, { status: 415 });
+  }
+  form = parsed.form;
+}
 const fld = (name: string) => (form?.get(name) ?? '').toString().trim();
 
 /**
@@ -106,6 +116,15 @@ let lines: CheckoutLine[] = [];
 if (productPublicId) {
   const product = await getProductByPublicId(env.DB, productPublicId);
   if (product && product.active) {
+    // Gate before the variant check: otherwise a missing/forged variant on a
+    // gated product redirects to its product page with the variant label,
+    // confirming the slug and label to an anonymous visitor.
+    if (
+      hideMembersOnlyProducts(Astro.locals.settings, Astro.locals.memberAuthenticated) &&
+      (await productRequiresMemberAccess(env.DB, product.id))
+    ) {
+      return Astro.redirect(memberLoginRedirect('/checkout'), 303);
+    }
     const variants = await listVariants(env.DB, product.id);
     const variant =
       variants.length > 0 && buyNowVariantId
