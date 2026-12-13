@@ -15,6 +15,7 @@ import { listOrderSnapshotIssues, recordPaidOrder, resolveSnapshotIssue } from '
 import { pendingToPaidOrder } from '../../src/features/payments/lightning/pending.ts';
 import {
   claimNotification,
+  listStaleNotificationOrders,
   markNotificationFailed,
   markNotificationSent,
   requeueDeadNotification,
@@ -555,6 +556,30 @@ try {
     .bind(nid, BACKOFF_KIND)
     .run();
   assert.equal(await claimNotification(db, nid, BACKOFF_KIND), 2);
+
+  // The sweep must skip rows still in backoff, otherwise three retrying orders
+  // occupy the whole batch and due rows wait behind them.
+  await db
+    .prepare(
+      `INSERT INTO order_notifications
+         (order_id, kind, created_at, next_attempt_at)
+       VALUES
+         (9001, 'customer-receipt', datetime('now', '-10 minutes'), datetime('now', '+5 minutes')),
+         (9002, 'customer-receipt', datetime('now', '-10 minutes'), datetime('now', '+10 minutes')),
+         (9003, 'customer-receipt', datetime('now', '-10 minutes'), datetime('now', '+20 minutes')),
+         (9004, 'customer-receipt', datetime('now', '-10 minutes'), NULL),
+         (9005, 'customer-receipt', datetime('now', '-10 minutes'), NULL)`,
+    )
+    .run();
+  await db
+    .prepare(
+      `UPDATE order_notifications
+          SET state = 'processing', lease_expires_at = datetime('now', '-1 minute')
+        WHERE order_id = 9005`,
+    )
+    .run();
+  const stale = await listStaleNotificationOrders(db, 10, 120);
+  assert.deepEqual(stale.sort((a, b) => a - b), [9004, 9005]);
 
   // Spent-attempts park: an abandoned claim with no attempts left goes dead
   // instead of being reclaimed forever.

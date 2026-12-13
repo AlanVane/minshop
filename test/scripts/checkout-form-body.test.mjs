@@ -41,4 +41,11 @@ describe('checkout form body limit', () => {
       expect(source).not.toContain('formData()');
     });
   }
+
+  it('bounds the JSON checkout body before parsing', () => {
+    const source = read('src/pages/api/checkout.ts');
+    expect(source).toContain('readBoundedText(request, MAX_JSON_BYTES)');
+    expect(source).not.toContain('request.text()');
+    expect(source).toContain('raw === null');
+  });
 });

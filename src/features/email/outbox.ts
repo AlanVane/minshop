@@ -5,6 +5,7 @@ import {
   markNotificationSkipped as markSkipped,
   markNotificationFailed as markFailed,
   listUndeliveredKinds,
+  listStaleNotificationOrders,
   isGuestLinkReissueKind,
   isNotificationKind,
   isShipmentShippedKind,
@@ -269,16 +270,12 @@ export async function deliverOrderNotifications(
  * twice per cron tick.
  */
 export async function sweepStaleNotifications(db: D1Database, origin: string): Promise<void> {
-  const { results } = await db
-    .prepare(
-      `SELECT DISTINCT order_id FROM order_notifications
-        WHERE (state = 'pending' AND created_at < datetime('now', '-${SWEEP_MIN_AGE_SECONDS} seconds'))
-           OR (state = 'processing' AND lease_expires_at < datetime('now'))
-        ORDER BY created_at
-        LIMIT ${SWEEP_BATCH}`,
-    )
-    .all<{ order_id: number }>();
-  for (const row of results ?? []) {
-    await deliverOrderNotifications(db, row.order_id, origin);
+  const orderIds = await listStaleNotificationOrders(
+    db,
+    SWEEP_BATCH,
+    SWEEP_MIN_AGE_SECONDS,
+  );
+  for (const orderId of orderIds) {
+    await deliverOrderNotifications(db, orderId, origin);
   }
 }

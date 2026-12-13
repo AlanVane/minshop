@@ -6,7 +6,7 @@
 
 ## 2026-12-13 重审新增事项
 
-来源：`docs/review-2026-12-09.md` 的“2026-12-13 重审”。基线 `db4ed74`，先做只读复核（`npm run verify` 136 文件 / 1406 测试），随后修复全部 11 个 P2 和 20 个 P3（含补修的 R-A5 和延后后修复的 R-B6、R-B7、R-C5、R-C6、R-D5、R-D7）；1 个接受。修复后 `npm run verify` 通过（140 文件 / 1464 测试，日志 `/tmp/opencode/r-b7/verify.log`）。7 个旧 P1 仍关闭；没有新 P0/P1。
+来源：`docs/review-2026-12-09.md` 的“2026-12-13 重审”。基线 `db4ed74`，先做只读复核（`npm run verify` 136 文件 / 1406 测试），随后修复全部 11 个 P2 和 20 个 P3（含补修的 R-A5 和延后后修复的 R-B6、R-B7、R-C5、R-C6、R-D5、R-D7）；1 个接受。修复后 `npm run verify` 通过（140 文件 / 1476 测试，日志 `/tmp/opencode/review-2026-12-13/verify-p3-leftovers-fixed.log`）。7 个旧 P1 仍关闭；没有新 P0/P1。
 
 P2（已修，2026-12-13；逐项修复与证据见评审报告的“P2 修复状态”）：
 
@@ -31,8 +31,9 @@ P3 处理（2026-12-13）：
 - 补修 R-C6：C&D 死单可在后台 re-push（先清除失效的远端 id、租约和轮询账本）；一次成功的远端查询会清死标记并恢复自动轮询。详见 `docs/issues/r-c6-click-drop-dead-order-recovery.md`。
 - 修复 R-D5：guest-access GC 只由 `src/worker.ts` 的 scheduled pass 驱动，不再嵌套在通知 sweep 里（此前每轮 cron 重复一次、每次结算再跑一次）；同步清理“还没有 cron”等过期注释。`npm run verify` 通过（140 文件 / 1471 测试，`astro check` 549 文件 0 错误 / 0 警告，日志 `/tmp/opencode/r-d5/verify.log`）。
 - 修复 R-D7：dead 通知行可在订单页 Retry；`requeueDeadNotification` 只复活 `state='dead'`，重置 attempts/backoff 后立即尝试投递，skipped/sent 不可重试。详见 `docs/issues/r-d7-dead-notification-retry.md`。
+- 补修：outbox sweep 只选 `next_attempt_at` 到期的行，退避中的订单不再占满 `SWEEP_BATCH`；`/api/checkout` 的 JSON body 改用有界读取，超限在解析前返回 413。`npm run verify` 140 文件 / 1476 测试通过，日志 `/tmp/opencode/review-2026-12-13/verify-p3-leftovers-fixed.log`。
 - 接受 1 项：R-C10（0036 明确 NULL 不发货；如出现真实无地址 legacy 订单再加修复入口）。
-- 全部修复后 `npm run verify` 退出码 0，140 个测试文件、1475 个测试通过，`astro check` 549 个文件 0 错误 / 0 警告，D1 集成、迁移升级演练、MCP 和 scaffold 通过；日志 `/tmp/opencode/r-d7/verify-final.log`。
+- 全部修复后 `npm run verify` 退出码 0，140 个测试文件、1476 个测试通过，`astro check` 549 个文件 0 错误 / 0 警告，D1 集成、迁移升级演练、MCP 和 scaffold 通过；日志 `/tmp/opencode/review-2026-12-13/verify-p3-leftovers-fixed.log`。
 
 已补（2026-12-13）：
 

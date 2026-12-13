@@ -168,6 +168,32 @@ export async function requeueDeadNotification(
   return (result.meta?.changes ?? 0) > 0;
 }
 
+/**
+ * Orders with a row the sweep may attempt: a pending row past the age floor
+ * AND past its own backoff, or a processing row whose lease expired. The
+ * backoff filter is what stops a few retrying orders from occupying every
+ * sweep batch while due rows wait behind them.
+ */
+export async function listStaleNotificationOrders(
+  db: D1Database,
+  limit: number,
+  minAgeSeconds: number,
+): Promise<number[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT DISTINCT order_id FROM order_notifications
+        WHERE (state = 'pending'
+               AND created_at < datetime('now', ?1)
+               AND (next_attempt_at IS NULL OR datetime(next_attempt_at) <= datetime('now')))
+           OR (state = 'processing' AND lease_expires_at < datetime('now'))
+        ORDER BY created_at
+        LIMIT ?2`,
+    )
+    .bind(`-${minAgeSeconds} seconds`, limit)
+    .all<{ order_id: number }>();
+  return (results ?? []).map((row) => row.order_id);
+}
+
 /** Attempts after which a row is abandoned as 'dead' (last_error says why). */
 export const MAX_ATTEMPTS = 5;
 /** Claim lease. A deliverer that dies mid-send frees its row this much later. */
