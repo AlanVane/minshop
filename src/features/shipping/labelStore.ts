@@ -362,9 +362,10 @@ export async function recordPurchasedForShipment(
     // revived (the deliverer gave up on this dispatch attempt — package no
     // longer shipped, email off), and so is a sent row: an unshipped then
     // re-shipped package is a real dispatch with new tracking, so the customer
-    // must be told again. Dead stays dead (parked after retries). `changes()`
-    // is the preceding shipment UPDATE: a duplicate settle no-ops there, so it
-    // cannot revive a row on its own.
+    // must be told again. Dead stays dead (parked after retries; the admin
+    // retry action is the only way out). `changes()` is the preceding shipment
+    // UPDATE: a duplicate settle no-ops there, so it cannot revive a row on
+    // its own.
     db
       .prepare(
         `INSERT INTO order_notifications (order_id, kind)

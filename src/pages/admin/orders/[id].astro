@@ -1053,6 +1053,23 @@ const willEmailCustomer =
               <time class="mt-1 block text-gray-400" datetime={`${row.created_at.replace(' ', 'T')}Z`}>
                 {formatDate(row.created_at, undefined, timeZone, intl)}
               </time>
+              {row.state === 'dead' && (
+                <form
+                  method="POST"
+                  action={`/api/admin/orders/${order.public_id}`}
+                  class="mt-2"
+                  onsubmit={`return confirm('${jsQuote(t('adminOrders.detail.notificationRetryConfirm'))}')`}
+                >
+                  <input type="hidden" name="_action" value="notification_retry" />
+                  <input type="hidden" name="kind" value={row.kind} />
+                  <button
+                    type="submit"
+                    class="rounded-md border border-line px-3 py-1.5 text-xs font-medium uppercase tracking-wider text-gray-700 hover:border-brand hover:text-brand"
+                  >
+                    {t('adminOrders.detail.notificationRetry')}
+                  </button>
+                </form>
+              )}
             </li>
           ))}
         </ul>

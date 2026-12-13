@@ -577,6 +577,11 @@ export const adminOrders = {
   "adminOrders.detail.notificationStateSkipped": "Skipped",
   "adminOrders.detail.notificationAttempts": "Attempts: {count}",
   "adminOrders.detail.notificationLastError": "Last error: {error}",
+  "adminOrders.detail.notificationRetry": "Retry",
+  "adminOrders.detail.notificationRetryConfirm": "Retry this notification now? Delivery is attempted immediately; if it fails, the backoff schedule keeps retrying.",
+  "adminOrders.api.notificationUnknownKind": "Unknown notification kind. Nothing was changed.",
+  "adminOrders.api.notificationNotDead": "Only a failed notification can be retried.",
+  "adminOrders.api.notificationRetried": "Notification queued again and delivery attempted.",
   "adminOrders.api.labelNothingToMarkRefunded": "This package has no purchased label to mark refunded.",
   "adminOrders.api.labelMarkedRefunded": "Label marked refunded. You can fetch new rates for this package.",
   "adminOrders.clickDrop.syncDead":

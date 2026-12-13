@@ -318,7 +318,8 @@ export async function shipShipment(
     // deliverer saw this package as not shippable (unship before it was sent)
     // or email was off at the time; a sent row is revived too, because an
     // unshipped then re-shipped package carries new tracking and the customer
-    // must be told again. Dead stays dead (parked deliberately after retries).
+    // must be told again. Dead stays dead (parked deliberately after retries;
+    // the admin retry action is the only way out).
     // `changes()` is 0 on a duplicate ship (the UPDATE matched no pending row),
     // so a plain re-submit cannot resurrect a sent row on its own.
     db

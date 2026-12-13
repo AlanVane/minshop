@@ -65,6 +65,10 @@ import { sendRefundNotice } from "../../../../features/refunds/notify";
 import { getEmailProvider } from "../../../../features/email";
 import { reissueGuestAccess } from "../../../../features/orders/guestAccess.ts";
 import { deliverOrderNotifications } from "../../../../features/email/outbox";
+import {
+  isNotificationKind,
+  requeueDeadNotification,
+} from "../../../../features/email/outboxStore";
 import { getStoreSettings } from "../../../../features/settings/db";
 import { shouldSendCustomerOrderEmail } from "../../../../features/email/orderPolicy";
 import {
@@ -177,6 +181,27 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
       console.error("Guest-link reissue delivery failed:", err);
     }
     return notice(t("adminOrders.api.reissued"));
+  }
+
+  // The only way out of a dead row: a human, after fixing whatever the last
+  // error names, resets the retry budget and attempts delivery now. Skipped is
+  // not retryable — it means the send was never applicable, and a repeat would
+  // just re-derive that answer.
+  if (action === "notification_retry") {
+    const kind = String(form.get("kind") ?? "");
+    if (!isNotificationKind(kind)) {
+      return fail(t("adminOrders.api.notificationUnknownKind"));
+    }
+    if (!(await requeueDeadNotification(env.DB, id, kind))) {
+      return fail(t("adminOrders.api.notificationNotDead"));
+    }
+    try {
+      await deliverOrderNotifications(env.DB, id, new URL(request.url).origin);
+    } catch (err) {
+      // The row is pending again; the scheduled sweep will pick it up.
+      console.error("Notification retry delivery failed:", err);
+    }
+    return notice(t("adminOrders.api.notificationRetried"));
   }
 
   // Refund through the provider. Moves money.

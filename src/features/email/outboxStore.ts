@@ -63,6 +63,19 @@ export function guestLinkReissueKind(generation: number): GuestLinkReissueKind {
 }
 
 /**
+ * Every kind the deliverer and the admin retry accept: the fixed kinds plus
+ * the versioned shipment and reissue families. Shared so a row can only be
+ * retried if delivery would recognise it.
+ */
+export function isNotificationKind(kind: string): kind is NotificationKind {
+  return (
+    (NOTIFICATION_KINDS as readonly string[]).includes(kind) ||
+    isGuestLinkReissueKind(kind) ||
+    isShipmentShippedKind(kind)
+  );
+}
+
+/**
  * Queue one notification row outside the settlement batch (reissue). INSERT OR
  * IGNORE: the (order_id, kind) PK makes a repeat of the SAME versioned kind a
  * no-op, which is exactly the idempotency the versioned kind exists to scope.
@@ -102,8 +115,9 @@ export async function listUndeliveredKinds(
 
 /**
  * Rows the deliverer gave up on: dead (retries exhausted) or skipped (not
- * applicable at delivery time). Read-only; the order page uses this to explain
- * a missing email without exposing the outbox as a write surface.
+ * applicable at delivery time). The order page reads this to explain a missing
+ * email; dead rows also get a retry action, which goes through
+ * requeueDeadNotification rather than writing state from the page.
  */
 export interface FailedNotification {
   kind: string;
@@ -127,6 +141,31 @@ export async function listFailedNotifications(
     .bind(orderId)
     .all<FailedNotification>();
   return results ?? [];
+}
+
+/**
+ * Revive one dead row for another delivery attempt — the admin's explicit way
+ * out. Only `dead` qualifies: `skipped` means the send was never applicable
+ * (a retry would re-derive the same answer), and `sent` must never be re-sent.
+ * The whole retry budget is reset so the row gets the same five attempts a
+ * fresh row would; the claim, sweep, and fencing tokens then own it again.
+ * Returns whether this call actually moved a row.
+ */
+export async function requeueDeadNotification(
+  db: D1Database,
+  orderId: number,
+  kind: NotificationKind,
+): Promise<boolean> {
+  const result = await db
+    .prepare(
+      `UPDATE order_notifications
+          SET state = 'pending', attempts = 0, lease_expires_at = NULL,
+              next_attempt_at = NULL, sent_at = NULL, last_error = NULL
+        WHERE order_id = ? AND kind = ? AND state = 'dead'`,
+    )
+    .bind(orderId, kind)
+    .run();
+  return (result.meta?.changes ?? 0) > 0;
 }
 
 /** Attempts after which a row is abandoned as 'dead' (last_error says why). */

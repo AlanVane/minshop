@@ -1,16 +1,15 @@
 import type { D1Database } from '@cloudflare/workers-types';
 import {
-  NOTIFICATION_KINDS,
   claimNotification as claim,
   markNotificationSent as markSent,
   markNotificationSkipped as markSkipped,
   markNotificationFailed as markFailed,
   listUndeliveredKinds,
   isGuestLinkReissueKind,
+  isNotificationKind,
   isShipmentShippedKind,
   reissueGeneration,
   SHIPMENT_SHIPPED_PREFIX,
-  type NotificationKind,
 } from './outboxStore';
 
 export { NOTIFICATION_KINDS, type NotificationKind } from './outboxStore';
@@ -92,12 +91,7 @@ export async function deliverOrderNotifications(
   // carry versioned kinds (guest-link-reissue:<generation>) that a fixed list
   // could never enumerate. The claim below still gates every one of them.
   const undelivered = await listUndeliveredKinds(db, orderId);
-  const kinds = undelivered.filter(
-    (k): k is NotificationKind =>
-      (NOTIFICATION_KINDS as readonly string[]).includes(k) ||
-      isGuestLinkReissueKind(k) ||
-      isShipmentShippedKind(k),
-  );
+  const kinds = undelivered.filter(isNotificationKind);
 
   for (const kind of kinds) {
     const attempts = await claim(db, orderId, kind);

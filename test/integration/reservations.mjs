@@ -17,6 +17,7 @@ import {
   claimNotification,
   markNotificationFailed,
   markNotificationSent,
+  requeueDeadNotification,
   MAX_ATTEMPTS,
 } from '../../src/features/email/outboxStore.ts';
 
@@ -572,6 +573,28 @@ try {
     .first();
   assert.equal(parked.state, 'dead');
   assert.match(parked.last_error, /interrupted/);
+
+  // Admin retry is the only way out of 'dead': the row returns to pending
+  // with a fresh retry budget and no residue of the failed attempts...
+  assert.equal(await requeueDeadNotification(db, nid, 'owner-notification'), true);
+  const revived = await db
+    .prepare(
+      `SELECT state, attempts, lease_expires_at, next_attempt_at, sent_at, last_error
+         FROM order_notifications WHERE order_id = ? AND kind = 'owner-notification'`,
+    )
+    .bind(nid)
+    .first();
+  assert.equal(revived.state, 'pending');
+  assert.equal(revived.attempts, 0);
+  assert.equal(revived.lease_expires_at, null);
+  assert.equal(revived.next_attempt_at, null);
+  assert.equal(revived.sent_at, null);
+  assert.equal(revived.last_error, null);
+  // ...and it is claimable again, exactly like a fresh row.
+  assert.equal(await claimNotification(db, nid, 'owner-notification'), 1);
+  await markNotificationSent(db, nid, 'owner-notification', 1);
+  // A sent row is not dead, so retry must not send it a second time.
+  assert.equal(await requeueDeadNotification(db, nid, 'owner-notification'), false);
 
   // A terminal hold keeps its exact entitlement snapshot and item identity.
   // If the restored unit was resold before a delayed paid event arrives, the

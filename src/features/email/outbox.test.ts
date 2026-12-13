@@ -23,6 +23,7 @@ vi.mock('../orders/guestAccess.ts', () => ({
 }));
 
 import { deliverOrderNotifications } from './outbox';
+import { isNotificationKind } from './outboxStore';
 import { getEmailProvider } from './index';
 import { getOrder, listOrderItemsWithImages } from '../orders/db';
 import { getGuestAccess } from '../orders/guestAccess.ts';
@@ -501,5 +502,23 @@ describe('deliverOrderNotifications', () => {
     await deliverOrderNotifications(fakeDb(rows), 7, 'https://x', SETTINGS);
     expect(rows[0].state).toBe('sent');
     expect(send).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('isNotificationKind', () => {
+  it('accepts the fixed kinds and both versioned families', () => {
+    expect(isNotificationKind('customer-receipt')).toBe(true);
+    expect(isNotificationKind('owner-notification')).toBe(true);
+    expect(isNotificationKind('order-shipped')).toBe(true);
+    expect(isNotificationKind('order-shipped:shp_abc123')).toBe(true);
+    expect(isNotificationKind('guest-link-reissue:3')).toBe(true);
+  });
+
+  it('rejects malformed versioned kinds and unknown values', () => {
+    expect(isNotificationKind('order-shipped:')).toBe(false);
+    expect(isNotificationKind('guest-link-reissue:')).toBe(false);
+    expect(isNotificationKind('guest-link-reissue:0')).toBe(false);
+    expect(isNotificationKind('guest-link-reissue:abc')).toBe(false);
+    expect(isNotificationKind('whatever')).toBe(false);
   });
 });
