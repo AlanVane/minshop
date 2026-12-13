@@ -56,6 +56,16 @@ export const adminOrders = {
   },
   'adminOrders.list.refundEventsHelp':
     'Your payment provider reported these refunds but they could not be applied. Nothing was counted against your revenue yet.',
+  'adminOrders.list.underpaidTitle': 'Underpaid charges ({count})',
+  'adminOrders.list.underpaidHelp':
+    'OpenNode reported these charges as underpaid. Stock is still held. Refund the customer in OpenNode and release the hold, or accept the shortfall and record the order at the amount received.',
+  'adminOrders.list.underpaidReceived': 'Received',
+  'adminOrders.list.underpaidRelease': 'Refunded, release stock',
+  'adminOrders.list.underpaidReleaseConfirm':
+    'Only release after refunding the customer in OpenNode. This frees the stock and closes this review.',
+  'adminOrders.list.underpaidAccept': 'Accept shortfall and record order',
+  'adminOrders.list.underpaidAcceptHelp':
+    'The order is recorded at the amount received. The line-item mismatch stays visible.',
   'adminOrders.list.conflictsWith':
     'Conflicts with <a href="{href}" class="underline">order #{ref}</a>',
   'adminOrders.list.refundErrorCurrencyMismatch': 'currency mismatch',
@@ -345,6 +355,15 @@ export const adminOrders = {
     'Still no order matches that payment. It stays queued — you can retry again after the order’s payment ID is filled in.',
   'adminOrders.refundEvents.cannotDismiss':
     'This refund has not been matched to an order yet, so it can’t be dismissed — that would hide money that really moved. Use Retry once the order’s payment ID exists.',
+
+  // Underpaid review actions (api/admin/payments/review.ts).
+  'adminOrders.underpaid.notFound': 'That review item is no longer waiting.',
+  'adminOrders.underpaid.releaseFailed':
+    'The reservation is no longer active, likely because the order already settled. Check the order before releasing.',
+  'adminOrders.underpaid.released': 'Marked refunded and released the stock.',
+  'adminOrders.underpaid.invalidAmount':
+    'Enter an amount between 0.01 and the charge total.',
+  'adminOrders.underpaid.accepted': 'Recorded the order at the amount received.',
 
   // Shippo label errors (features/shipping/labels.ts).
   'adminOrders.labels.parcelDimensions':

@@ -42,6 +42,16 @@ export const adminOrders = {
   },
   'adminOrders.list.refundEventsHelp':
     'Il tuo provider di pagamento ha segnalato questi rimborsi, ma non è stato possibile applicarli. Per ora non è stato detratto nulla dai tuoi ricavi.',
+  'adminOrders.list.underpaidTitle': 'Pagamenti insufficienti ({count})',
+  'adminOrders.list.underpaidHelp':
+    'OpenNode ha segnalato questi pagamenti come insufficienti. Le scorte sono ancora bloccate. Rimborsa il cliente in OpenNode e libera la prenotazione, oppure accetta la differenza e registra l’ordine all’importo ricevuto.',
+  'adminOrders.list.underpaidReceived': 'Ricevuto',
+  'adminOrders.list.underpaidRelease': 'Rimborsato, libera scorte',
+  'adminOrders.list.underpaidReleaseConfirm':
+    'Libera solo dopo aver rimborsato il cliente in OpenNode. Questo libera le scorte e chiude la verifica.',
+  'adminOrders.list.underpaidAccept': 'Accetta la differenza e registra l’ordine',
+  'adminOrders.list.underpaidAcceptHelp':
+    'L’ordine viene registrato all’importo ricevuto. La differenza rispetto alle righe resta visibile.',
   'adminOrders.list.conflictsWith':
     'In conflitto con <a href="{href}" class="underline">l’ordine #{ref}</a>',
   'adminOrders.list.refundErrorCurrencyMismatch': 'valuta non corrispondente',
@@ -319,6 +329,14 @@ export const adminOrders = {
     'Ancora nessun ordine corrisponde a quel pagamento. L’evento resta in coda: puoi riprovare dopo che l’ID di pagamento dell’ordine sarà stato inserito.',
   'adminOrders.refundEvents.cannotDismiss':
     'Questo rimborso non è ancora stato associato a un ordine, quindi non può essere ignorato: nasconderebbe denaro che si è mosso davvero. Usa Riprova quando l’ID di pagamento dell’ordine esiste.',
+
+  'adminOrders.underpaid.notFound': 'Questa verifica non è più in attesa.',
+  'adminOrders.underpaid.releaseFailed':
+    'La prenotazione non è più attiva, probabilmente perché l’ordine è già stato registrato. Controlla l’ordine prima di liberare.',
+  'adminOrders.underpaid.released': 'Segnato come rimborsato e scorte liberate.',
+  'adminOrders.underpaid.invalidAmount':
+    'Inserisci un importo tra 0,01 e il totale del pagamento.',
+  'adminOrders.underpaid.accepted': 'Ordine registrato all’importo ricevuto.',
 
   'adminOrders.labels.parcelDimensions':
     'Inserisci lunghezza, larghezza e altezza del pacco come numeri positivi.',

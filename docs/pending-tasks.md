@@ -6,7 +6,7 @@
 
 ## 2026-12-13 重审新增事项
 
-来源：`docs/review-2026-12-09.md` 的“2026-12-13 重审”。基线 `db4ed74`，先做只读复核（`npm run verify` 136 文件 / 1406 测试），随后修复全部 11 个 P2 和 13 个 P3；7 个 P3 延后、1 个接受。修复后 `npm run verify` 通过（137 文件 / 1430 测试，日志 `/tmp/opencode/review-2026-12-13/verify-p3-final.log`）。7 个旧 P1 仍关闭；没有新 P0/P1。
+来源：`docs/review-2026-12-09.md` 的“2026-12-13 重审”。基线 `db4ed74`，先做只读复核（`npm run verify` 136 文件 / 1406 测试），随后修复全部 11 个 P2 和 13 个 P3；7 个 P3 延后、1 个接受。修复后 `npm run verify` 通过（139 文件 / 1436 测试，日志 `/tmp/opencode/review-2026-12-13/verify-underpaid-review.log`）。7 个旧 P1 仍关闭；没有新 P0/P1。
 
 P2（已修，2026-12-13；逐项修复与证据见评审报告的“P2 修复状态”）：
 
@@ -27,11 +27,11 @@ P3 处理（2026-12-13）：
 - 已修 13 项：R-A4、R-A6、R-A7、R-B3、R-B4、R-B5、R-C7、R-C8、R-C9、R-D3、R-D4、R-D6、R-D8。逐项见评审报告的“P3 处理状态”。
 - 延后 7 项：R-A5、R-B6、R-B7、R-C5、R-C6、R-D5、R-D7。
 - 接受 1 项：R-C10（0036 明确 NULL 不发货；如出现真实无地址 legacy 订单再加修复入口）。
-- P3 修复后 `npm run verify` 通过（137 文件 / 1430 测试，日志 `/tmp/opencode/review-2026-12-13/verify-p3-final.log`）。
+- P3 修复后 `npm run verify` 通过（139 文件 / 1436 测试，日志 `/tmp/opencode/review-2026-12-13/verify-underpaid-review.log`）。
 
-残留 TODO（2026-12-13）：
+已补（2026-12-13）：
 
-- OpenNode underpaid 人工复核入口（P2）：R-A6 现在把 underpaid 的 `pending_payments` 行标为 `review`，保留 reservation，不建订单，但后台没有列表或动作。TODO：在 admin 增加 review 列表，显示 charge、金额、客户、reservation，并提供“退款并释放 reservation”和“接受差额并履约”两个动作；入口完成前商户只能查 D1 或 OpenNode dashboard。验收：underpaid 行可在后台看到，处理后 reservation 进入 expected 终态，且不会重复释放库存。
+- OpenNode underpaid 人工复核入口：`/admin/orders` 现在显示 status=`review` 的 charge，列出 charge id、金额、客户、创建时间和 reservation；支持“已在 OpenNode 退款并释放 reservation”和“接受差额，按实收金额记录订单”。API 在 `/api/admin/payments/review`，接受金额由 `parseUnderpaidReceivedCents` 校验，订单金额与商品小计的差额会继续显示在订单页。
 
 逐项位置、触发和证据见评审报告的“2026-12-13 重审”。
 
@@ -61,7 +61,7 @@ P3 同日处理 62/62：57 项修复、5 项接受，逐项见 `docs/review-2026
 
 ### 2. OpenNode 废弃结账不释放库存（P1，已修复）
 
-状态：已批准并修复。`createCheckout()` 现在写入 `expires_at`（provider TTL + grace）；新增 `opennodeSweep.ts`，按 provider 的 `paid`、`expired`、`failed`、`underpaid` 状态结算或释放，并在 `worker.ts` 的定时任务中运行。旧的无 `expires_at` 行按 `created_at` 回退处理。新增适配器与 sweep 单测；实际释放路径复用已有的 reservation release 集成覆盖。
+状态：已批准并修复。`createCheckout()` 现在写入 `expires_at`（provider TTL + grace）；新增 `opennodeSweep.ts`，按 provider 的 `paid`、`expired`、`failed` 状态结算或释放；`underpaid` 转 `review` 等人工处理，不再自动释放。它在 `worker.ts` 的定时任务中运行。旧的无 `expires_at` 行按 `created_at` 回退处理。新增适配器与 sweep 单测；实际释放路径复用已有的 reservation release 集成覆盖。
 
 ### 3. 魔法链接可重放，且可当作会话 cookie（P1，已修复）
 

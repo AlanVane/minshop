@@ -29,7 +29,7 @@ export interface PendingPayment {
   ship_address: string | null; // JSON (ShippingAddress) or null
   /** Explicit link for post-0021 rows; null preserves legacy settlement. */
   reservation_id: string | null;
-  status: string; // 'pending' | 'settled' | 'expired' | 'review'
+  status: string; // 'pending' | 'settled' | 'expired' | 'review' | 'refunded'
   expires_at: string | null;
   created_at: string;
 }
@@ -92,6 +92,39 @@ export async function getPendingByPublicId(
     .prepare('SELECT * FROM pending_payments WHERE public_id = ?')
     .bind(publicId)
     .first<PendingPayment>();
+}
+
+/**
+ * Charges a provider left in an ambiguous state (today: OpenNode underpaid).
+ * They are not orders and the sweep no longer touches them, so the admin needs
+ * an explicit list and a human decision.
+ */
+export async function listReviewPendingPayments(
+  db: D1Database,
+  limit = 50,
+): Promise<PendingPayment[]> {
+  const { results } = await db
+    .prepare(
+      "SELECT * FROM pending_payments WHERE status = 'review' ORDER BY created_at DESC LIMIT ?",
+    )
+    .bind(limit)
+    .all<PendingPayment>();
+  return results ?? [];
+}
+
+/** Close a review row after a human refunded or accepted it. */
+export async function markPendingReviewed(
+  db: D1Database,
+  paymentHash: string,
+  status: 'refunded' | 'expired',
+): Promise<boolean> {
+  const result = await db
+    .prepare(
+      "UPDATE pending_payments SET status = ? WHERE payment_hash = ? AND status = 'review'",
+    )
+    .bind(status, paymentHash)
+    .run();
+  return (result.meta?.changes ?? 0) > 0;
 }
 
 export async function getPendingByHash(

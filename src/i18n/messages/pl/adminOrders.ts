@@ -53,6 +53,16 @@ export const adminOrders = {
   },
   'adminOrders.list.refundEventsHelp':
     'Operator płatności zgłosił te zwroty środków, ale nie udało się ich zastosować. Nic nie zostało jeszcze odjęte od przychodu.',
+  'adminOrders.list.underpaidTitle': 'Płatności niedopłacone ({count})',
+  'adminOrders.list.underpaidHelp':
+    'OpenNode zgłosił te płatności jako niedopłacone. Zapas jest nadal zablokowany. Zwróć środki klientowi w OpenNode i zwolnij rezerwację albo zaakceptuj różnicę i zapisz zamówienie na otrzymaną kwotę.',
+  'adminOrders.list.underpaidReceived': 'Otrzymano',
+  'adminOrders.list.underpaidRelease': 'Zwrócono, zwolnij zapas',
+  'adminOrders.list.underpaidReleaseConfirm':
+    'Zwolnij dopiero po zwrocie środków klientowi w OpenNode. To uwolni zapas i zamknie weryfikację.',
+  'adminOrders.list.underpaidAccept': 'Akceptuj różnicę i zapisz zamówienie',
+  'adminOrders.list.underpaidAcceptHelp':
+    'Zamówienie zostanie zapisane na otrzymaną kwotę. Różnica względem pozycji pozostanie widoczna.',
   'adminOrders.list.conflictsWith':
     'Konflikt z <a href="{href}" class="underline">zamówieniem nr {ref}</a>',
   'adminOrders.list.refundErrorCurrencyMismatch': 'niezgodność waluty',
@@ -332,6 +342,14 @@ export const adminOrders = {
     'Nadal żadne zamówienie nie odpowiada tej płatności. Zdarzenie pozostaje w kolejce – możesz ponowić próbę, gdy identyfikator płatności zamówienia zostanie uzupełniony.',
   'adminOrders.refundEvents.cannotDismiss':
     'Ten zwrot nie został jeszcze przypisany do zamówienia, więc nie można go odrzucić – ukryłoby to pieniądze, które faktycznie zostały przelane. Użyj opcji Ponów, gdy identyfikator płatności zamówienia będzie już dostępny.',
+
+  'adminOrders.underpaid.notFound': 'Ta weryfikacja nie czeka już na decyzję.',
+  'adminOrders.underpaid.releaseFailed':
+    'Rezerwacja nie jest już aktywna, prawdopodobnie zamówienie zostało już zapisane. Sprawdź zamówienie przed zwolnieniem.',
+  'adminOrders.underpaid.released': 'Oznaczono jako zwrócone i zwolniono zapas.',
+  'adminOrders.underpaid.invalidAmount':
+    'Wpisz kwotę od 0,01 do pełnej kwoty płatności.',
+  'adminOrders.underpaid.accepted': 'Zapisano zamówienie na otrzymaną kwotę.',
 
   // Shippo label errors (features/shipping/labels.ts).
   'adminOrders.labels.parcelDimensions':
