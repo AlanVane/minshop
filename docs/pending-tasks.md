@@ -29,6 +29,10 @@ P3 处理（2026-12-13）：
 - 接受 1 项：R-C10（0036 明确 NULL 不发货；如出现真实无地址 legacy 订单再加修复入口）。
 - P3 修复后 `npm run verify` 通过（137 文件 / 1430 测试，日志 `/tmp/opencode/review-2026-12-13/verify-p3-final.log`）。
 
+残留 TODO（2026-12-13）：
+
+- OpenNode underpaid 人工复核入口（P2）：R-A6 现在把 underpaid 的 `pending_payments` 行标为 `review`，保留 reservation，不建订单，但后台没有列表或动作。TODO：在 admin 增加 review 列表，显示 charge、金额、客户、reservation，并提供“退款并释放 reservation”和“接受差额并履约”两个动作；入口完成前商户只能查 D1 或 OpenNode dashboard。验收：underpaid 行可在后台看到，处理后 reservation 进入 expected 终态，且不会重复释放库存。
+
 逐项位置、触发和证据见评审报告的“2026-12-13 重审”。
 
 ## 2026-12-10 P1 修复批次
