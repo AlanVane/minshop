@@ -25,7 +25,7 @@ P2（已修，2026-12-13；逐项修复与证据见评审报告的“P2 修复�
 P3 处理（2026-12-13）：
 
 - 已修 13 项（本批）：R-A4、R-A6、R-A7、R-B3、R-B4、R-B5、R-C7、R-C8、R-C9、R-D3、R-D4、R-D6、R-D8。逐项见评审报告的“P3 处理状态”。
-- 补修 R-A5：`sync_refund` 幂等键加 per-render nonce，同额重同步在 correction 后不再被拒为 duplicate；`syncProviderRefund` 对已记录的 `provider_refund_id` 不再撞唯一索引。
+- 补修 R-A5：`sync_refund` 幂等键加 per-render nonce，同额重同步在 correction 后不再被拒为 duplicate；`syncProviderRefund` 对已记录的 `provider_refund_id` 不再撞唯一索引。详见 `docs/refund-resync-idempotency.md`。
 - 延后 6 项：R-B6、R-B7、R-C5、R-C6、R-D5、R-D7。
 - 接受 1 项：R-C10（0036 明确 NULL 不发货；如出现真实无地址 legacy 订单再加修复入口）。
 - 全部修复后 `npm run verify` 通过（139 文件 / 1437 测试，日志 `/tmp/opencode/r-a5/verify.log`）。
