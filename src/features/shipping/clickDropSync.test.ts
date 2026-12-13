@@ -224,6 +224,23 @@ describe("syncOneClickDropOrder", () => {
     expect(fulfillOrder).not.toHaveBeenCalled();
     expect(recordedAttempt()).toBe(true);
   });
+
+  it("revives an order whose dead marker was set by an earlier 404", async () => {
+    stubRemote({ orderIdentifier: 99 });
+
+    const outcome = await syncOneClickDropOrder(
+      db,
+      "key",
+      makeOrder({ click_drop_sync_dead_at: "2026-12-10 00:00:00" }),
+    );
+
+    expect(outcome.status).toBe("pending");
+    expect(statements.join("\n")).toContain("click_drop_sync_dead_at = NULL");
+    // Reviving resets the backoff, so the recovered order is polled again on
+    // the normal cadence rather than inheriting the parked attempt count.
+    expect(statements.join("\n")).toContain("click_drop_sync_attempts = 0");
+    expect(recordedAttempt()).toBe(true);
+  });
 });
 
 /**

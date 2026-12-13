@@ -466,6 +466,11 @@ export const adminOrders = {
   "adminOrders.detail.clickDropSync": "Sync status from Click & Drop",
   "adminOrders.detail.clickDropCreate": "Create this shipment in Click & Drop, then open it there to buy/print the label (programmatic PDFs need an OBA account).",
   "adminOrders.detail.clickDropPush": "Push to Click & Drop",
+  "adminOrders.detail.clickDropRepush": "Re-push to Click & Drop",
+  "adminOrders.detail.clickDropRepushHelp":
+    "The remote order was not found. If Click & Drop still lists it, use Sync instead. Re-pushing creates a new Click & Drop order, so check the dashboard first to avoid labelling a duplicate.",
+  "adminOrders.detail.clickDropRepushConfirm":
+    "Re-push this order to Click & Drop? Only do this if no Click & Drop order for it exists; otherwise a duplicate would be created.",
 
   "adminOrders.clickDrop.incompleteAddress": "This order’s shipping address is incomplete — Click & Drop needs name, street, city, and country.",
   "adminOrders.clickDrop.noWeight": "This order has no packed weight. Set the shipping weight before pushing to Click & Drop.",
@@ -574,7 +579,10 @@ export const adminOrders = {
   "adminOrders.detail.notificationLastError": "Last error: {error}",
   "adminOrders.api.labelNothingToMarkRefunded": "This package has no purchased label to mark refunded.",
   "adminOrders.api.labelMarkedRefunded": "Label marked refunded. You can fetch new rates for this package.",
-  "adminOrders.clickDrop.syncDead": "Click & Drop order {id} was not found — automatic sync stopped.",
+  "adminOrders.clickDrop.syncDead":
+    "Click & Drop order {id} was not found; automatic sync stopped. Sync again if the API recovered, or re-push to create a new Click & Drop order.",
+  "adminOrders.clickDrop.repushNotDead":
+    "This order is not marked as missing in Click & Drop, so there is nothing to re-push.",
   "adminOrders.clickDrop.tooHeavy": "This order weighs more than 30 kg — Click & Drop cannot create a label for it.",
   "adminOrders.detail.clickDropSyncDead": "Click & Drop sync stopped: order missing.",
 } satisfies Record<`adminOrders.${string}`, Message>;

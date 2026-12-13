@@ -3,11 +3,13 @@ import { createMiniflare } from '../helpers/miniflare.ts';
 import {
   claimClickDropPush,
   clearClickDropPushUncertain,
+  forgetDeadClickDropOrder,
   markClickDropPushUncertain,
   releaseClickDropPushClaim,
   recordClickDropPush,
 } from '../../src/features/orders/db.ts';
 import {
+  clearClickDropSyncDead,
   listOrdersAwaitingClickDropSync,
   recordClickDropSyncAttempt,
 } from '../../src/features/shipping/clickDropSyncStore.ts';
@@ -138,6 +140,78 @@ try {
     const r = await row(id);
     assert.equal(r.oid, 4242, 'release must not clear a claim that recorded an id');
     assert.ok(r.pushed, 'the recorded push timestamp survives release too');
+  });
+
+  await check('a dead remote order can be forgotten so it can be pushed again', async () => {
+    const id = await newOrder();
+    await db
+      .prepare(
+        `UPDATE orders
+            SET click_drop_order_id = 777,
+                click_drop_pushed_at = datetime('now'),
+                click_drop_sync_dead_at = datetime('now'),
+                click_drop_synced_at = datetime('now'),
+                click_drop_sync_attempts = 3,
+                click_drop_next_sync_at = datetime('now', '+1 hour')
+          WHERE id = ?`,
+      )
+      .bind(id)
+      .run();
+    assert.equal(await forgetDeadClickDropOrder(db, id), true);
+    const r = await db
+      .prepare(
+        `SELECT click_drop_order_id oid, click_drop_pushed_at pushed,
+                click_drop_sync_dead_at dead, click_drop_synced_at synced,
+                click_drop_sync_attempts n, click_drop_next_sync_at next
+           FROM orders WHERE id = ?`,
+      )
+      .bind(id)
+      .first();
+    assert.equal(r.oid, null, 'the dead remote pointer is cleared');
+    assert.equal(r.pushed, null);
+    assert.equal(r.dead, null);
+    assert.equal(r.synced, null);
+    assert.equal(r.n, 0);
+    assert.equal(r.next, null);
+    assert.equal(
+      await forgetDeadClickDropOrder(db, id),
+      false,
+      'only a dead order can be forgotten',
+    );
+  });
+
+  await check('a live remote order is never forgotten', async () => {
+    const id = await newOrder();
+    await db.prepare('UPDATE orders SET click_drop_order_id = 808 WHERE id = ?').bind(id).run();
+    assert.equal(await forgetDeadClickDropOrder(db, id), false, 'no dead marker');
+    assert.equal((await row(id)).oid, 808);
+  });
+
+  await check('a recovered poll clears the dead marker and rejoins the queue', async () => {
+    const id = await newOrder();
+    await db
+      .prepare(
+        `UPDATE orders
+            SET click_drop_order_id = 909,
+                click_drop_sync_dead_at = datetime('now'),
+                click_drop_sync_attempts = 4,
+                click_drop_next_sync_at = datetime('now', '+1 hour')
+          WHERE id = ?`,
+      )
+      .bind(id)
+      .run();
+    let queued = await listOrdersAwaitingClickDropSync(db, 25);
+    assert.ok(
+      !queued.some((order) => order.id === id),
+      'a dead order is not polled',
+    );
+    assert.equal(await clearClickDropSyncDead(db, id), true);
+    queued = await listOrdersAwaitingClickDropSync(db, 25);
+    assert.ok(
+      queued.some((order) => order.id === id),
+      'a revived order rejoins the poll queue',
+    );
+    assert.equal(await clearClickDropSyncDead(db, id), false, 'a healthy order is left alone');
   });
 
   await check('the sync queue rotates by last poll and backs off pending orders', async () => {

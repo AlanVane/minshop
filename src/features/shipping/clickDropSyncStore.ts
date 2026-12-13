@@ -102,3 +102,26 @@ export async function markClickDropSyncDead(
     .bind(orderId)
     .run();
 }
+
+/**
+ * Revive an order whose dead marker was set by a 404. A successful remote
+ * lookup proves the terminal failure was stale (the API route recovered, or the
+ * remote order came back), so polling resumes with a fresh backoff. Guarded on
+ * the marker: a healthy order costs one no-op write per poll.
+ */
+export async function clearClickDropSyncDead(
+  db: D1Database,
+  orderId: number,
+): Promise<boolean> {
+  const result = await db
+    .prepare(
+      `UPDATE orders
+          SET click_drop_sync_dead_at = NULL,
+              click_drop_sync_attempts = 0,
+              click_drop_next_sync_at = NULL
+        WHERE id = ?1 AND click_drop_sync_dead_at IS NOT NULL`,
+    )
+    .bind(orderId)
+    .run();
+  return (result.meta?.changes ?? 0) > 0;
+}

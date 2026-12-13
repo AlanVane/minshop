@@ -451,6 +451,11 @@ export const adminOrders = {
   "adminOrders.detail.clickDropSync": "Sincronizza stato da Click & Drop",
   "adminOrders.detail.clickDropCreate": "Crea questa spedizione in Click & Drop, poi aprila lì per acquistare/stampare l’etichetta (i PDF programmatici richiedono un account OBA).",
   "adminOrders.detail.clickDropPush": "Invia a Click & Drop",
+  "adminOrders.detail.clickDropRepush": "Invia di nuovo a Click & Drop",
+  "adminOrders.detail.clickDropRepushHelp":
+    "L’ordine remoto non è stato trovato. Se Click & Drop lo mostra ancora, usa Sincronizza. Un nuovo invio crea un nuovo ordine Click & Drop, quindi controlla la dashboard per evitare un duplicato.",
+  "adminOrders.detail.clickDropRepushConfirm":
+    "Inviare di nuovo questo ordine a Click & Drop? Fallo solo se non esiste già un ordine Click & Drop; altrimenti verrebbe creato un duplicato.",
   "adminOrders.clickDrop.incompleteAddress": "L’indirizzo di spedizione di questo ordine è incompleto — Click & Drop richiede nome, via, città e paese.",
   "adminOrders.clickDrop.noWeight": "Questo ordine non ha un peso imballato. Imposta il peso di spedizione prima di inviarlo a Click & Drop.",
   "adminOrders.clickDrop.unreachable": "Click & Drop non è raggiungibile in questo momento.",
@@ -459,7 +464,8 @@ export const adminOrders = {
   "adminOrders.clickDrop.answered": "Click & Drop ha risposto {status}.",
   "adminOrders.clickDrop.noOrderId": "Click & Drop non ha restituito un id ordine.",
   "adminOrders.clickDrop.notFound": "Quell’ordine Click & Drop non è stato trovato.",
-  "adminOrders.clickDrop.syncDead": "L’ordine Click & Drop {id} non è stato trovato — la sincronizzazione automatica si è fermata.",
+  "adminOrders.clickDrop.syncDead": "L’ordine Click & Drop {id} non è stato trovato; la sincronizzazione automatica si è fermata. Sincronizza di nuovo se l’API è tornata disponibile, oppure invia di nuovo per creare un nuovo ordine Click & Drop.",
+  "adminOrders.clickDrop.repushNotDead": "Questo ordine non è contrassegnato come mancante in Click & Drop, quindi non c’è nulla da inviare di nuovo.",
   "adminOrders.clickDrop.tooHeavy": "Questo ordine pesa più di 30 kg — Click & Drop non può creare un’etichetta.",
   "adminOrders.clickDrop.emptyPayload": "Click & Drop ha restituito un payload ordine vuoto.",
   "adminOrders.clickDrop.skippedNotPushed": "L’ordine non è stato inviato a Click & Drop.",

@@ -468,6 +468,11 @@ export const adminOrders = {
   "adminOrders.detail.clickDropSync": "Synchronizuj status z Click & Drop",
   "adminOrders.detail.clickDropCreate": "Utwórz tę przesyłkę w Click & Drop, a następnie otwórz ją tam, aby kupić/wydrukować etykietę (programowe PDF-y wymagają konta OBA).",
   "adminOrders.detail.clickDropPush": "Wyślij do Click & Drop",
+  "adminOrders.detail.clickDropRepush": "Wyślij ponownie do Click & Drop",
+  "adminOrders.detail.clickDropRepushHelp":
+    "Nie znaleziono zdalnego zamówienia. Jeśli Click & Drop nadal je wyświetla, użyj synchronizacji. Ponowne wysłanie utworzy nowe zamówienie Click & Drop, więc najpierw sprawdź panel, aby nie wydrukować etykiety dwa razy.",
+  "adminOrders.detail.clickDropRepushConfirm":
+    "Wysłać to zamówienie ponownie do Click & Drop? Zrób to tylko wtedy, gdy w Click & Drop nie ma już tego zamówienia; w przeciwnym razie powstanie duplikat.",
   "adminOrders.clickDrop.incompleteAddress": "Adres wysyłki tego zamówienia jest niekompletny — Click & Drop wymaga nazwy, ulicy, miasta i kraju.",
   "adminOrders.clickDrop.noWeight": "To zamówienie nie ma zapakowanej wagi. Ustaw wagę wysyłki przed wysłaniem do Click & Drop.",
   "adminOrders.clickDrop.unreachable": "Click & Drop jest teraz nieosiągalny.",
@@ -476,7 +481,8 @@ export const adminOrders = {
   "adminOrders.clickDrop.answered": "Click & Drop odpowiedział {status}.",
   "adminOrders.clickDrop.noOrderId": "Click & Drop nie zwrócił identyfikatora zamówienia.",
   "adminOrders.clickDrop.notFound": "Nie znaleziono tego zamówienia Click & Drop.",
-  "adminOrders.clickDrop.syncDead": "Nie znaleziono zamówienia Click & Drop {id} — automatyczna synchronizacja została zatrzymana.",
+  "adminOrders.clickDrop.syncDead": "Nie znaleziono zamówienia Click & Drop {id}; automatyczna synchronizacja została zatrzymana. Zsynchronizuj ponownie, jeśli API wróciło, albo wyślij ponownie, aby utworzyć nowe zamówienie Click & Drop.",
+  "adminOrders.clickDrop.repushNotDead": "To zamówienie nie jest oznaczone jako brakujące w Click & Drop, więc nie ma czego wysyłać ponownie.",
   "adminOrders.clickDrop.tooHeavy": "To zamówienie waży ponad 30 kg — Click & Drop nie może utworzyć dla niego etykiety.",
   "adminOrders.clickDrop.emptyPayload": "Click & Drop zwrócił pusty ładunek zamówienia.",
   "adminOrders.clickDrop.skippedNotPushed": "Zamówienie nie zostało wysłane do Click & Drop.",

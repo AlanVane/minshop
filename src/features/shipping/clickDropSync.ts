@@ -19,6 +19,7 @@ import {
   type ClickDropRemoteStatus,
 } from "./clickDrop.ts";
 import {
+  clearClickDropSyncDead,
   listOrdersAwaitingClickDropSync,
   markClickDropSyncDead,
   recordClickDropSyncAttempt,
@@ -111,6 +112,11 @@ export async function syncOneClickDropOrder(
       uncertain: remote.uncertain,
     };
   }
+
+  // A lookup that succeeds proves an earlier 404 was stale: the API route
+  // recovered, or the remote order came back. Resume the cron instead of
+  // leaving a recovered order parked forever behind its dead marker.
+  await clearClickDropSyncDead(db, order.id);
 
   if (!clickDropLooksDespatched(remote.value)) {
     await recordClickDropSyncAttempt(db, order.id, { manual: opts?.manual });

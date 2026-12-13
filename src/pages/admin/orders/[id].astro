@@ -152,6 +152,19 @@ const canPushClickDrop =
   // Click & Drop pushes one whole order. Until it understands packages, it
   // must not be offered on a partial or multi-package order.
   shipmentEligibility === 'ok';
+// A dead C&D order 404s forever, so the recorded pointer blocks the normal
+// push and the marker blocks every poll. Re-push is the human-confirmed way
+// out: it forgets the missing remote order, then creates a new one.
+const canRepushClickDrop =
+  clickDropConfigured &&
+  clickDropUrl != null &&
+  order.click_drop_sync_dead_at != null &&
+  !fulfilled &&
+  order.click_drop_push_uncertain_at == null &&
+  !!order.ship_address &&
+  order.status === 'paid' &&
+  order.delivery_method === 'shipping' &&
+  shipmentEligibility === 'ok';
 // canLabel gates QUOTING AND BUYING only. The label record itself is loaded
 // unconditionally: a purchased label whose order refused fulfillment (refund
 // mid-purchase, forced manual fulfil) is money already spent, and it must stay
@@ -564,7 +577,27 @@ const willEmailCustomer =
                   </a>
                 </p>
                 {order.click_drop_sync_dead_at && (
-                  <p class="text-xs text-amber-700">{t('adminOrders.detail.clickDropSyncDead')}</p>
+                  <div class="space-y-2">
+                    <p class="text-xs text-amber-700">{t('adminOrders.detail.clickDropSyncDead')}</p>
+                    {canRepushClickDrop && (
+                      <form
+                        method="POST"
+                        action={`/api/admin/orders/${order.public_id}`}
+                        class="space-y-2"
+                        onsubmit={`return confirm('${jsQuote(t('adminOrders.detail.clickDropRepushConfirm'))}')`}
+                      >
+                        <p class="text-xs text-gray-600">{t('adminOrders.detail.clickDropRepushHelp')}</p>
+                        <button
+                          type="submit"
+                          name="_action"
+                          value="click_drop_repush"
+                          class="rounded-md border border-amber-400 px-3 py-1.5 text-xs font-medium uppercase tracking-wider text-amber-900 hover:bg-amber-100"
+                        >
+                          {t('adminOrders.detail.clickDropRepush')}
+                        </button>
+                      </form>
+                    )}
+                  </div>
                 )}
                 {
                   !fulfilled && (

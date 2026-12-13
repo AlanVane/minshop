@@ -17,7 +17,7 @@ function slice(startMarker, endMarker) {
   return { start, end, text: source.slice(start, end) };
 }
 
-const push = slice('if (action === "click_drop_push")', 'if (action === "click_drop_sync")');
+const push = slice('if (action === "click_drop_push"', 'if (action === "click_drop_sync")');
 const sync = slice('if (action === "click_drop_sync")', '// ── Shipping labels');
 
 describe('click_drop_push action', () => {
@@ -39,6 +39,16 @@ describe('click_drop_push action', () => {
   it('refuses a second push once a Click & Drop id is recorded', () => {
     expect(push.text).toMatch(/existing\.click_drop_order_id != null/);
     expect(push.text).toContain('adminOrders.clickDrop.alreadyPushed');
+  });
+
+  it('forgets a dead remote order before re-pushing', () => {
+    expect(push.text).toContain('click_drop_repush');
+    expect(push.text).toContain('forgetDeadClickDropOrder(env.DB, id)');
+    expect(push.text).toContain('adminOrders.clickDrop.repushNotDead');
+    const forgetAt = push.text.indexOf('forgetDeadClickDropOrder(env.DB, id)');
+    const claimAt = push.text.indexOf('claimClickDropPush(env.DB, id)');
+    expect(forgetAt).toBeGreaterThan(-1);
+    expect(claimAt).toBeGreaterThan(forgetAt);
   });
 
   it('parks an uncertain push and releases only a definite failure', () => {

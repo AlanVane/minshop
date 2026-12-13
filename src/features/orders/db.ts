@@ -695,6 +695,38 @@ export async function recordClickDropPush(
   return (result.meta?.changes ?? 0) > 0;
 }
 
+/**
+ * Forget a Click & Drop order that was marked dead (the remote GET returns 404,
+ * e.g. the order was deleted in the dashboard). Without this the recorded id
+ * blocks every push forever and the dead marker blocks every poll: the order
+ * could never be fulfilled through Click & Drop again. Guarded on the dead
+ * marker and on `unfulfilled`, so this can never erase a live remote pointer or
+ * recreate a parcel for an order that is already done.
+ */
+export async function forgetDeadClickDropOrder(
+  db: D1Database,
+  id: number,
+): Promise<boolean> {
+  const result = await db
+    .prepare(
+      `UPDATE orders
+         SET click_drop_order_id = NULL,
+             click_drop_pushed_at = NULL,
+             click_drop_sync_dead_at = NULL,
+             click_drop_synced_at = NULL,
+             click_drop_sync_attempts = 0,
+             click_drop_next_sync_at = NULL
+       WHERE id = ?1
+         AND click_drop_order_id IS NOT NULL
+         AND click_drop_sync_dead_at IS NOT NULL
+         AND click_drop_push_uncertain_at IS NULL
+         AND fulfillment_status = 'unfulfilled'`,
+    )
+    .bind(id)
+    .run();
+  return (result.meta?.changes ?? 0) > 0;
+}
+
 export async function unfulfillOrder(
   db: D1Database,
   id: number,

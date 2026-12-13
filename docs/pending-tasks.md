@@ -28,9 +28,10 @@ P3 处理（2026-12-13）：
 - 补修 R-A5：`sync_refund` 幂等键加 per-render nonce，同额重同步在 correction 后不再被拒为 duplicate；`syncProviderRefund` 对已记录的 `provider_refund_id` 不再撞唯一索引。详见 `docs/issues/r-a5-refund-resync-idempotency.md`。
 - 补修 R-B6：`rateLimitBucket` 只把 `GET /checkout?method=demo` 计入 checkout 预算，地址页 GET 不再消耗 POST 额度；非 `/api/*` 的 429 改为本地化 HTML 页面，API 仍是 JSON。`npm run verify` 通过（139 文件 / 1450 测试，日志 `/tmp/opencode/r-b6/verify-final.log`）。
 - 补修 R-C5：C&D 同步队列按 `click_drop_synced_at` 轮转，pending/error/multi-package 按 attempts 退避，手动 sync 重置退避（0060）；不再被最早 push 的 25 条永久占住。`npm run verify` 通过（140 文件 / 1468 测试，日志 `/tmp/opencode/r-c5/verify-final.log`）。
-- 延后 3 项：R-C6、R-D5、R-D7。
+- 补修 R-C6：C&D 死单可在后台 re-push（先清除失效的远端 id、租约和轮询账本）；一次成功的远端查询会清死标记并恢复自动轮询。详见 `docs/issues/r-c6-click-drop-dead-order-recovery.md`。
+- 延后 2 项：R-D5、R-D7。
 - 接受 1 项：R-C10（0036 明确 NULL 不发货；如出现真实无地址 legacy 订单再加修复入口）。
-- 全部修复后 `npm run verify` 通过（140 文件 / 1468 测试，日志 `/tmp/opencode/r-c5/verify-final.log`）。
+- 全部修复后 `npm run verify` 通过（140 文件 / 1470 测试，日志 `/tmp/opencode/r-c6/verify-r-c6.log`）。
 
 已补（2026-12-13）：
 

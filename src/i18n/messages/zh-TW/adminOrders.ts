@@ -349,6 +349,11 @@ export const adminOrders = {
   "adminOrders.detail.clickDropSync": "從 Click & Drop 同步狀態",
   "adminOrders.detail.clickDropCreate": "請在 Click & Drop 建立此貨件，然後在那裡開啟以購買／列印標籤（程式化 PDF 需要 OBA 帳號）。",
   "adminOrders.detail.clickDropPush": "推送至 Click & Drop",
+  "adminOrders.detail.clickDropRepush": "重新推送至 Click & Drop",
+  "adminOrders.detail.clickDropRepushHelp":
+    "找不到遠端訂單。如果 Click & Drop 仍列出此訂單，請改用同步。重新推送會建立新的 Click & Drop 訂單，請先檢查儀表板，以免重複列印標籤。",
+  "adminOrders.detail.clickDropRepushConfirm":
+    "要將此訂單重新推送至 Click & Drop 嗎？請先確認 Click & Drop 沒有此訂單，否則會建立重複訂單。",
   "adminOrders.clickDrop.incompleteAddress": "此訂單的寄送地址不完整 — Click & Drop 需要姓名、街道、城市與國家。",
   "adminOrders.clickDrop.noWeight": "此訂單沒有包裝重量。推送至 Click & Drop 前請先設定寄送重量。",
   "adminOrders.clickDrop.unreachable": "Click & Drop 目前無法連線。",
@@ -456,7 +461,8 @@ export const adminOrders = {
   "adminOrders.detail.notificationLastError": "最後錯誤：{error}",
   "adminOrders.api.labelNothingToMarkRefunded": "此包裹沒有已購買的標籤可標記退款。",
   "adminOrders.api.labelMarkedRefunded": "標籤已標記退款。你可以為此包裹重新取得運費。",
-  "adminOrders.clickDrop.syncDead": "找不到 Click & Drop 訂單 {id} — 自動同步已停止。",
+  "adminOrders.clickDrop.syncDead": "找不到 Click & Drop 訂單 {id}；自動同步已停止。若 API 已恢復請再次同步，或重新推送以建立新的 Click & Drop 訂單。",
+  "adminOrders.clickDrop.repushNotDead": "此訂單未標記為在 Click & Drop 中遺失，因此沒有需要重新推送的項目。",
   "adminOrders.clickDrop.tooHeavy": "此訂單超過 30 公斤 — Click & Drop 無法為它建立標籤。",
   "adminOrders.detail.clickDropSyncDead": "Click & Drop 同步已停止：找不到訂單。",
 } satisfies Catalog;

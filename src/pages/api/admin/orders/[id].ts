@@ -11,6 +11,7 @@ import {
   releaseClickDropPushClaim,
   markClickDropPushUncertain,
   clearClickDropPushUncertain,
+  forgetDeadClickDropOrder,
   type ShippingAddress,
   resolveInventoryException,
   resolveSnapshotIssue,
@@ -441,10 +442,13 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
   // ── Royal Mail Click & Drop (push, not label purchase) ────────────────────
   // Creates a C&D order so the merchant can print in the dashboard. Does not
   // mark the minshop order fulfilled and does not buy a PDF (OBA-only API).
-  if (action === "click_drop_push") {
+  // `click_drop_repush` is the recovery path for a dead marker: the remote
+  // order 404s, so the recorded pointer and terminal state must be forgotten
+  // before a new remote order can be created.
+  if (action === "click_drop_push" || action === "click_drop_repush") {
     const token = await getSecret(env.DB, "royal_mail_click_drop_api_key");
     if (!token) return fail(t("adminOrders.clickDrop.apiKeyMissing"));
-    if (existing.click_drop_order_id != null) {
+    if (action === "click_drop_push" && existing.click_drop_order_id != null) {
       return notice(
         t("adminOrders.clickDrop.alreadyPushed", {
           id: existing.click_drop_order_id ?? "",
@@ -504,6 +508,16 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
         sku: product?.slug ?? null,
       };
     });
+    // The dead remote pointer blocks both the poll and the normal push, so a
+    // confirmed re-push forgets it here, after every other precondition passed.
+    // A refused re-push therefore leaves the marker intact instead of erasing
+    // the only record of the missing C&D order.
+    if (
+      action === "click_drop_repush" &&
+      !(await forgetDeadClickDropOrder(env.DB, id))
+    ) {
+      return fail(t("adminOrders.clickDrop.repushNotDead"));
+    }
     // Fence the remote create before it happens. C&D does not dedupe by
     // orderReference, so two tabs that both passed the checks above would both
     // POST. The claim is a lease in click_drop_pushed_at; the loser is told a
