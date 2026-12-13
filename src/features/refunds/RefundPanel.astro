@@ -80,7 +80,9 @@ const reasonLabel = (reason: string) =>
 const remainingLabel = formatPrice(remaining, order.currency, intl);
 // A fresh nonce per render, not per submission: two renders are two user
 // intents, while a double-click reuses ONE rendered form and therefore one
-// nonce. That is the idempotency boundary the ledger's key needs.
+// nonce. That is the idempotency boundary the ledger's key needs. Both
+// bookkeeping forms submit it; each action prefixes its own key, so they
+// cannot collide with each other.
 const refundNonce = crypto.randomUUID();
 ---
 
@@ -291,6 +293,7 @@ const refundNonce = crypto.randomUUID();
         {canSyncProvider && (
           <form method="POST" action={`/api/admin/orders/${order.public_id}`} class="space-y-2">
             <input type="hidden" name="_action" value="sync_refund" />
+            <input type="hidden" name="refund_nonce" value={refundNonce} />
             <p class="text-xs uppercase tracking-widest text-faint">
               {t('adminOrders.refunds.syncTitle')}
             </p>

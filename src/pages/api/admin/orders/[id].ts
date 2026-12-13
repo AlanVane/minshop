@@ -281,8 +281,9 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
     if (!Number.isFinite(amount) || amount <= 0) {
       return fail(t("adminOrders.api.refundAmountRequired"));
     }
-    // Per-render nonce from the record-refund form. Trimmed and length-bounded
-    // so a stray newline cannot split the ledger key.
+    // Per-render nonce from the refund panel (record_refund and sync_refund
+    // share it). Trimmed and length-bounded so a stray newline cannot split the
+    // ledger key.
     const nonce =
       String(form.get("refund_nonce") ?? "")
         .trim()
@@ -339,11 +340,24 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
       return fail(t("adminOrders.api.syncOverTotal"));
     }
 
+    // Same per-render nonce as record_refund. A correction that lowered the
+    // provider total leaves the key of the sync it corrected behind, so without
+    // the nonce an absolute re-sync of the same amount and reason would collide
+    // with that dead key and report "already recorded" while the books stay
+    // short. The monotonic guard in syncProviderRefund still collapses a
+    // double-click, which reuses one rendered form and therefore one nonce.
+    const nonce =
+      String(form.get("refund_nonce") ?? "")
+        .trim()
+        .slice(0, 64) || null;
+
     const result = await syncProviderRefund(env.DB, {
       orderId: id,
       cumulativeRefundedCents: amount,
       provider: order.payment_method ?? "stripe",
-      idempotencyKey: `admin:sync:${id}:${amount}:${reason ?? ""}`,
+      idempotencyKey: `admin:sync:${id}:${amount}:${reason ?? ""}${
+        nonce ? `:${nonce}` : ""
+      }`,
       providerRefundId:
         String(form.get("provider_refund_id") ?? "").trim() || null,
       reason: reason ?? "Synced by hand from the provider dashboard",

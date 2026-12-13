@@ -358,6 +358,30 @@ try {
     assert.equal((await totals(id)).p, 5000, 'must not regress');
   });
 
+  await check('a provider refund id already recorded claims nothing instead of throwing', async () => {
+    const id = await newOrder({ method: 'stripe' });
+    const first = await syncProviderRefund(db, {
+      orderId: id,
+      cumulativeRefundedCents: 2000,
+      provider: 'stripe',
+      providerRefundId: 're_dup',
+      idempotencyKey: 'pid-1',
+    });
+    assert.equal(first.advanced, true);
+    // A fresh key with the same provider refund id: without the guard the unique
+    // index would throw out of the batch instead of reporting the no-op.
+    const second = await syncProviderRefund(db, {
+      orderId: id,
+      cumulativeRefundedCents: 5000,
+      provider: 'stripe',
+      providerRefundId: 're_dup',
+      idempotencyKey: 'pid-2',
+    });
+    assert.equal(second.ok, true);
+    assert.equal(second.advanced, false);
+    assert.equal((await totals(id)).p, 2000, 'the duplicate id moved no money');
+  });
+
   await check('full provider refund flips status to refunded', async () => {
     const id = await newOrder({ method: 'stripe' });
     const res = await syncProviderRefund(db, {
@@ -905,6 +929,52 @@ try {
     assert.equal(after.p, before.p, 'replay must not lower again');
     assert.equal(after.r, before.r);
     assert.equal((await correctionRows(id)).length, 1, 'no second ledger row');
+  });
+
+  await check('the same total can be re-synced by hand after a correction', async () => {
+    // A correction leaves the ledger key of the sync it lowered behind. A fresh
+    // per-render nonce must let the same absolute total and reason claim a new
+    // row; otherwise the money is back at the provider while the books stay
+    // short and the admin sees "already recorded".
+    const id = await withPi('pi_resync');
+    const reason = 'Synced by hand from the provider dashboard';
+    const key = (nonce) => `admin:sync:${id}:10000:${reason}${nonce ? `:${nonce}` : ''}`;
+    await syncProviderRefund(db, {
+      orderId: id,
+      cumulativeRefundedCents: 10000,
+      provider: 'stripe',
+      idempotencyKey: key('render-1'),
+    });
+    const input = evt({
+      eventId: 'ev_resync',
+      providerPaymentId: 'pi_resync',
+      cumulativeRefundedCents: 2000,
+      allowDecrease: true,
+    });
+    await persistRefundEvent(db, 'stripe', input);
+    assert.equal((await applyRefundEvent(db, 'stripe', input)).status, 'review');
+    assert.equal((await totals(id)).p, 2000, 'the correction lowered the component');
+
+    const again = await syncProviderRefund(db, {
+      orderId: id,
+      cumulativeRefundedCents: 10000,
+      provider: 'stripe',
+      idempotencyKey: key('render-2'),
+    });
+    assert.equal(again.ok, true);
+    assert.equal(again.advanced, true, 'a fresh render is a new intent, not a duplicate');
+    assert.equal(again.deltaCents, 8000);
+    assert.equal((await totals(id)).p, 10000, 'the provider total is back up');
+    assert.equal((await totals(id)).status, 'refunded');
+
+    const dbl = await syncProviderRefund(db, {
+      orderId: id,
+      cumulativeRefundedCents: 10000,
+      provider: 'stripe',
+      idempotencyKey: key('render-2'),
+    });
+    assert.equal(dbl.advanced, false, 'the same render resubmitted stays a no-op');
+    assert.equal((await totals(id)).p, 10000);
   });
 
   await check('a lower total WITHOUT allowDecrease stays monotonic', async () => {

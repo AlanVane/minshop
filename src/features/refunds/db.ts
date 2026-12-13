@@ -293,6 +293,10 @@ export type ProviderSyncResult =
  *
  * The ledger records only the DELTA the total advanced by, so refund history
  * sums to the provider component rather than double-counting it.
+ *
+ * A provider refund id already in the ledger claims nothing. That column has a
+ * unique index, so without the guard a second sync of one provider refund
+ * object would throw out of the batch instead of reporting the no-op it is.
  */
 export async function syncProviderRefund(
   db: D1Database,
@@ -343,6 +347,10 @@ export async function syncProviderRefund(
            FROM orders
           WHERE id = ? AND provider_refunded_cents < ?
             AND status IN ${REFUNDABLE_STATUSES}
+            AND (? IS NULL OR NOT EXISTS (
+                  SELECT 1 FROM refunds
+                   WHERE provider = ? AND provider_refund_id = ?
+                ))
          ON CONFLICT(idempotency_key) DO NOTHING
          RETURNING id`,
       )
@@ -359,6 +367,9 @@ export async function syncProviderRefund(
         idempotencyKey,
         orderId,
         cumulativeRefundedCents,
+        providerRefundId,
+        provider,
+        providerRefundId,
       ),
 
     db

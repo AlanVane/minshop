@@ -67,10 +67,12 @@ describe('sync_refund action', () => {
     expect(syncRefundAction).toMatch(/amount <= 0/);
   });
 
-  it('keeps the reason in the idempotency key', () => {
-    expect(syncRefundAction).toContain(
-      '`admin:sync:${id}:${amount}:${reason ?? ""}`',
-    );
+  it('keeps the reason and appends a per-render nonce to the key', () => {
+    expect(syncRefundAction).toContain('`admin:sync:${id}:${amount}:${reason ?? ""}');
+    // Without the nonce a re-sync of the same total after a correction collides
+    // with the corrected row's key and is reported as a duplicate forever.
+    expect(syncRefundAction).toContain('form.get("refund_nonce")');
+    expect(syncRefundAction).toMatch(/\$\{\s*nonce \? `:\$\{nonce\}` : ""\s*\}/);
   });
 });
 
@@ -105,5 +107,12 @@ describe('manual refund idempotency nonce', () => {
   it('reads the nonce and appends it to the ledger key only when present', () => {
     expect(recordRefundAction).toContain('form.get("refund_nonce")');
     expect(recordRefundAction).toMatch(/\$\{\s*nonce \? `:\$\{nonce\}` : ""\s*\}/);
+  });
+
+  it('submits the same per-render nonce with sync_refund', () => {
+    const from = panel.indexOf('value="sync_refund"');
+    expect(from).toBeGreaterThan(-1);
+    const syncForm = panel.slice(from, panel.indexOf('</form>', from));
+    expect(syncForm).toContain('name="refund_nonce"');
   });
 });
