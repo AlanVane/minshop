@@ -18,6 +18,7 @@ import {
 } from '../features/auth/memberAccess';
 import { enabledMethods } from '../features/payments';
 import ProductImage from '../features/products/ProductImage.astro';
+import { MAX_FORM_BYTES, readUrlEncodedForm } from '../features/http/requestBody';
 
 // Express checkout — a single payment-method-picker step (first listed = the
 // store's default). Two sources: "Buy now" (a single product_id [+ variant/extras])
@@ -25,7 +26,16 @@ import ProductImage from '../features/products/ProductImage.astro';
 // page; the chosen method posts to /api/checkout, carrying the same source.
 const { t } = Astro.locals.i18n;
 const isPost = Astro.request.method === 'POST';
-const form = isPost ? await Astro.request.formData() : null;
+let form: URLSearchParams | null = null;
+if (isPost) {
+  const parsed = await readUrlEncodedForm(Astro.request, MAX_FORM_BYTES);
+  if (!parsed.ok) {
+    return parsed.reason === 'too_large'
+      ? new Response(t('checkout.pay.bodyTooLarge'), { status: 413 })
+      : new Response(null, { status: 415 });
+  }
+  form = parsed.form;
+}
 const fld = (n: string) => (form?.get(n) ?? Astro.url.searchParams.get(n) ?? '').toString().trim();
 
 interface DisplayLine {

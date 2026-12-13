@@ -262,6 +262,69 @@ fi
 npx wrangler d1 execute DB --local --persist-to "$state_dir" \
   --command "DELETE FROM settings WHERE key = 'member_access_mode'; UPDATE products SET members_only = 0 WHERE slug = 'sample-tee';" >/dev/null
 
+# Checkout form bodies are bounded before parsing. An oversized urlencoded body
+# must get 413 on both pages and the endpoint; multipart must be refused with
+# 415 (these forms carry only text, so there is nothing to stream-parse); and
+# ordinary urlencoded fields must still reach the handlers.
+oversized_form="$state_dir/oversized-form.txt"
+{
+  printf 'email='
+  head -c 70000 /dev/zero | tr '\0' 'a'
+} >"$oversized_form"
+
+for path in /checkout /express /api/checkout; do
+  oversized_status="$(curl --max-time 30 --silent --output /dev/null --write-out '%{http_code}' \
+    -H 'content-type: application/x-www-form-urlencoded' \
+    -H "origin: http://127.0.0.1:$test_port" \
+    --data-binary "@$oversized_form" \
+    "http://127.0.0.1:$test_port$path")"
+  if [[ "$oversized_status" != "413" ]]; then
+    echo "D1 integration failed: oversized form POST $path returned HTTP $oversized_status (expected 413)" >&2
+    exit 1
+  fi
+done
+
+multipart_status="$(curl --max-time 30 --silent --output /dev/null --write-out '%{http_code}' \
+  -H "origin: http://127.0.0.1:$test_port" \
+  -F 'email=integration@example.com' \
+  "http://127.0.0.1:$test_port/checkout")"
+if [[ "$multipart_status" != "415" ]]; then
+  echo "D1 integration failed: multipart form POST /checkout returned HTTP $multipart_status (expected 415)" >&2
+  exit 1
+fi
+
+normal_checkout_body="$state_dir/normal-checkout.html"
+normal_checkout_status="$(curl --max-time 30 --silent --output "$normal_checkout_body" --write-out '%{http_code}' \
+  -H 'content-type: application/x-www-form-urlencoded' \
+  -H "origin: http://127.0.0.1:$test_port" \
+  --data "method=demo&product_id=$sample_id" \
+  "http://127.0.0.1:$test_port/checkout")"
+if [[ "$normal_checkout_status" != "200" ]] || ! grep -qF 'name="line1"' "$normal_checkout_body"; then
+  echo "D1 integration failed: normal urlencoded /checkout POST returned HTTP $normal_checkout_status" >&2
+  exit 1
+fi
+
+normal_express_body="$state_dir/normal-express.html"
+normal_express_status="$(curl --max-time 30 --silent --output "$normal_express_body" --write-out '%{http_code}' \
+  -H 'content-type: application/x-www-form-urlencoded' \
+  -H "origin: http://127.0.0.1:$test_port" \
+  --data "product_id=$sample_id" \
+  "http://127.0.0.1:$test_port/express")"
+if [[ "$normal_express_status" != "200" ]] || ! grep -qF 'Sample Tee' "$normal_express_body"; then
+  echo "D1 integration failed: normal urlencoded /express POST returned HTTP $normal_express_status" >&2
+  exit 1
+fi
+
+normal_api_result="$(curl --max-time 30 --silent --output /dev/null --write-out '%{http_code} %{redirect_url}' \
+  -H 'content-type: application/x-www-form-urlencoded' \
+  -H "origin: http://127.0.0.1:$test_port" \
+  --data "method=demo&product_id=$sample_id" \
+  "http://127.0.0.1:$test_port/api/checkout")"
+if [[ "$normal_api_result" != "303 http://127.0.0.1:$test_port/checkout?method=demo&product_id=$sample_id" ]]; then
+  echo "D1 integration failed: normal urlencoded /api/checkout POST returned '$normal_api_result'" >&2
+  exit 1
+fi
+
 # Buy-now for a product that sells by variant must require a REAL variant: a
 # missing or forged variant_id would otherwise check out at the base price.
 # Give the fixture its own product row and variant (valid public IDs) so the

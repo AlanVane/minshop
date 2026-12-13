@@ -70,6 +70,10 @@ import { lifecycleActive } from "../../features/digitalDelivery/rollout.ts";
 import { mintLightningOrder } from "../../features/payments/lightning-provider";
 import { getLightningBackend } from "../../features/payments/lightning";
 import type { I18n } from "../../i18n/index.ts";
+import {
+  MAX_FORM_BYTES,
+  readUrlEncodedForm,
+} from "../../features/http/requestBody";
 
 export const prerender = false;
 
@@ -191,7 +195,13 @@ export const POST: APIRoute = async ({
   const i18n = locals.i18n;
   const { t } = i18n;
 
-  const form = await request.formData();
+  const parsed = await readUrlEncodedForm(request, MAX_FORM_BYTES);
+  if (!parsed.ok) {
+    return parsed.reason === "too_large"
+      ? new Response(t("checkout.pay.bodyTooLarge"), { status: 413 })
+      : new Response(null, { status: 415 });
+  }
+  const form = parsed.form;
   const origin = url.origin;
 
   let lines: LineDraft[] = [];

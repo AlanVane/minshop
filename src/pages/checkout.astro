@@ -43,12 +43,22 @@ import {
 import { reservationItems } from '../features/orders/reservationItems.ts';
 import { encodeCheckoutSnapshot } from '../features/orders/checkoutSnapshot.ts';
 import { purgeStockProductCache } from '../features/cache/purge';
+import { MAX_FORM_BYTES, readUrlEncodedForm } from '../features/http/requestBody';
 
 const cfg = getConfig();
 const i18n = Astro.locals.i18n;
 const { t, th } = i18n;
 const isPost = Astro.request.method === 'POST';
-const form = isPost ? await Astro.request.formData() : null;
+let form: URLSearchParams | null = null;
+if (isPost) {
+  const parsed = await readUrlEncodedForm(Astro.request, MAX_FORM_BYTES);
+  if (!parsed.ok) {
+    return parsed.reason === 'too_large'
+      ? new Response(t('checkout.pay.bodyTooLarge'), { status: 413 })
+      : new Response(null, { status: 415 });
+  }
+  form = parsed.form;
+}
 const fld = (name: string) => (form?.get(name) ?? '').toString().trim();
 
 /**
