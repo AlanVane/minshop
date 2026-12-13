@@ -24,7 +24,7 @@ P2（已修，2026-12-13；逐项修复与证据见评审报告的“P2 修复�
 
 P3 处理（2026-12-13）：
 
-- 已修 13 项（本批）：R-A4、R-A6、R-A7、R-B3、R-B4、R-B5、R-C7、R-C8、R-C9、R-D3、R-D4、R-D6、R-D8。逐项见评审报告的“P3 处理状态”。
+- 已修 13 项（本批）：R-A4、R-A6、R-A7、R-B3、R-B4、R-B5、R-C7、R-C8、R-C9、R-D3、R-D4、R-D6、R-D8。逐项见评审报告的“P3 处理状态”；R-A7 的详情见 `docs/issues/r-a7-opennode-hmac-timing.md`。
 - 补修 R-A5：`sync_refund` 幂等键加 per-render nonce，同额重同步在 correction 后不再被拒为 duplicate；`syncProviderRefund` 对已记录的 `provider_refund_id` 不再撞唯一索引。详见 `docs/issues/r-a5-refund-resync-idempotency.md`。
 - 补修 R-B6：`rateLimitBucket` 只把 `GET /checkout?method=demo` 计入 checkout 预算，地址页 GET 不再消耗 POST 额度；非 `/api/*` 的 429 改为本地化 HTML 页面，API 仍是 JSON。`npm run verify` 通过（139 文件 / 1450 测试，日志 `/tmp/opencode/r-b6/verify-final.log`）。
 - 延后 5 项：R-B7、R-C5、R-C6、R-D5、R-D7。
