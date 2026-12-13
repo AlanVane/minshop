@@ -29,12 +29,10 @@ import { isForbiddenFormOrigin } from "./features/auth/formOrigin";
 import {
   isMemberPublicPath,
   memberAccessMode,
+  readMemberAccessMode,
   readMemberAccessSettings,
 } from "./features/auth/memberAccess";
-import {
-  memberCodeIsActive,
-  memberSessionCodeId,
-} from "./features/auth/member";
+import { memberSessionIsActive } from "./features/auth/member";
 import { requestI18n } from "./i18n";
 
 /**
@@ -185,31 +183,39 @@ async function gate(
   if (!isProtected(path)) {
     let settings = context.locals.settings;
     if (!settings && needsMemberSettings(path)) {
-      const read = await readMemberAccessSettings(() => getStoreSettings(env.DB));
+      const read = await readMemberAccessSettings(() =>
+        getStoreSettings(env.DB),
+      );
       if (!read.available) {
-        // `undefined` settings mean mode 'off', so a failed read must not be
-        // mistaken for a public storefront. The store cannot decide whether to
-        // gate, so it refuses the request instead of exposing gated content.
-        console.error(
-          JSON.stringify({ event: "member_settings_unavailable", path }),
-        );
-        return new Response(
-          context.locals.i18n.t("storefront.memberLogin.unavailable"),
-          { status: 503 },
-        );
+        // A failed full read must not be mistaken for a public storefront.
+        // Try the one row that decides the gate: a store that never enabled
+        // member access can keep serving defaults, while a gated store (or a
+        // failed mode read) still refuses the request.
+        const mode = await readMemberAccessMode(env.DB);
+        if (mode !== "off") {
+          console.error(
+            JSON.stringify({
+              event: "member_settings_unavailable",
+              path,
+              mode,
+            }),
+          );
+          return new Response(context.locals.i18n.t("storefront.unavailable"), {
+            status: 503,
+          });
+        }
+      } else {
+        settings = read.settings;
       }
-      settings = read.settings;
     }
     const mode = memberAccessMode(settings);
     context.locals.memberAccessMode = mode;
     if (mode !== "off" && env.AUTH_SECRET) {
-      const codeId = await memberSessionCodeId(
+      context.locals.memberAuthenticated = await memberSessionIsActive(
+        env.DB,
         context.cookies.get("member_session")?.value,
         env.AUTH_SECRET,
         Date.now() / 1000,
-      );
-      context.locals.memberAuthenticated = !!(
-        codeId && (await memberCodeIsActive(env.DB, codeId))
       );
     } else {
       context.locals.memberAuthenticated = false;
@@ -253,7 +259,12 @@ async function gate(
   // Sign/verify with AUTH_SECRET (high-entropy key); the credential is the bound tag.
   const signingKey = env.AUTH_SECRET || credential.tagSource;
   const sessionValid = credential.enabled
-    ? await verifySession(session, signingKey, credential.tagSource, Date.now() / 1000)
+    ? await verifySession(
+        session,
+        signingKey,
+        credential.tagSource,
+        Date.now() / 1000,
+      )
     : false;
 
   // 3. Cloudflare Access. The edge injects a signed JWT into the origin request.

@@ -107,3 +107,14 @@ export async function memberCodeIsActive(db: D1Database, id: number): Promise<bo
     .first<{ active: number }>();
   return row?.active === 1;
 }
+
+/** Verify the signed cookie AND the database row behind it. */
+export async function memberSessionIsActive(
+  db: D1Database,
+  token: string | undefined,
+  secret: string,
+  now = Date.now() / 1000,
+): Promise<boolean> {
+  const id = await memberSessionCodeId(token, secret, now);
+  return id !== null && (await memberCodeIsActive(db, id));
+}

@@ -9,6 +9,8 @@ import {
   recordClickDropPush,
   claimClickDropPush,
   releaseClickDropPushClaim,
+  markClickDropPushUncertain,
+  clearClickDropPushUncertain,
   type ShippingAddress,
   resolveInventoryException,
   resolveSnapshotIssue,
@@ -52,8 +54,11 @@ import {
   acknowledgeRefundReview,
   refundableCents,
   openReviewIfOverRefunded,
+  openRefundReview,
+  countProviderRefundCorrections,
   getRefundByPublicId,
 } from "../../../../features/refunds/db";
+import type { ProviderRefundResult } from "../../../../features/payments/provider";
 import { syncProviderRefundWithReview } from "../../../../features/refunds/providerRefund";
 import { sendRefundNotice } from "../../../../features/refunds/notify";
 import { getEmailProvider } from "../../../../features/email";
@@ -194,6 +199,13 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
     if (refundableCents(order) <= 0)
       return fail(t("adminOrders.api.refundAlreadyFull"));
 
+    // A failed Stripe refund is reported first as a success and later as a
+    // smaller total. Counting corrections gives the next attempt a fresh
+    // provider idempotency key instead of replaying the failed response for
+    // 24 hours, while a double-click sees the same state and therefore the
+    // same key.
+    const corrections = await countProviderRefundCorrections(env.DB, id);
+    let refund: ProviderRefundResult | void = undefined;
     try {
       // NULL predates payment_method and was always Stripe. Falling through to
       // the store's CURRENT default would send a legacy card refund at whatever
@@ -204,23 +216,43 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
       if (!provider.refund) {
         return fail(t("adminOrders.api.refundUnsupported"));
       }
-      await provider.refund(order.provider_session_id);
+      refund = await provider.refund(order.provider_session_id, {
+        idempotencyKey: `refund-${order.provider_session_id}:${order.provider_refunded_cents}:${corrections}`,
+      });
     } catch (err) {
       return fail(
         t("adminOrders.api.refundFailed", { error: (err as Error).message }),
       );
     }
+    if (refund?.status === "failed") {
+      return fail(
+        t("adminOrders.api.refundFailed", {
+          error: refund.providerStatus ?? "failed",
+        }),
+      );
+    }
+    // A pending/requires_action refund is real but not money returned yet.
+    // Do not mark the order refunded or mail the customer; the provider's
+    // completion/failure event (or a manual sync) records the final state.
+    if (refund?.status === "pending") {
+      await openRefundReview(env.DB, id, "provider_refund_pending");
+      return notice(t("adminOrders.api.refundPending"));
+    }
     // Absolute, not additive: the provider now holds the full total. The
     // charge.refunded webhook that follows reports the same number and is
     // therefore a no-op rather than a second refund. The helper also reviews
     // the combined total, because a hand-recorded refund can land while the
-    // provider call is in flight.
+    // provider call is in flight. The provider refund id (when the adapter
+    // reports one) is the ledger key: a retried request returns the same id,
+    // while a new attempt after a failure gets a new one.
     const { synced, conflict } = await syncProviderRefundWithReview(env.DB, {
       orderId: id,
       cumulativeRefundedCents: order.amount_total_cents,
       provider: order.payment_method ?? "stripe",
       kind: "provider_api",
-      idempotencyKey: `admin:provider-refund:${id}:${order.amount_total_cents}`,
+      idempotencyKey: `admin:provider-refund:${id}:${
+        refund?.id ?? order.amount_total_cents
+      }`,
       reason: reason ?? "Full refund issued from minshop",
       createdBy: admin,
     });
@@ -466,10 +498,13 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
       i18n,
     );
     if (!pushed.ok) {
-      // An uncertain result may have created the remote order. Keep the claim
-      // so a retry cannot duplicate it; only a definite failure may be retried
-      // immediately.
-      if (!pushed.uncertain) {
+      // An uncertain result may have created the remote order. Keep a durable
+      // marker, not just the 10-minute lease, so a retry after the lease
+      // expires cannot create a second C&D order. Only a definite failure may
+      // be retried immediately.
+      if (pushed.uncertain) {
+        await markClickDropPushUncertain(env.DB, id);
+      } else {
         await releaseClickDropPushClaim(env.DB, id);
       }
       return fail(
@@ -496,6 +531,14 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
     return notice(
       t("adminOrders.clickDrop.pushed", { id: pushed.value.orderIdentifier }),
     );
+  }
+
+  // A human confirmed the uncertain push created no remote order. Clearing the
+  // marker also clears the lease, so the merchant can push again immediately.
+  if (action === "click_drop_clear_uncertain") {
+    const cleared = await clearClickDropPushUncertain(env.DB, id);
+    if (!cleared) return fail(t("adminOrders.clickDrop.uncertainMissing"));
+    return notice(t("adminOrders.clickDrop.cleared"));
   }
 
   if (action === "click_drop_sync") {

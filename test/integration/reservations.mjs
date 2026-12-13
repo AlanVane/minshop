@@ -34,8 +34,8 @@ try {
     "CREATE TABLE order_item_ids (public_id TEXT PRIMARY KEY, order_public_id TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))",
     "CREATE TABLE order_inventory_exceptions (id INTEGER PRIMARY KEY AUTOINCREMENT, public_id TEXT NOT NULL UNIQUE, order_id INTEGER NOT NULL, product_id INTEGER NOT NULL, variant_id INTEGER, requested_qty INTEGER NOT NULL, consumed_qty INTEGER NOT NULL, shortfall_qty INTEGER NOT NULL, resolved_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')))",
     "CREATE TABLE order_snapshot_issues (order_id INTEGER PRIMARY KEY, source TEXT NOT NULL, reference TEXT, raw TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')), resolved_at TEXT, resolved_by TEXT)",
-    // Just the columns recordPaidOrder's batched settle statement touches.
-    "CREATE TABLE pending_payments (payment_hash TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'pending')",
+    // The columns recordPaidOrder and the expired-reservation guard touch.
+    "CREATE TABLE pending_payments (public_id TEXT UNIQUE, payment_hash TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'pending', reservation_id TEXT, backend TEXT, expires_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')))",
     // Outbox rows are born inside the same batch (0032).
     "CREATE TABLE order_notifications (order_id INTEGER NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0, lease_expires_at TEXT, last_error TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')), sent_at TEXT, PRIMARY KEY (order_id, kind))",
   ]) {
@@ -231,6 +231,37 @@ try {
   assert.equal(await releaseInventoryReservation(db, active.public_id), true);
   assert.equal(await releaseInventoryReservation(db, active.public_id), false);
   assert.equal((await db.prepare('SELECT stock FROM products WHERE id = ?').bind(product.id).first()).stock, 5);
+
+  // A paid Lightning invoice whose node answer was lost must survive the
+  // generic sweep until the Lightning sweep settles it. Demo keeps the generic
+  // release path because it has no provider sweep.
+  const invoiceHold = crypto.randomUUID();
+  assert.equal(
+    await reserveInventory(db, invoiceHold, [{ ...item, quantity: 1 }], 600, 'lightning'),
+    true,
+  );
+  await db
+    .prepare("UPDATE checkout_reservations SET expires_at = datetime('now', '-1 minute') WHERE public_id = ?")
+    .bind(invoiceHold)
+    .run();
+  await db
+    .prepare(
+      `INSERT INTO pending_payments
+         (public_id, payment_hash, status, reservation_id, backend, expires_at)
+       VALUES (?, 'pending-invoice', 'pending', ?, 'phoenixd', datetime('now'))`,
+    )
+    .bind(invoiceHold, invoiceHold)
+    .run();
+  await releaseExpiredReservations(db);
+  assert(
+    await getActiveReservationItems(db, invoiceHold),
+    'a pending invoice protects its hold from the generic sweep',
+  );
+  await db
+    .prepare("UPDATE pending_payments SET status = 'expired' WHERE payment_hash = 'pending-invoice'")
+    .run();
+  await releaseExpiredReservations(db);
+  assert.equal(await getActiveReservationItems(db, invoiceHold), null);
 
   // Settlement consumes an active hold once; duplicate delivery is a no-op.
   const reservationId = crypto.randomUUID();

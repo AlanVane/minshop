@@ -230,6 +230,34 @@ if [[ "$gated_cart_checkout" != "303 http://127.0.0.1:$test_port/login?next=%2Fc
   exit 1
 fi
 
+# The cart page and drawer are the other display paths for the same cookie.
+gated_cart_page="$state_dir/gated-cart-page.html"
+gated_cart_page_result="$(curl --max-time 30 --silent --output "$gated_cart_page" \
+  --cookie "$gated_cart_jar" \
+  --write-out '%{http_code} %{redirect_url}' \
+  "http://127.0.0.1:$test_port/cart")"
+if [[ "$gated_cart_page_result" != "303 http://127.0.0.1:$test_port/login?next=%2Fcart" ]]; then
+  echo "D1 integration failed: gated /cart did not redirect to member login (got '$gated_cart_page_result')" >&2
+  exit 1
+fi
+gated_cart_partial="$state_dir/gated-cart-partial.html"
+gated_cart_partial_result="$(curl --max-time 30 --silent --output "$gated_cart_partial" \
+  --cookie "$gated_cart_jar" \
+  --write-out '%{http_code}' \
+  "http://127.0.0.1:$test_port/partials/cart")"
+if [[ "$gated_cart_partial_result" != "200" ]]; then
+  echo "D1 integration failed: gated cart drawer returned HTTP $gated_cart_partial_result" >&2
+  exit 1
+fi
+if grep -qF 'Sample Tee' "$gated_cart_page" || grep -qF 'Sample Tee' "$gated_cart_partial"; then
+  echo "D1 integration failed: gated cart display leaked the product name" >&2
+  exit 1
+fi
+if ! grep -qF 'data-cart-count="0"' "$gated_cart_partial"; then
+  echo "D1 integration failed: gated cart drawer count was not filtered" >&2
+  exit 1
+fi
+
 # Restore so the real demo checkout below still buys the public product.
 npx wrangler d1 execute DB --local --persist-to "$state_dir" \
   --command "DELETE FROM settings WHERE key = 'member_access_mode'; UPDATE products SET members_only = 0 WHERE slug = 'sample-tee';" >/dev/null

@@ -141,6 +141,19 @@ describe("syncOneClickDropOrder", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("ignores a cancelled package when deciding whether the order is multi-package", async () => {
+    vi.mocked(listShipments).mockResolvedValue([
+      { status: "cancelled" },
+      { status: "pending" },
+    ] as never);
+    const fetchMock = stubRemote({ orderIdentifier: 99 });
+
+    const outcome = await syncOneClickDropOrder(db, "key", makeOrder());
+
+    expect(outcome.status).toBe("pending");
+    expect(fetchMock).toHaveBeenCalled();
+  });
+
   it("skips a partially packed order so the label cannot cover unpacked units", async () => {
     vi.mocked(listShipments).mockResolvedValue([{}] as never);
     vi.mocked(listRemainingOrderItems).mockResolvedValue([{}] as never);
@@ -174,7 +187,9 @@ describe("syncOneClickDropOrder", () => {
  * Minimal D1 stand-in for the dead-order write and the cron list read: only
  * the statements this sweep issues are modelled.
  */
-function fakeOrderDb(rows: Array<{ id: number; click_drop_sync_dead_at: string | null }>) {
+function fakeOrderDb(
+  rows: Array<{ id: number; click_drop_sync_dead_at: string | null }>,
+) {
   const statements: string[] = [];
   let deadMarks = 0;
   const db = {

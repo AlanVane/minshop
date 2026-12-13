@@ -89,5 +89,6 @@ export const storefront = {
 
   "storefront.memberLogin.notConfigured": "L’accesso membri non è configurato.",
   "storefront.memberLogin.unavailable": "L’accesso membri non è disponibile al momento. Riprova tra poco.",
+  "storefront.unavailable": "Il negozio è temporaneamente non disponibile. Riprova tra poco.",
 
 } satisfies Catalog;

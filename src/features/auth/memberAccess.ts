@@ -49,6 +49,30 @@ export async function readMemberAccessSettings(
   }
 }
 
+/**
+ * Narrow fallback when the full settings read fails. A store that never enabled
+ * member access (the default) must not 503 its whole storefront because one
+ * unrelated settings row is unreadable. Reading only the mode row distinguishes
+ * "off" from a genuinely gated store, which still fails closed. Returns null
+ * when even this read fails (missing table, D1 outage).
+ */
+export async function readMemberAccessMode(
+  db: D1Database,
+): Promise<MemberAccessMode | null> {
+  try {
+    const row = await db
+      .prepare("SELECT value FROM settings WHERE key = 'member_access_mode'")
+      .first<{ value: string | null }>();
+    return row?.value === 'store'
+      ? 'store'
+      : row?.value === 'selective'
+        ? 'selective'
+        : 'off';
+  } catch {
+    return null;
+  }
+}
+
 export function memberAccessEnabled(settings: StoreSettings | undefined | null): boolean {
   return memberAccessMode(settings) !== 'off';
 }

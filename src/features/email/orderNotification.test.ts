@@ -40,6 +40,7 @@ const order = (overrides: Partial<Order> = {}): Order =>
     label_url: null,
     click_drop_order_id: null,
     click_drop_pushed_at: null,
+    click_drop_push_uncertain_at: null,
     click_drop_sync_dead_at: null,
     delivery_method: null,
     ship_address: null,

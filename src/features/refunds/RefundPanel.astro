@@ -51,6 +51,8 @@ const REVIEW_COPY: Record<string, MessageKey> = {
   exceeds_order_total: 'adminOrders.refunds.reviewExceedsTotal',
   provider_refund_decreased:
     'adminOrders.refunds.reviewProviderRefundDecreased',
+  provider_refund_pending:
+    'adminOrders.refunds.reviewProviderRefundPending',
 };
 const reviewCopy = (reason: string) =>
   Object.hasOwn(REVIEW_COPY, reason) ? t(REVIEW_COPY[reason]) : reason;

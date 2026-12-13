@@ -140,6 +140,9 @@ const clickDropUrl =
 const canPushClickDrop =
   clickDropConfigured &&
   !clickDropUrl &&
+  // An uncertain push is parked until a human checks C&D: the lease expires,
+  // but re-offering the form after that is exactly how a duplicate is created.
+  order.click_drop_push_uncertain_at == null &&
   // Another tab (or an earlier request) holds an unexpired push claim. Offering
   // the form again would only bounce off the server-side fence.
   !isClickDropPushClaimActive(order.click_drop_pushed_at) &&
@@ -537,7 +540,7 @@ const willEmailCustomer =
     )}
 
     {
-      singlePackage && (clickDropUrl || canPushClickDrop) && (
+      singlePackage && (clickDropUrl || canPushClickDrop || order.click_drop_push_uncertain_at) && (
         <div class="mb-4 rounded-md border border-line bg-white/60 p-4 text-sm">
           <p class="mb-2 text-xs uppercase tracking-widest text-gray-400">{t('adminOrders.detail.clickDropTitle')}</p>
           {
@@ -576,6 +579,26 @@ const willEmailCustomer =
                     </form>
                   )
                 }
+              </div>
+            ) : order.click_drop_push_uncertain_at ? (
+              <div class="space-y-2">
+                <p class="text-amber-800">
+                  {t('adminOrders.detail.clickDropUncertain')}
+                </p>
+                <form
+                  method="POST"
+                  action={`/api/admin/orders/${order.public_id}`}
+                  onsubmit={`return confirm('${jsQuote(t('adminOrders.detail.clickDropClearConfirm'))}')`}
+                >
+                  <button
+                    type="submit"
+                    name="_action"
+                    value="click_drop_clear_uncertain"
+                    class="rounded-md border border-amber-400 px-3 py-1.5 text-xs font-medium uppercase tracking-wider text-amber-900 hover:bg-amber-100"
+                  >
+                    {t('adminOrders.detail.clickDropClearUncertain')}
+                  </button>
+                </form>
               </div>
             ) : (
               <form method="POST" action={`/api/admin/orders/${order.public_id}`} class="space-y-2">

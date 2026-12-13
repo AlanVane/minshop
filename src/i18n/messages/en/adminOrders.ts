@@ -271,6 +271,8 @@ export const adminOrders = {
   'adminOrders.api.refundUnsupported':
     'Refunds are not supported for this payment method — return the money yourself, then use "Record refund".',
   'adminOrders.api.refundFailed': 'Refund failed: {error}',
+  'adminOrders.api.refundPending':
+    'The provider accepted the refund but has not completed it yet. It will be recorded when the provider confirms.',
   'adminOrders.api.orderNotFound': 'Order not found.',
   'adminOrders.api.refundAmountRequired': 'Enter a refund amount above zero.',
   'adminOrders.api.refundDuplicate': 'That refund is already recorded — nothing was changed.',
@@ -436,6 +438,12 @@ export const adminOrders = {
   "adminOrders.detail.clickDropPrint": "Print the postage label in Click & Drop.",
   "adminOrders.detail.clickDropSyncNote": "; we sync printed/despatched status automatically (about every 5 minutes) or via the button below.",
   "adminOrders.detail.clickDropOpen": "Open in Click & Drop",
+  "adminOrders.detail.clickDropUncertain":
+    "The last push may have created a Click & Drop order, but the response was lost. Check Click & Drop before retrying; a duplicate would not be recorded here.",
+  "adminOrders.detail.clickDropClearUncertain":
+    "No Click & Drop order was created — clear and retry",
+  "adminOrders.detail.clickDropClearConfirm":
+    "Only clear this after checking Click & Drop. If an order exists, clearing lets a retry create a duplicate.",
   "adminOrders.detail.clickDropSync": "Sync status from Click & Drop",
   "adminOrders.detail.clickDropCreate": "Create this shipment in Click & Drop, then open it there to buy/print the label (programmatic PDFs need an OBA account).",
   "adminOrders.detail.clickDropPush": "Push to Click & Drop",
@@ -456,6 +464,8 @@ export const adminOrders = {
   "adminOrders.clickDrop.pushUncertain": "{error} — check Click & Drop for a duplicate before retrying.",
   "adminOrders.clickDrop.pushedExisting": "Click & Drop order {id} — open {url} to print the label.",
   "adminOrders.clickDrop.pushed": "Pushed to Click & Drop as order {id}. Open the link on this order to print the label in Royal Mail’s dashboard.",
+  "adminOrders.clickDrop.cleared": "Cleared the uncertain push. You can push again.",
+  "adminOrders.clickDrop.uncertainMissing": "There is no uncertain push to clear.",
   "adminOrders.clickDrop.apiKeyMissing": "Add a Click & Drop API key in Settings first.",
   "adminOrders.clickDrop.syncedWithTracking": "Click & Drop shows this parcel as despatched. Tracking {tracking} recorded and the order fulfilled.",
   "adminOrders.clickDrop.syncedWithoutTracking": "Click & Drop shows this parcel as printed/despatched. Order marked fulfilled (no tracking number on the C&D record yet).",
@@ -531,6 +541,7 @@ export const adminOrders = {
   "adminOrders.api.labelPartiallyPacked": "This order still has unpacked items. Pack the remaining items, or cancel the partial package, before buying a label here.",
   "adminOrders.clickDrop.pushInProgress": "A Click & Drop push is already in progress for this order. Refresh in a moment before trying again.",
   "adminOrders.refunds.reviewProviderRefundDecreased": "The provider’s refund total went down — a refund probably failed or was cancelled. The totals were corrected; check that it matches what you expect.",
+  "adminOrders.refunds.reviewProviderRefundPending": "A refund is pending at the payment provider. The totals will update when it completes.",
   "adminOrders.refunds.kindProviderCorrection": "Corrected provider total",
   "adminOrders.refunds.reasonProviderDecrease": "Corrected after the provider’s refund total decreased",
   "adminOrders.api.unknownOrderAction": "Unknown order action. Nothing was changed.",

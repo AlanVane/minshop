@@ -260,6 +260,8 @@ export const adminOrders = {
   'adminOrders.api.refundUnsupported':
     'Ta metoda płatności nie obsługuje zwrotów – zwróć pieniądze samodzielnie, a następnie użyj opcji „Zarejestruj zwrot”.',
   'adminOrders.api.refundFailed': 'Zwrot środków nie powiódł się: {error}',
+  'adminOrders.api.refundPending':
+    'Operator zaakceptował zwrot, ale go jeszcze nie zakończył. Zostanie zapisany, gdy operator go potwierdzi.',
   'adminOrders.api.orderNotFound': 'Nie znaleziono zamówienia.',
   'adminOrders.api.refundAmountRequired': 'Podaj kwotę zwrotu większą od zera.',
   'adminOrders.api.refundDuplicate': 'Ten zwrot jest już zapisany – nic nie zostało zmienione.',
@@ -439,6 +441,12 @@ export const adminOrders = {
   "adminOrders.detail.clickDropSyncNote": "; status wydruku/wysyłki synchronizujemy automatycznie (około co 5 minut) lub przyciskiem poniżej.",
   "adminOrders.detail.clickDropSyncDead": "Synchronizacja Click & Drop zatrzymana: brak zamówienia.",
   "adminOrders.detail.clickDropOpen": "Otwórz w Click & Drop",
+  "adminOrders.detail.clickDropUncertain":
+    "Ostatnie wysłanie mogło utworzyć zamówienie Click & Drop, ale odpowiedź zaginęła. Sprawdź Click & Drop przed ponowną próbą; duplikat nie zostałby tu zapisany.",
+  "adminOrders.detail.clickDropClearUncertain":
+    "Nie utworzono zamówienia Click & Drop — wyczyść i spróbuj ponownie",
+  "adminOrders.detail.clickDropClearConfirm":
+    "Wyczyść tylko po sprawdzeniu Click & Drop. Jeśli zamówienie istnieje, wyczyszczenie pozwoli ponownej próbie utworzyć duplikat.",
   "adminOrders.detail.clickDropSync": "Synchronizuj status z Click & Drop",
   "adminOrders.detail.clickDropCreate": "Utwórz tę przesyłkę w Click & Drop, a następnie otwórz ją tam, aby kupić/wydrukować etykietę (programowe PDF-y wymagają konta OBA).",
   "adminOrders.detail.clickDropPush": "Wyślij do Click & Drop",
@@ -460,6 +468,8 @@ export const adminOrders = {
   "adminOrders.clickDrop.pushUncertain": "{error} — sprawdź w Click & Drop, czy nie ma duplikatu, przed ponowną próbą.",
   "adminOrders.clickDrop.pushedExisting": "Zamówienie Click & Drop {id} — otwórz {url}, aby wydrukować etykietę.",
   "adminOrders.clickDrop.pushed": "Wysłano do Click & Drop jako zamówienie {id}. Otwórz link w tym zamówieniu, aby wydrukować etykietę w panelu Royal Mail.",
+  "adminOrders.clickDrop.cleared": "Wyczyszczono niepewne wysłanie. Możesz spróbować ponownie.",
+  "adminOrders.clickDrop.uncertainMissing": "Nie ma niepewnego wysłania do wyczyszczenia.",
   "adminOrders.clickDrop.apiKeyMissing": "Najpierw dodaj klucz API Click & Drop w Ustawieniach.",
   "adminOrders.clickDrop.syncedWithTracking": "Click & Drop pokazuje tę przesyłkę jako wysłaną. Numer śledzenia {tracking} zapisany, a zamówienie oznaczone jako zrealizowane.",
   "adminOrders.clickDrop.syncedWithoutTracking": "Click & Drop pokazuje tę przesyłkę jako wydrukowaną/wysłaną. Zamówienie oznaczone jako zrealizowane (brak numeru śledzenia w rekordzie C&D).",
@@ -540,6 +550,7 @@ export const adminOrders = {
   "adminOrders.detail.notificationAttempts": "Próby: {count}",
   "adminOrders.detail.notificationLastError": "Ostatni błąd: {error}",
   "adminOrders.refunds.reviewProviderRefundDecreased": "Suma zwrotów u operatora płatności spadła – prawdopodobnie zwrot się nie powiódł lub został anulowany. Sumy zostały poprawione; sprawdź, czy zgadza się to z oczekiwaniami.",
+  "adminOrders.refunds.reviewProviderRefundPending": "Zwrot oczekuje u operatora płatności. Sumy zaktualizują się po jego zakończeniu.",
   "adminOrders.refunds.kindProviderCorrection": "Skorygowana suma operatora płatności",
   "adminOrders.api.unknownOrderAction": "Nieznana akcja zamówienia. Nic nie zmieniono.",
   "adminOrders.api.labelNothingToMarkRefunded": "Ta paczka nie ma kupionej etykiety do oznaczenia jako zwrócona.",

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { createMiniflare } from '../helpers/miniflare.ts';
 import {
   claimClickDropPush,
+  clearClickDropPushUncertain,
+  markClickDropPushUncertain,
   releaseClickDropPushClaim,
   recordClickDropPush,
 } from '../../src/features/orders/db.ts';
@@ -34,7 +36,8 @@ try {
       `CREATE TABLE orders (
          id INTEGER PRIMARY KEY AUTOINCREMENT,
          click_drop_order_id INTEGER,
-         click_drop_pushed_at TEXT
+         click_drop_pushed_at TEXT,
+         click_drop_push_uncertain_at TEXT
        )`,
     )
     .run();
@@ -78,6 +81,38 @@ try {
     const stale = await row(id);
     assert.equal(isClickDropPushClaimActive(stale.pushed), false, 'an expired lease is not active');
     assert.equal(await claimClickDropPush(db, id), true, 'a crashed push must self-heal');
+  });
+
+  await check('an uncertain push survives the lease and blocks retries until cleared', async () => {
+    const id = await newOrder();
+    assert.equal(await claimClickDropPush(db, id), true);
+    assert.equal(await markClickDropPushUncertain(db, id), true);
+    await db
+      .prepare("UPDATE orders SET click_drop_pushed_at = datetime('now', '-1 hour') WHERE id = ?")
+      .bind(id)
+      .run();
+    assert.equal(
+      await claimClickDropPush(db, id),
+      false,
+      'an expired lease must not unlock an uncertain push',
+    );
+    assert.equal(await clearClickDropPushUncertain(db, id), true);
+    assert.equal(await claimClickDropPush(db, id), true, 'clearing allows a retry');
+  });
+
+  await check('recording a C&D id clears the uncertain marker', async () => {
+    const id = await newOrder();
+    assert.equal(await claimClickDropPush(db, id), true);
+    assert.equal(await markClickDropPushUncertain(db, id), true);
+    assert.equal(await recordClickDropPush(db, id, 5151), true);
+    const r = await db
+      .prepare(
+        'SELECT click_drop_order_id oid, click_drop_push_uncertain_at u FROM orders WHERE id = ?',
+      )
+      .bind(id)
+      .first();
+    assert.equal(r.oid, 5151);
+    assert.equal(r.u, null);
   });
 
   await check('recordClickDropPush blocks further claims and survives release', async () => {

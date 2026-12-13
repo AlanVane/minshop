@@ -23,7 +23,11 @@ import {
   recordPurchased,
   recordQuote,
 } from '../../src/features/shipping/labelStore.ts';
-import { fulfillOrder, listOrders } from '../../src/features/orders/db.ts';
+import {
+  fulfillOrder,
+  listOrders,
+  unfulfillOrder,
+} from '../../src/features/orders/db.ts';
 import {
   cancelShipment,
   createShipment,
@@ -1322,6 +1326,30 @@ await check('cancelled packages do not count in the order list', async () => {
   assert.equal(row.shipment_count, 1, 'the cancelled package is not counted');
   assert.equal(row.shipped_units, 1);
   assert.equal(row.shippable_units, 2);
+});
+
+await check('a cancelled package does not block order-level unfulfill', async () => {
+  const db = await freshDb();
+  await addPackageOrder(db, 71, [[711, 1, 1]]);
+  const pkg = await createShipment(db, 71, [
+    { orderItemId: 711, quantity: 1 },
+  ]);
+  assert.ok(pkg);
+  assert.equal(await cancelShipment(db, pkg.id, 71), 'cancelled');
+  await db
+    .prepare("UPDATE orders SET fulfillment_status = 'fulfilled' WHERE id = 71")
+    .run();
+
+  await unfulfillOrder(db, 71);
+
+  const order = await db
+    .prepare('SELECT fulfillment_status FROM orders WHERE id = 71')
+    .first();
+  assert.equal(
+    order.fulfillment_status,
+    'unfulfilled',
+    'a cancelled package is history, not an active package',
+  );
 });
 
 await mf.dispose();

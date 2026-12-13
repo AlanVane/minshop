@@ -88,7 +88,12 @@ export async function syncOneClickDropOrder(
       reason: i18n.t("adminOrders.clickDrop.skippedNotPushed"),
     };
   }
-  const shipments = await listShipments(db, order.id);
+  // Cancelled packages are history, not packages. Counting them would make a
+  // repacked order look multi-package or partially packed forever, so the push
+  // action would allow it while the cron sync never fulfills it.
+  const shipments = (await listShipments(db, order.id)).filter(
+    (shipment) => shipment.status !== "cancelled",
+  );
   if (shipments.length > 1) {
     return {
       status: "skipped",

@@ -81,6 +81,7 @@ try {
        provider_charge_id TEXT,
        cumulative_refunded_cents INTEGER NOT NULL,
        currency TEXT,
+       allow_decrease INTEGER NOT NULL DEFAULT 0,
        status TEXT NOT NULL DEFAULT 'pending',
        attempts INTEGER NOT NULL DEFAULT 0,
        last_error TEXT,
@@ -616,6 +617,46 @@ try {
     const out = await applyRefundEvent(db, 'stripe', input);
     assert.equal(out.status, 'processed');
     assert.equal((await totals(id)).p, 1500);
+  });
+
+  await check('a stored refund decrease keeps its authority through Retry', async () => {
+    // refund.failed can lower the provider total. If Retry rebuilds the input
+    // without allowDecrease, the decrease is marked processed and lost forever.
+    const input = evt({
+      eventId: 'ev_retry_dec',
+      providerPaymentId: 'pi_retry_dec',
+      cumulativeRefundedCents: 2000,
+      allowDecrease: true,
+    });
+    await persistRefundEvent(db, 'stripe', input);
+    assert.equal((await applyRefundEvent(db, 'stripe', input)).status, 'unmatched');
+
+    const stored = (await listUnmatchedRefundEvents(db)).find(
+      (e) => e.provider_event_id === 'ev_retry_dec',
+    );
+    assert.ok(stored, 'the decrease event must stay queued');
+    assert.equal(stored.allow_decrease, 1, 'allowDecrease must be persisted');
+
+    const id = await withPi('pi_retry_dec');
+    await syncProviderRefund(db, {
+      orderId: id,
+      cumulativeRefundedCents: 10000,
+      provider: 'stripe',
+      idempotencyKey: 'retry-dec-full',
+    });
+
+    const out = await applyRefundEvent(db, 'stripe', {
+      ...input,
+      allowDecrease: stored.allow_decrease === 1,
+    });
+    assert.equal(out.status, 'review');
+    assert.equal(out.reason, 'provider_refund_decreased');
+    assert.equal((await totals(id)).p, 2000, 'Retry must apply the decrease');
+    const review = await db
+      .prepare('SELECT refund_review_reason rr FROM orders WHERE id = ?')
+      .bind(id)
+      .first();
+    assert.equal(review.rr, 'provider_refund_decreased');
   });
 
   await check('a legacy order is correlated via the provider session lookup', async () => {

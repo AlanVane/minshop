@@ -174,9 +174,15 @@ export async function deliverOrderNotifications(
             number: shipment.tracking_number,
           },
         );
+        // The key must change when a package is unshipped and re-shipped:
+        // Resend dedupes a repeated key (or 409s on changed content) for 24h,
+        // so the old package-scoped key would silently drop the new tracking.
+        const dispatchedAt = (
+          shipment.shipped_at ?? shipment.updated_at
+        ).replace(' ', 'T');
         await emailer.send({
           ...msg,
-          idempotencyKey: `${kind}/${shipment.public_id}`,
+          idempotencyKey: `${kind}/${shipment.public_id}/${dispatchedAt}`,
         });
         await markSent(db, orderId, kind, attempts);
         continue;

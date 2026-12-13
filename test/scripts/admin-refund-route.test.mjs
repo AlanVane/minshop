@@ -24,6 +24,10 @@ const panel = readFileSync(
   new URL('../../src/features/refunds/RefundPanel.astro', import.meta.url),
   'utf8',
 );
+const refundEvents = readFileSync(
+  new URL('../../src/pages/api/admin/refunds.ts', import.meta.url),
+  'utf8',
+);
 
 describe('admin order refund action', () => {
   it('is a distinct block in the route', () => {
@@ -43,6 +47,16 @@ describe('admin order refund action', () => {
 
   it('tags a merchant-initiated refund as provider_api', () => {
     expect(refundAction).toContain('kind: "provider_api"');
+  });
+
+  it('uses a retryable request key and the provider refund id for the ledger', () => {
+    expect(refundAction).toContain('countProviderRefundCorrections');
+    expect(refundAction).toContain('refund?.id ?? order.amount_total_cents');
+  });
+
+  it('does not mark a pending refund as completed', () => {
+    expect(refundAction).toContain('refund?.status === "pending"');
+    expect(refundAction).toContain('adminOrders.api.refundPending');
   });
 });
 
@@ -69,6 +83,14 @@ describe('order action fallback', () => {
   it('refuses an unknown action instead of fulfilling', () => {
     expect(fulfillAction).toContain('adminOrders.api.unknownOrderAction');
     expect(fulfillAction).toMatch(/return fail\(t\("adminOrders\.api\.unknownOrderAction"\)\)/);
+  });
+});
+
+describe('refund event retry', () => {
+  it('preserves allowDecrease recorded with the event', () => {
+    expect(refundEvents).toMatch(
+      /stored\.allow_decrease === 1 && \{ allowDecrease: true \}/,
+    );
   });
 });
 

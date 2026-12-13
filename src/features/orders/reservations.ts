@@ -233,7 +233,33 @@ export async function releaseExpiredReservations(
 ): Promise<void> {
   const { results } = await db
     .prepare(
-      "SELECT public_id FROM checkout_reservations WHERE payment_method IN ('lightning', 'demo') AND status = 'active' AND expires_at <= datetime('now') ORDER BY expires_at LIMIT ?",
+      `SELECT public_id FROM checkout_reservations
+        WHERE payment_method IN ('lightning', 'demo')
+          AND status = 'active'
+          AND expires_at <= datetime('now')
+          -- A self-rendered Lightning invoice may have been paid while the
+          -- node was unreachable or outside the sweep's limit. Leave its hold
+          -- to the Lightning sweep for a day; a retired backend eventually
+          -- falls through here instead of locking stock forever. Demo keeps
+          -- the generic path because it has no provider sweep of its own.
+          AND (
+            payment_method = 'demo'
+            OR NOT EXISTS (
+              SELECT 1 FROM pending_payments p
+               WHERE (
+                 p.reservation_id = checkout_reservations.public_id
+                 OR (
+                   p.reservation_id IS NULL
+                   AND p.public_id = checkout_reservations.public_id
+                 )
+               )
+                 AND p.backend != 'demo'
+                 AND p.status = 'pending'
+                 AND COALESCE(datetime(p.expires_at), datetime(p.created_at))
+                     > datetime('now', '-1 day')
+            )
+          )
+        ORDER BY expires_at LIMIT ?`,
     )
     .bind(limit)
     .all<{ public_id: string }>();

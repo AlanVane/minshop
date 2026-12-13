@@ -141,6 +141,20 @@ export interface RefundSyncInput {
   allowDecrease?: boolean;
 }
 
+/**
+ * What a provider's refund call actually did. `id` is the provider's refund
+ * identity, which is also the safest ledger idempotency key: a retried request
+ * that returns the same refund must count once, while a genuinely new attempt
+ * after a failure has a new id. Adapters that cannot report a status may return
+ * void and keep the caller's historical "assume succeeded" behaviour.
+ */
+export interface ProviderRefundResult {
+  id: string;
+  status: 'succeeded' | 'pending' | 'failed';
+  /** The provider's own status string, for an actionable error message. */
+  providerStatus?: string;
+}
+
 export interface PaymentProvider {
   createCheckout(params: CreateCheckoutParams): Promise<CheckoutResult>;
   /**
@@ -152,8 +166,15 @@ export interface PaymentProvider {
    * Fully refund the payment for a provider session id. Throws on failure.
    * OPTIONAL — Lightning has no native refund (you'd pay a new invoice back to
    * the buyer), so those adapters omit it; callers must handle its absence.
+   *
+   * `idempotencyKey` lets the caller distinguish a retry of one intent from a
+   * new attempt after the previous refund failed; adapters that support a
+   * provider-side idempotency key should use it.
    */
-  refund?(providerSessionId: string): Promise<void>;
+  refund?(
+    providerSessionId: string,
+    opts?: { idempotencyKey?: string },
+  ): Promise<ProviderRefundResult | void>;
   /**
    * Find the checkout session that produced a payment, so an order stored only
    * by session id can be correlated to a refund event that names the payment.

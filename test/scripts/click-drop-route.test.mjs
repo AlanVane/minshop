@@ -41,8 +41,9 @@ describe('click_drop_push action', () => {
     expect(push.text).toContain('adminOrders.clickDrop.alreadyPushed');
   });
 
-  it('keeps the claim on an uncertain push and releases only a definite failure', () => {
-    expect(push.text).toMatch(/if \(!pushed\.uncertain\) \{\s*await releaseClickDropPushClaim\(env\.DB, id\);/);
+  it('parks an uncertain push and releases only a definite failure', () => {
+    expect(push.text).toContain('markClickDropPushUncertain(env.DB, id)');
+    expect(push.text).toContain('releaseClickDropPushClaim(env.DB, id)');
     expect(push.text).toContain('adminOrders.clickDrop.pushUncertain');
   });
 
@@ -50,6 +51,11 @@ describe('click_drop_push action', () => {
     const pushAt = push.text.indexOf('pushOrderToClickDrop(');
     const recordAt = push.text.indexOf('recordClickDropPush(');
     expect(recordAt).toBeGreaterThan(pushAt);
+  });
+
+  it('offers an explicit clear after a human checks C&D', () => {
+    expect(push.text).toContain('click_drop_clear_uncertain');
+    expect(push.text).toContain('clearClickDropPushUncertain(env.DB, id)');
   });
 });
 

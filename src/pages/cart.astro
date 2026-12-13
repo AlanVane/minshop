@@ -3,6 +3,11 @@ import { env } from 'cloudflare:workers';
 import Layout from '../layouts/Layout.astro';
 import { formatPrice } from '../config';
 import { readCart, resolveCart } from '../features/cart/cart';
+import {
+  hideMembersOnlyProducts,
+  memberLoginRedirect,
+  productRequiresMemberAccess,
+} from '../features/auth/memberAccess';
 import { shippingFor } from '../features/shipping/effective';
 import { shipmentWeightFor } from '../features/shipping/lines';
 import { stripeDestination } from '../features/shipping/destination';
@@ -65,6 +70,16 @@ const METHOD: Record<string, { label: string; hint: string; setupHint: string }>
 
 const cart = readCart(Astro.cookies);
 const { lines, subtotalCents } = await resolveCart(env.DB, cart);
+// Selective access hides gated products from listings. A hand-written or
+// pre-existing cart cookie must not become the way to read their name, price
+// and stock; checkout already refuses to sell them.
+if (hideMembersOnlyProducts(Astro.locals.settings, Astro.locals.memberAuthenticated)) {
+  for (const line of lines) {
+    if (await productRequiresMemberAccess(env.DB, line.product.id)) {
+      return Astro.redirect(memberLoginRedirect('/cart'), 303);
+    }
+  }
+}
 const error = Astro.url.searchParams.get('error');
 
 // Destination pre-selector for Stripe's hosted checkout: Stripe shows a static

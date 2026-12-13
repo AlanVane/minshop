@@ -58,6 +58,8 @@ export interface Order {
   /** Royal Mail Click & Drop order id after Admin push, or null. */
   click_drop_order_id: number | null;
   click_drop_pushed_at: string | null;
+  /** Set when a push's remote outcome was unknown; blocks retries until cleared. */
+  click_drop_push_uncertain_at: string | null;
   /** Set when the remote C&D order was deleted; polling stops. */
   click_drop_sync_dead_at: string | null;
   /** 'pickup' | 'shipping' | NULL (pre-0035 or no shipping). Unknown = shipping. */
@@ -530,9 +532,15 @@ export async function fulfillOrder(
   }
 
   // Never fall through to the order-level write when the order already has
-  // packages. A multi-package order has no single order-level meaning, and the
-  // direct write would claim fulfillment while every package is still pending.
-  if ((await listShipments(db, id)).length > 0) return false;
+  // active packages. A multi-package order has no single order-level meaning,
+  // and the direct write would claim fulfillment while every package is still
+  // pending. Cancelled packages are history and do not block the fallback.
+  if (
+    (await listShipments(db, id)).some(
+      (shipment) => shipment.status !== "cancelled",
+    )
+  )
+    return false;
 
   // Legacy order-level path: pickup, all-digital, or an order that has no
   // physical line to pack. A label purchase in flight still wins, exactly as
@@ -582,6 +590,7 @@ export async function claimClickDropPush(
          SET click_drop_pushed_at = datetime('now')
        WHERE id = ?1
          AND click_drop_order_id IS NULL
+         AND click_drop_push_uncertain_at IS NULL
          AND (
            click_drop_pushed_at IS NULL
            OR datetime(click_drop_pushed_at) <= datetime('now', ?2)
@@ -605,10 +614,57 @@ export async function releaseClickDropPushClaim(
     .prepare(
       `UPDATE orders
          SET click_drop_pushed_at = NULL
-       WHERE id = ?1 AND click_drop_order_id IS NULL`,
+       WHERE id = ?1
+         AND click_drop_order_id IS NULL
+         AND click_drop_push_uncertain_at IS NULL`,
     )
     .bind(id)
     .run();
+}
+
+/**
+ * Park a push whose remote outcome is unknown. The lease alone expires, which
+ * would let a retry create a second C&D order; this marker survives until a
+ * human checks the dashboard and clears it.
+ */
+export async function markClickDropPushUncertain(
+  db: D1Database,
+  id: number,
+): Promise<boolean> {
+  const result = await db
+    .prepare(
+      `UPDATE orders
+         SET click_drop_push_uncertain_at = datetime('now'),
+             click_drop_pushed_at = datetime('now')
+       WHERE id = ?1
+         AND click_drop_order_id IS NULL
+         AND click_drop_push_uncertain_at IS NULL`,
+    )
+    .bind(id)
+    .run();
+  return (result.meta?.changes ?? 0) > 0;
+}
+
+/**
+ * Clear an uncertain marker after a human confirmed no remote order exists.
+ * Guarded on `click_drop_order_id IS NULL` so it can never erase a recorded id.
+ */
+export async function clearClickDropPushUncertain(
+  db: D1Database,
+  id: number,
+): Promise<boolean> {
+  const result = await db
+    .prepare(
+      `UPDATE orders
+         SET click_drop_push_uncertain_at = NULL,
+             click_drop_pushed_at = NULL
+       WHERE id = ?1
+         AND click_drop_order_id IS NULL
+         AND click_drop_push_uncertain_at IS NOT NULL`,
+    )
+    .bind(id)
+    .run();
+  return (result.meta?.changes ?? 0) > 0;
 }
 
 /**
@@ -623,7 +679,9 @@ export async function recordClickDropPush(
   const result = await db
     .prepare(
       `UPDATE orders
-         SET click_drop_order_id = ?2, click_drop_pushed_at = datetime('now')
+         SET click_drop_order_id = ?2,
+             click_drop_pushed_at = datetime('now'),
+             click_drop_push_uncertain_at = NULL
        WHERE id = ?1 AND click_drop_order_id IS NULL`,
     )
     .bind(id, clickDropOrderId)
@@ -635,13 +693,17 @@ export async function unfulfillOrder(
   db: D1Database,
   id: number,
 ): Promise<void> {
-  const shipments = await listShipments(db, id);
+  const shipments = (await listShipments(db, id)).filter(
+    (shipment) => shipment.status !== "cancelled",
+  );
   if (shipments.length === 1) {
     await unshShipment(db, shipments[0]!.id, id);
     return;
   }
-  // More than one package has no single order-level meaning; the multi-package
-  // UI unfulfills a chosen shipment instead of silently reverting all of them.
+  // More than one active package has no single order-level meaning; the
+  // multi-package UI unfulfills a chosen shipment instead of silently
+  // reverting all of them. Cancelled packages are history: one cancelled plus
+  // one active is still a single package.
   if (shipments.length > 1) return;
 
   await db

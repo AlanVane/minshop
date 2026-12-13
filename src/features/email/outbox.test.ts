@@ -373,7 +373,50 @@ describe('deliverOrderNotifications', () => {
     );
     expect(rows[0].state).toBe('sent');
     expect(send.mock.calls[0][0].idempotencyKey).toBe(
-      'order-shipped:shp_h5tm8qp3vn/shp_h5tm8qp3vn',
+      'order-shipped:shp_h5tm8qp3vn/shp_h5tm8qp3vn/2026-01-01T00:00:00',
+    );
+  });
+
+  it('changes the idempotency key when a package is reshipped', async () => {
+    const base = {
+      id: 1,
+      public_id: 'shp_h5tm8qp3vn',
+      order_id: 7,
+      status: 'shipped',
+      carrier: 'usps',
+      tracking_number: '9400FIRST',
+      label_url: null,
+      shipped_at: '2026-01-01 00:00:00',
+      created_at: '2026-01-01 00:00:00',
+      updated_at: '2026-01-01 00:00:00',
+    };
+    vi.mocked(getShipmentByPublicId).mockResolvedValue(base as never);
+    const rows: Row[] = [
+      {
+        order_id: 7,
+        kind: 'order-shipped:shp_h5tm8qp3vn',
+        state: 'pending',
+        attempts: 0,
+        lease_expires_at: null,
+        last_error: null,
+      },
+    ];
+    await deliverOrderNotifications(fakeDb(rows), 7, 'https://x', SETTINGS);
+
+    rows[0].state = 'pending';
+    rows[0].attempts = 0;
+    vi.mocked(getShipmentByPublicId).mockResolvedValue({
+      ...base,
+      tracking_number: '9400SECOND',
+      shipped_at: '2026-01-02 00:00:00',
+      updated_at: '2026-01-02 00:00:00',
+    } as never);
+    await deliverOrderNotifications(fakeDb(rows), 7, 'https://x', SETTINGS);
+
+    expect(send.mock.calls[0][0].idempotencyKey).toContain('2026-01-01T00:00:00');
+    expect(send.mock.calls[1][0].idempotencyKey).toContain('2026-01-02T00:00:00');
+    expect(send.mock.calls[0][0].idempotencyKey).not.toBe(
+      send.mock.calls[1][0].idempotencyKey,
     );
   });
 

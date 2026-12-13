@@ -190,6 +190,7 @@ export const adminOrders = {
   "adminOrders.api.refundAlreadyFull": "此訂單已全額退款。",
   "adminOrders.api.refundUnsupported": "此付款方式不支援系統直接退款，請自行退回款項後使用「記錄退款」。",
   "adminOrders.api.refundFailed": "退款失敗：{error}",
+  "adminOrders.api.refundPending": "服務商已接受退款，但尚未完成。服務商確認後會記錄款項。",
   "adminOrders.api.orderNotFound": "找不到訂單。",
   "adminOrders.api.refundAmountRequired": "請輸入大於零的退款金額。",
   "adminOrders.api.refundDuplicate": "此筆退款已記錄，資料未變更。",
@@ -327,6 +328,12 @@ export const adminOrders = {
   "adminOrders.detail.clickDropPrint": "請在 Click & Drop 列印郵寄標籤。",
   "adminOrders.detail.clickDropSyncNote": "；我們會自動同步列印／出貨狀態（約每 5 分鐘），或可使用下方按鈕。",
   "adminOrders.detail.clickDropOpen": "在 Click & Drop 中開啟",
+  "adminOrders.detail.clickDropUncertain":
+    "上一次推送可能已在 Click & Drop 建立訂單，但回應遺失。重試前請先檢查 Click & Drop；重複訂單不會記錄在這裡。",
+  "adminOrders.detail.clickDropClearUncertain":
+    "Click & Drop 沒有建立訂單，清除後重試",
+  "adminOrders.detail.clickDropClearConfirm":
+    "請先檢查 Click & Drop 再清除。若已有訂單，清除後重試會建立重複訂單。",
   "adminOrders.detail.clickDropSync": "從 Click & Drop 同步狀態",
   "adminOrders.detail.clickDropCreate": "請在 Click & Drop 建立此貨件，然後在那裡開啟以購買／列印標籤（程式化 PDF 需要 OBA 帳號）。",
   "adminOrders.detail.clickDropPush": "推送至 Click & Drop",
@@ -346,6 +353,8 @@ export const adminOrders = {
   "adminOrders.clickDrop.pushUncertain": "{error} — 重試前請先到 Click & Drop 檢查是否有重複訂單。",
   "adminOrders.clickDrop.pushedExisting": "Click & Drop 訂單 {id} — 開啟 {url} 列印標籤。",
   "adminOrders.clickDrop.pushed": "已推送至 Click & Drop 成為訂單 {id}。請開啟此訂單上的連結，在 Royal Mail 後台列印標籤。",
+  "adminOrders.clickDrop.cleared": "已清除不確定的推送，可以重新推送。",
+  "adminOrders.clickDrop.uncertainMissing": "沒有可清除的不確定推送。",
   "adminOrders.clickDrop.apiKeyMissing": "請先在設定中新增 Click & Drop API 金鑰。",
   "adminOrders.clickDrop.syncedWithTracking": "Click & Drop 顯示此包裹已寄出。追蹤號碼 {tracking} 已記錄，訂單標記為已出貨。",
   "adminOrders.clickDrop.syncedWithoutTracking": "Click & Drop 顯示此包裹已列印／寄出。訂單已標記為出貨（C&D 記錄尚無追蹤號碼）。",
@@ -421,6 +430,7 @@ export const adminOrders = {
   "adminOrders.api.labelPartiallyPacked": "此訂單仍有未裝箱的商品。請先裝箱剩餘商品，或取消部分包裹，再在此購買標籤。",
   "adminOrders.clickDrop.pushInProgress": "此訂單正在推送至 Click & Drop。請稍候重新整理後再試。",
   "adminOrders.refunds.reviewProviderRefundDecreased": "服務商回報的退款總額下降，可能是退款失敗或被取消。金額已修正，請確認是否符合預期。",
+  "adminOrders.refunds.reviewProviderRefundPending": "退款正在服務商處理中。完成後會更新金額。",
   "adminOrders.refunds.kindProviderCorrection": "服務商總額修正",
   "adminOrders.refunds.reasonProviderDecrease": "服務商退款總額下降後修正",
   "adminOrders.api.unknownOrderAction": "未知的訂單操作，資料未變更。",

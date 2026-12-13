@@ -48,6 +48,9 @@ export const POST: APIRoute = async ({ request, redirect, locals }) => {
         providerChargeId: stored.provider_charge_id,
         cumulativeRefundedCents: stored.cumulative_refunded_cents,
         currency: stored.currency,
+        // Preserve the authority recorded at delivery: a refund.failed event
+        // may lower the provider total, an ordinary charge.refunded may not.
+        ...(stored.allow_decrease === 1 && { allowDecrease: true }),
       },
       { findSessionIdForPayment },
     );

@@ -247,6 +247,8 @@ export const adminOrders = {
   'adminOrders.api.refundUnsupported':
     'I rimborsi non sono supportati per questo metodo di pagamento: restituisci tu il denaro, poi usa «Registra rimborso».',
   'adminOrders.api.refundFailed': 'Rimborso non riuscito: {error}',
+  'adminOrders.api.refundPending':
+    'Il provider ha accettato il rimborso ma non lo ha ancora completato. Verrà registrato quando il provider lo conferma.',
   'adminOrders.api.orderNotFound': 'Ordine non trovato.',
   'adminOrders.api.refundAmountRequired': 'Inserisci un importo di rimborso maggiore di zero.',
   'adminOrders.api.refundDuplicate': 'Questo rimborso è già registrato: non è stato modificato nulla.',
@@ -422,6 +424,12 @@ export const adminOrders = {
   "adminOrders.detail.clickDropSyncNote": "; sincronizziamo lo stato stampato/spedito automaticamente (circa ogni 5 minuti) o con il pulsante sotto.",
   "adminOrders.detail.clickDropSyncDead": "Sincronizzazione Click & Drop interrotta: ordine mancante.",
   "adminOrders.detail.clickDropOpen": "Apri in Click & Drop",
+  "adminOrders.detail.clickDropUncertain":
+    "L’ultimo invio potrebbe aver creato un ordine Click & Drop, ma la risposta è andata persa. Controlla Click & Drop prima di riprovare; un duplicato non verrebbe registrato qui.",
+  "adminOrders.detail.clickDropClearUncertain":
+    "Nessun ordine Click & Drop è stato creato: cancella e riprova",
+  "adminOrders.detail.clickDropClearConfirm":
+    "Cancella solo dopo aver controllato Click & Drop. Se esiste un ordine, cancellare permette a un nuovo tentativo di crearne un duplicato.",
   "adminOrders.detail.clickDropSync": "Sincronizza stato da Click & Drop",
   "adminOrders.detail.clickDropCreate": "Crea questa spedizione in Click & Drop, poi aprila lì per acquistare/stampare l’etichetta (i PDF programmatici richiedono un account OBA).",
   "adminOrders.detail.clickDropPush": "Invia a Click & Drop",
@@ -443,6 +451,8 @@ export const adminOrders = {
   "adminOrders.clickDrop.pushUncertain": "{error} — controlla Click & Drop per un duplicato prima di riprovare.",
   "adminOrders.clickDrop.pushedExisting": "Ordine Click & Drop {id} — apri {url} per stampare l’etichetta.",
   "adminOrders.clickDrop.pushed": "Inviato a Click & Drop come ordine {id}. Apri il link su questo ordine per stampare l’etichetta nella dashboard Royal Mail.",
+  "adminOrders.clickDrop.cleared": "Avviso di invio incerto cancellato. Puoi riprovare.",
+  "adminOrders.clickDrop.uncertainMissing": "Non c’è nessun invio incerto da cancellare.",
   "adminOrders.clickDrop.apiKeyMissing": "Aggiungi prima una chiave API Click & Drop nelle Impostazioni.",
   "adminOrders.clickDrop.syncedWithTracking": "Click & Drop mostra il pacco come spedito. Tracciamento {tracking} registrato e ordine evaso.",
   "adminOrders.clickDrop.syncedWithoutTracking": "Click & Drop mostra il pacco come stampato/spedito. Ordine contrassegnato come evaso (nessun numero di tracciamento nel record C&D).",
@@ -523,6 +533,7 @@ export const adminOrders = {
   "adminOrders.detail.notificationAttempts": "Tentativi: {count}",
   "adminOrders.detail.notificationLastError": "Ultimo errore: {error}",
   "adminOrders.refunds.reviewProviderRefundDecreased": "Il totale dei rimborsi del provider è diminuito: probabilmente un rimborso è fallito o è stato annullato. I totali sono stati corretti; verifica che corrispondano a quanto ti aspetti.",
+  "adminOrders.refunds.reviewProviderRefundPending": "Un rimborso è in attesa presso il provider di pagamento. I totali verranno aggiornati al completamento.",
   "adminOrders.refunds.kindProviderCorrection": "Totale provider corretto",
   "adminOrders.api.unknownOrderAction": "Azione ordine sconosciuta. Nessuna modifica effettuata.",
   "adminOrders.api.labelNothingToMarkRefunded": "Questo pacco non ha un’etichetta acquistata da segnare come rimborsata.",
