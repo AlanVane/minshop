@@ -62,6 +62,12 @@ export interface Order {
   click_drop_push_uncertain_at: string | null;
   /** Set when the remote C&D order was deleted; polling stops. */
   click_drop_sync_dead_at: string | null;
+  /** Last C&D poll; the cron queue rotates by least recently polled. */
+  click_drop_synced_at: string | null;
+  /** Consecutive poll attempts; grows the backoff window. */
+  click_drop_sync_attempts: number;
+  /** Earliest next poll; NULL means immediately eligible. */
+  click_drop_next_sync_at: string | null;
   /** 'pickup' | 'shipping' | NULL (pre-0035 or no shipping). Unknown = shipping. */
   delivery_method: string | null;
   ship_address: string | null; // JSON snapshot (ShippingAddress) or null

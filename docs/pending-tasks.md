@@ -27,9 +27,10 @@ P3 处理（2026-12-13）：
 - 已修 14 项（本批）：R-A4、R-A6、R-A7、R-B3、R-B4、R-B5、R-B7、R-C7、R-C8、R-C9、R-D3、R-D4、R-D6、R-D8。逐项见评审报告的“P3 处理状态”；R-A7 的详情见 `docs/issues/r-a7-opennode-hmac-timing.md`，R-B7 的详情见 `docs/issues/r-b7-checkout-body-limit.md`。
 - 补修 R-A5：`sync_refund` 幂等键加 per-render nonce，同额重同步在 correction 后不再被拒为 duplicate；`syncProviderRefund` 对已记录的 `provider_refund_id` 不再撞唯一索引。详见 `docs/issues/r-a5-refund-resync-idempotency.md`。
 - 补修 R-B6：`rateLimitBucket` 只把 `GET /checkout?method=demo` 计入 checkout 预算，地址页 GET 不再消耗 POST 额度；非 `/api/*` 的 429 改为本地化 HTML 页面，API 仍是 JSON。`npm run verify` 通过（139 文件 / 1450 测试，日志 `/tmp/opencode/r-b6/verify-final.log`）。
-- 延后 4 项：R-C5、R-C6、R-D5、R-D7。
+- 补修 R-C5：C&D 同步队列按 `click_drop_synced_at` 轮转，pending/error/multi-package 按 attempts 退避，手动 sync 重置退避（0060）；不再被最早 push 的 25 条永久占住。`npm run verify` 通过（140 文件 / 1468 测试，日志 `/tmp/opencode/r-c5/verify-final.log`）。
+- 延后 3 项：R-C6、R-D5、R-D7。
 - 接受 1 项：R-C10（0036 明确 NULL 不发货；如出现真实无地址 legacy 订单再加修复入口）。
-- 全部修复后 `npm run verify` 通过（140 文件 / 1464 测试，日志 `/tmp/opencode/r-b7/verify.log`）。
+- 全部修复后 `npm run verify` 通过（140 文件 / 1468 测试，日志 `/tmp/opencode/r-c5/verify-final.log`）。
 
 已补（2026-12-13）：
 
@@ -91,13 +92,13 @@ P3 同日处理 62/62：57 项修复、5 项接受，逐项见 `docs/review-2026
 
 ### 8. 远端 D1 迁移（部署前必须，暂不执行）
 
-`0048_normalize_order_emails.sql` 到 `0059_order_notification_backoff.sql` 尚未应用到远程 D1。
+`0048_normalize_order_emails.sql` 到 `0060_click_drop_sync_rotation.sql` 尚未应用到远程 D1。
 
-执行：`npm run db:migrate:remote`（已改为 guarded wrapper，`migrations/DO-NOT-APPLY` 存在时会拒绝）。这不是代码修改，需要明确批准后才能运行。当前决定：暂不执行，部署时按顺序应用 0048–0059。C-F1 已在本批修复，因此修复后的 0052–0056 可以一起应用；`0055` 必须先于产品编辑 CAS 的代码部署，`0056` 必须先于 C&D terminal 状态的代码部署，`0057` 必须先于退款事件重试的代码部署，`0058` 必须先于 C&D uncertain 标记的代码部署，`0059` 必须先于 outbox 退避的代码部署。`bash test/integration/migration-upgrade.sh` 已在本地演练“已有数据的库升级”，首次部署步骤见 README 的 Database migrations 一节。
+执行：`npm run db:migrate:remote`（已改为 guarded wrapper，`migrations/DO-NOT-APPLY` 存在时会拒绝）。这不是代码修改，需要明确批准后才能运行。当前决定：暂不执行，部署时按顺序应用 0048–0060。C-F1 已在本批修复，因此修复后的 0052–0056 可以一起应用；`0055` 必须先于产品编辑 CAS 的代码部署，`0056` 必须先于 C&D terminal 状态的代码部署，`0057` 必须先于退款事件重试的代码部署，`0058` 必须先于 C&D uncertain 标记的代码部署，`0059` 必须先于 outbox 退避的代码部署，`0060` 必须先于 C&D 同步轮转/退避的代码部署。`bash test/integration/migration-upgrade.sh` 已在本地演练“已有数据的库升级”，首次部署步骤见 README 的 Database migrations 一节。
 
 ### 9. P1–P3 评审修复已提交并合并（完成）
 
-状态：2026-12-10 的修复按语义提交落到 `feat/multi-shipment`，PR #18 已合并到 `main`（`db4ed74`）并 push；Verify workflow 在 `db4ed74` 上通过。2026-12-13 重审的 11 个 P2 已修，16 个 P3 已修、4 个延后、1 个接受，见本节顶部。修复提交在 `fix/review-p2-p3`（`3d9ac3c`、`e2f1a2d`）并已 push；R-A5、R-B6、R-B7 的修复已提交、未 push。未部署、未执行远程迁移。
+状态：2026-12-10 的修复按语义提交落到 `feat/multi-shipment`，PR #18 已合并到 `main`（`db4ed74`）并 push；Verify workflow 在 `db4ed74` 上通过。2026-12-13 重审的 11 个 P2 已修，17 个 P3 已修、3 个延后、1 个接受，见本节顶部。修复提交在 `fix/review-p2-p3`（`3d9ac3c`、`e2f1a2d`）并已 push；R-A5、R-B6、R-B7、R-C5 的修复已提交、未 push。未部署、未执行远程迁移。
 
 ### 10. 过期资料与分支清理（部分处理）
 

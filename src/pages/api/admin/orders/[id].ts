@@ -568,6 +568,8 @@ export const POST: APIRoute = async ({ request, params, redirect, locals }) => {
     const outcome = await syncOneClickDropOrder(env.DB, token, order, {
       origin: new URL(request.url).origin,
       i18n,
+      // An explicit check must not count toward the cron's backoff.
+      manual: true,
     });
     if (outcome.status === "fulfilled") {
       return notice(

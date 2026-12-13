@@ -8,6 +8,10 @@ import {
   recordClickDropPush,
 } from '../../src/features/orders/db.ts';
 import {
+  listOrdersAwaitingClickDropSync,
+  recordClickDropSyncAttempt,
+} from '../../src/features/shipping/clickDropSyncStore.ts';
+import {
   CLICK_DROP_PUSH_LEASE_SECONDS,
   isClickDropPushClaimActive,
 } from '../../src/features/shipping/clickDrop.ts';
@@ -35,9 +39,15 @@ try {
     .prepare(
       `CREATE TABLE orders (
          id INTEGER PRIMARY KEY AUTOINCREMENT,
+         status TEXT NOT NULL DEFAULT 'paid',
+         fulfillment_status TEXT NOT NULL DEFAULT 'unfulfilled',
          click_drop_order_id INTEGER,
          click_drop_pushed_at TEXT,
-         click_drop_push_uncertain_at TEXT
+         click_drop_push_uncertain_at TEXT,
+         click_drop_sync_dead_at TEXT,
+         click_drop_synced_at TEXT,
+         click_drop_sync_attempts INTEGER NOT NULL DEFAULT 0,
+         click_drop_next_sync_at TEXT
        )`,
     )
     .run();
@@ -128,6 +138,66 @@ try {
     const r = await row(id);
     assert.equal(r.oid, 4242, 'release must not clear a claim that recorded an id');
     assert.ok(r.pushed, 'the recorded push timestamp survives release too');
+  });
+
+  await check('the sync queue rotates by last poll and backs off pending orders', async () => {
+    await db.prepare("UPDATE orders SET fulfillment_status = 'fulfilled'").run();
+    const a = await newOrder();
+    const b = await newOrder();
+    const c = await newOrder();
+    const seed = (id, pushedMinutes) =>
+      db
+        .prepare(
+          `UPDATE orders
+              SET click_drop_order_id = ?, click_drop_pushed_at = datetime('now', ?)
+            WHERE id = ?`,
+        )
+        .bind(1000 + id, `-${pushedMinutes} minutes`, id)
+        .run();
+    await seed(a, 30);
+    await seed(b, 20);
+    await seed(c, 1);
+    // b was polled a minute ago; a and c have never been polled.
+    await db
+      .prepare("UPDATE orders SET click_drop_synced_at = datetime('now', '-1 minute') WHERE id = ?")
+      .bind(b)
+      .run();
+
+    let queued = await listOrdersAwaitingClickDropSync(db, 2);
+    assert.deepEqual(
+      queued.map((order) => order.id),
+      [a, c],
+      'never-polled orders come first, oldest push first',
+    );
+
+    await recordClickDropSyncAttempt(db, a);
+    const attempt = await db
+      .prepare(
+        'SELECT click_drop_sync_attempts n, click_drop_synced_at seen, click_drop_next_sync_at next FROM orders WHERE id = ?',
+      )
+      .bind(a)
+      .first();
+    assert.equal(attempt.n, 1);
+    assert.ok(attempt.seen, 'the attempt records when the order was polled');
+    assert.ok(attempt.next, 'the attempt sets a backoff window');
+
+    queued = await listOrdersAwaitingClickDropSync(db, 25);
+    assert.ok(
+      !queued.some((order) => order.id === a),
+      'a backed-off order is not polled again immediately',
+    );
+
+    // A manual check resets the backoff, so a merchant clicking sync cannot
+    // push the automatic poll an hour away.
+    await recordClickDropSyncAttempt(db, a, { manual: true });
+    const reset = await db
+      .prepare('SELECT click_drop_sync_attempts n, click_drop_next_sync_at next FROM orders WHERE id = ?')
+      .bind(a)
+      .first();
+    assert.equal(reset.n, 0);
+    assert.equal(reset.next, null);
+    queued = await listOrdersAwaitingClickDropSync(db, 25);
+    assert.equal(queued.at(-1).id, a, 'a manually checked order rejoins the rotation, not the head');
   });
 } finally {
   await mf.dispose();

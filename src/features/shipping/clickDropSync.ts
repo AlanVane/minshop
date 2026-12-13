@@ -18,6 +18,11 @@ import {
   fetchClickDropOrder,
   type ClickDropRemoteStatus,
 } from "./clickDrop.ts";
+import {
+  listOrdersAwaitingClickDropSync,
+  markClickDropSyncDead,
+  recordClickDropSyncAttempt,
+} from "./clickDropSyncStore.ts";
 
 export type ClickDropSyncOutcome =
   | {
@@ -30,44 +35,6 @@ export type ClickDropSyncOutcome =
   | { status: "skipped"; reason: string }
   | { status: "error"; error: string; uncertain?: boolean };
 
-/** Paid, unfulfilled shop orders that were pushed to Click & Drop. */
-export async function listOrdersAwaitingClickDropSync(
-  db: D1Database,
-  limit = 25,
-): Promise<Order[]> {
-  const { results } = await db
-    .prepare(
-      `SELECT * FROM orders
-        WHERE click_drop_order_id IS NOT NULL
-          AND click_drop_sync_dead_at IS NULL
-          AND fulfillment_status = 'unfulfilled'
-          AND status = 'paid'
-        ORDER BY click_drop_pushed_at ASC
-        LIMIT ?`,
-    )
-    .bind(limit)
-    .all<Order>();
-  return results ?? [];
-}
-
-/**
- * Stop polling a C&D order that no longer exists. Guarded on the column so a
- * second 404 (e.g. the admin button) is a no-op rather than a rewrite.
- */
-export async function markClickDropSyncDead(
-  db: D1Database,
-  orderId: number,
-): Promise<void> {
-  await db
-    .prepare(
-      `UPDATE orders
-          SET click_drop_sync_dead_at = datetime('now')
-        WHERE id = ?1 AND click_drop_sync_dead_at IS NULL`,
-    )
-    .bind(orderId)
-    .run();
-}
-
 /**
  * Fulfill one order from its C&D remote status when despatched/printed.
  * Idempotent: already-fulfilled orders are a no-op.
@@ -76,7 +43,7 @@ export async function syncOneClickDropOrder(
   db: D1Database,
   apiKey: string,
   order: Order,
-  opts?: { origin?: string | null; i18n?: I18n },
+  opts?: { origin?: string | null; i18n?: I18n; manual?: boolean },
 ): Promise<ClickDropSyncOutcome> {
   const i18n = opts?.i18n ?? enI18n;
   if (order.fulfillment_status === "fulfilled") {
@@ -95,6 +62,7 @@ export async function syncOneClickDropOrder(
     (shipment) => shipment.status !== "cancelled",
   );
   if (shipments.length > 1) {
+    await recordClickDropSyncAttempt(db, order.id, { manual: opts?.manual });
     return {
       status: "skipped",
       reason: i18n.t("adminOrders.clickDrop.skippedMultiPackage"),
@@ -104,6 +72,7 @@ export async function syncOneClickDropOrder(
     shipments.length === 1 &&
     (await listRemainingOrderItems(db, order.id)).length > 0
   ) {
+    await recordClickDropSyncAttempt(db, order.id, { manual: opts?.manual });
     return {
       status: "skipped",
       reason: i18n.t("adminOrders.clickDrop.skippedPartiallyPacked"),
@@ -133,6 +102,9 @@ export async function syncOneClickDropOrder(
         }),
       };
     }
+    // Back off too: an outage that leaves the oldest rows in the queue must not
+    // keep them eligible every sweep while later pushes wait behind them.
+    await recordClickDropSyncAttempt(db, order.id, { manual: opts?.manual });
     return {
       status: "error",
       error: remote.error,
@@ -141,6 +113,7 @@ export async function syncOneClickDropOrder(
   }
 
   if (!clickDropLooksDespatched(remote.value)) {
+    await recordClickDropSyncAttempt(db, order.id, { manual: opts?.manual });
     return { status: "pending", remote: remote.value };
   }
 
@@ -152,6 +125,7 @@ export async function syncOneClickDropOrder(
     if (again?.fulfillment_status === "fulfilled") {
       return { status: "already_fulfilled" };
     }
+    await recordClickDropSyncAttempt(db, order.id, { manual: opts?.manual });
     return {
       status: "error",
       error: i18n.t("adminOrders.clickDrop.fulfillRace"),
