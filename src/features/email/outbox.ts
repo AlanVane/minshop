@@ -21,7 +21,7 @@ import { getShipmentByPublicId, listShipments } from '../shipments/db.ts';
 import { getEmailProvider } from './index';
 import { orderConfirmationEmail, orderNotificationEmail, orderShippedEmail } from './orderConfirmation';
 import { guestLinkReissueEmail } from './guestLinkReissue';
-import { guestOrderUrl, getGuestAccess, sweepAbandonedGuestAccess } from '../orders/guestAccess.ts';
+import { guestOrderUrl, getGuestAccess } from '../orders/guestAccess.ts';
 import { shouldSendCustomerOrderEmail } from './orderPolicy';
 
 /**
@@ -33,7 +33,7 @@ import { shouldSendCustomerOrderEmail } from './orderPolicy';
  * send succeeds, so a crash in between can duplicate (Resend's idempotency key
  * absorbs that for 24h; the Cloudflare binding has no equivalent). The claim
  * is a conditional UPDATE, so the concurrent deliverers — settlement itself,
- * a webhook redelivery, the piggyback sweep — cannot double-send a live row.
+ * a webhook redelivery, the scheduled sweep — cannot double-send a live row.
  *
  * The state-machine SQL itself lives in outboxStore.ts, dependency-free so the
  * reservations integration script exercises it against a real D1.
@@ -41,8 +41,9 @@ import { shouldSendCustomerOrderEmail } from './orderPolicy';
 
 /** Rows younger than this are left to their own settlement's deliverer. */
 const SWEEP_MIN_AGE_SECONDS = 120;
-/** Stale rows recovered per sweep. Small on purpose: the sweep piggybacks on
- *  live settlements, and one slow backlog must not snowball into them. */
+/** Stale rows recovered per sweep. Small on purpose: the sweep runs on every
+ *  settlement and scheduled pass, and one slow backlog must not snowball into
+ *  them. */
 const SWEEP_BATCH = 3;
 
 /**
@@ -266,18 +267,14 @@ export async function deliverOrderNotifications(
 /**
  * Recover a few stale rows: expired-lease claims from dead deliverers, and
  * pending rows old enough that their own settlement clearly isn't coming back
- * for them. Piggybacks on live settlements (no cron in the Astro worker yet),
- * so it is deliberately tiny — a backlog drains a little on every sale.
+ * for them. Runs on live settlements and on the scheduled pass (src/worker.ts),
+ * so it is deliberately tiny — a backlog drains a little on every run.
+ *
+ * Guest-access GC is NOT piggybacked here: the scheduled pass owns it (and
+ * runs it unconditionally), so nesting it would repeat the same bounded work
+ * twice per cron tick.
  */
 export async function sweepStaleNotifications(db: D1Database, origin: string): Promise<void> {
-  // Piggyback the guest-credential reconciliation here too: same cadence and
-  // the same bounded-work philosophy. Reached both from live settlements and
-  // from the scheduled handler (src/worker.ts).
-  try {
-    await sweepAbandonedGuestAccess(db);
-  } catch (err) {
-    console.error('Guest-access sweep failed:', err);
-  }
   const { results } = await db
     .prepare(
       `SELECT DISTINCT order_id FROM order_notifications

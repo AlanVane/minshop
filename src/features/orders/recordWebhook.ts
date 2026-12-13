@@ -155,7 +155,7 @@ export async function recordPaidWebhookOrder(
   // this call reports outcomes into the outbox instead of throwing. The sweep
   // rides along to drain any OTHER order's stranded rows a little per sale.
   // Without an origin nothing is sent or swept: the sweep would consume other
-  // orders' rows with the same empty origin and starve the guest-access GC.
+  // orders' rows with the same empty origin.
   const deliver = async () => {
     if (origin === null) return;
     await deliverOrderNotifications(env.DB, orderId, origin, settings);

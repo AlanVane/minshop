@@ -73,7 +73,7 @@ async function runScheduledSweeps(): Promise<void> {
 
   // Guest credentials next. Unconditionally, unlike the notification sweep
   // below: its deadlines are ours, not a provider's, so it needs no store URL.
-  // (The outbox piggybacks the same sweep on live settlements.)
+  // This pass is the only driver; settlements do not duplicate it.
   try {
     await withTimeout(sweepAbandonedGuestAccess(db), 15_000, 'guest access');
   } catch (err) {
