@@ -1,5 +1,5 @@
 import type { RateLimit } from '@cloudflare/workers-types';
-import { enI18n, type I18n } from '../../i18n/core.ts';
+import { enI18n, escapeHtml, type I18n } from '../../i18n/core.ts';
 
 export type RateLimitBucket = 'auth' | 'checkout' | 'search';
 
@@ -8,7 +8,7 @@ export function rateLimitBucket(
   method: string,
   pathname: string,
   hasSearchQuery = false,
-  hasCheckoutMethod = false,
+  checkoutMethod = '',
 ): RateLimitBucket | null {
   if (
     method === 'GET' &&
@@ -18,9 +18,11 @@ export function rateLimitBucket(
     return 'search';
   }
   // The demo rail submits itself on a GET, minting a stock hold; that is as
-  // expensive as a checkout POST. A bare GET /checkout (the cart checkout form)
-  // stays unlimited — it claims nothing.
-  if (method === 'GET' && pathname === '/checkout' && hasCheckoutMethod) return 'checkout';
+  // expensive as a checkout POST. A GET /checkout for any other rail only
+  // renders the address form and claims nothing. The key below is shared by
+  // this GET and POST /checkout, so the demo GET spends the POST budget.
+  if (method === 'GET' && pathname === '/checkout' && checkoutMethod.trim() === 'demo')
+    return 'checkout';
   if (method !== 'POST') return null;
   if (
     pathname === '/admin/login' ||
@@ -61,18 +63,37 @@ export async function checkRateLimit(
   return result.success;
 }
 
-/** A person reads this (a login or checkout form post), so it takes the request's
- *  translator; the JSON shape stays the same. */
+/** A browser navigation or form post needs a page, not a bare line of text. */
+function rateLimitedPage(message: string, locale: I18n['locale']): string {
+  const text = escapeHtml(message);
+  return `<!doctype html>
+<html lang="${locale}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>${text}</title>
+</head>
+<body>
+<main>
+<p>${text}</p>
+</main>
+</body>
+</html>`;
+}
+
+/** APIs keep the JSON shape; browser navigations and form posts get a small
+ *  localized page, so a rate-limited GET is not a bare line of text. */
 export function rateLimitedResponse(pathname: string, i18n: I18n = enI18n): Response {
   const api = pathname.startsWith('/api/');
   const message = i18n.t('checkout.rateLimit.tooMany');
   return new Response(
-    api ? JSON.stringify({ error: message }) : message,
+    api ? JSON.stringify({ error: message }) : rateLimitedPage(message, i18n.locale),
     {
       status: 429,
       headers: {
         'cache-control': 'no-store',
-        'content-type': api ? 'application/json; charset=utf-8' : 'text/plain; charset=utf-8',
+        'content-type': api ? 'application/json; charset=utf-8' : 'text/html; charset=utf-8',
         'retry-after': '60',
         ...(pathname === '/api/checkout' || pathname === '/api/products'
           ? { 'access-control-allow-origin': '*' }

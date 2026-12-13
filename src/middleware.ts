@@ -150,7 +150,7 @@ async function gate(
     context.request.method,
     path,
     normalizeSearchQuery(context.url.searchParams.get("q") ?? "") !== "",
-    context.url.searchParams.has("method"),
+    context.url.searchParams.get("method") ?? "",
   );
   if (bucket) {
     const limiter =

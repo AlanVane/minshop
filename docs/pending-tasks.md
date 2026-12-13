@@ -6,7 +6,7 @@
 
 ## 2026-12-13 重审新增事项
 
-来源：`docs/review-2026-12-09.md` 的“2026-12-13 重审”。基线 `db4ed74`，先做只读复核（`npm run verify` 136 文件 / 1406 测试），随后修复全部 11 个 P2 和 14 个 P3（含补修的 R-A5）；6 个 P3 延后、1 个接受。修复后 `npm run verify` 通过（139 文件 / 1437 测试，日志 `/tmp/opencode/r-a5/verify.log`）。7 个旧 P1 仍关闭；没有新 P0/P1。
+来源：`docs/review-2026-12-09.md` 的“2026-12-13 重审”。基线 `db4ed74`，先做只读复核（`npm run verify` 136 文件 / 1406 测试），随后修复全部 11 个 P2 和 15 个 P3（含补修的 R-A5 和延后后修复的 R-B6）；5 个 P3 延后、1 个接受。修复后 `npm run verify` 通过（139 文件 / 1437 测试，日志 `/tmp/opencode/r-a5/verify.log`；R-B6 另见 1450 测试）。7 个旧 P1 仍关闭；没有新 P0/P1。
 
 P2（已修，2026-12-13；逐项修复与证据见评审报告的“P2 修复状态”）：
 
@@ -26,13 +26,14 @@ P3 处理（2026-12-13）：
 
 - 已修 13 项（本批）：R-A4、R-A6、R-A7、R-B3、R-B4、R-B5、R-C7、R-C8、R-C9、R-D3、R-D4、R-D6、R-D8。逐项见评审报告的“P3 处理状态”。
 - 补修 R-A5：`sync_refund` 幂等键加 per-render nonce，同额重同步在 correction 后不再被拒为 duplicate；`syncProviderRefund` 对已记录的 `provider_refund_id` 不再撞唯一索引。详见 `docs/issues/r-a5-refund-resync-idempotency.md`。
-- 延后 6 项：R-B6、R-B7、R-C5、R-C6、R-D5、R-D7。
+- 补修 R-B6：`rateLimitBucket` 只把 `GET /checkout?method=demo` 计入 checkout 预算，地址页 GET 不再消耗 POST 额度；非 `/api/*` 的 429 改为本地化 HTML 页面，API 仍是 JSON。`npm run verify` 通过（139 文件 / 1450 测试，日志 `/tmp/opencode/r-b6/verify-final.log`）。
+- 延后 5 项：R-B7、R-C5、R-C6、R-D5、R-D7。
 - 接受 1 项：R-C10（0036 明确 NULL 不发货；如出现真实无地址 legacy 订单再加修复入口）。
 - 全部修复后 `npm run verify` 通过（139 文件 / 1437 测试，日志 `/tmp/opencode/r-a5/verify.log`）。
 
 已补（2026-12-13）：
 
-- OpenNode underpaid 人工复核入口：`/admin/orders` 现在显示 status=`review` 的 charge，列出 charge id、金额、客户、创建时间和 reservation；支持“已在 OpenNode 退款并释放 reservation”和“接受差额，按实收金额记录订单”。API 在 `/api/admin/payments/review`，接受金额由 `parseUnderpaidReceivedCents` 校验，订单金额与商品小计的差额会继续显示在订单页。
+- OpenNode underpaid 人工复核入口：`/admin/orders` 现在显示 status=`review` 的 charge，列出 charge id、金额、客户、创建时间和 reservation；支持“已在 OpenNode 退款并释放 reservation”和“接受差额，按实收金额记录订单”。API 在 `/api/admin/payments/review`，接受金额由 `parseUnderpaidReceivedCents` 校验，订单金额与商品小计的差额会继续显示在订单页。详见 `docs/issues/r-a6-opennode-underpaid-review.md`。
 
 逐项位置、触发和证据见评审报告的“2026-12-13 重审”。
 
