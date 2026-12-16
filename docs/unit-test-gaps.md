@@ -148,3 +148,21 @@
 - [x] `src/features/pages/slug.ts`：`pageSlugify` 回退规则、`uniquePageSlug` 碰撞与自身豁免 —— 新增 `slug.test.ts`
 - [x] `src/features/navigation/admin.ts`：`targetChoices`（类型源、LIKE 过滤、60 字截断、remaining）、`menuReferencesFor`（按 90 id 分块、去重合并）—— 扩展 `admin.test.ts`
 - [x] 选项/标签类纯函数：`orders/filter.ts` 的 `orderStatusOptions`/`orderMethodOptions`、`products/filter.ts` 的 `productStatusOptions`/`productStockOptions`/`productFilterParams`、`products/stock.ts` 的 `withAvailableStock`、`products/sort.ts` 的 `storeSorts`、`pages/layouts.ts` 的 `pageLayoutOptions` —— 扩展对应测试文件
+
+## 覆盖率基线与补充（2026-12-17）
+
+已加入 `@vitest/coverage-v8` 与 `npm run test:coverage`（报告输出到已忽略的 `coverage/`）。首次基线：Statements 74.87%、Branches 70.71%、Functions 73.47%、Lines 76.87%。
+
+按覆盖率补测后可单元测的纯逻辑/可 mock 模块：
+
+- [x] `src/features/shipping/labels.ts`：`getLabelProvider` 适配器选择、TGE 环境解析与缺失 secret 回退 —— 新增 `labels.test.ts`
+- [x] `src/features/payments/lightning/index.ts`：`getLightningBackend` 的 phoenixd/LNbits 选择与配置错误 —— 新增 `lightning/index.test.ts`
+- [x] `src/features/storefront/catalog.ts`：`buildSortModel`、`buildPaginationModel`（窗口分页/默认参数省略）、`loadCatalogPage` 接线 —— 新增 `storefront/catalog.test.ts`
+- [x] `src/features/products/search.ts`：`countSearchProducts`/`searchProducts`（FTS 查询、排除 id、公开可见性、库存映射）、`suggestQuery`（编辑距离修正）—— 扩展 `search.test.ts`
+- [x] `src/features/media/usage.ts`：`emptyUsage`/`isUnused`、`mediaUsageForIds` 批量查询与 logo 标记、`mediaUsage` —— 新增 `usage.test.ts`
+- [x] `src/i18n/index.ts`：`storeLocale`、`adminLocale`、`isAdminPath`、`requestI18n` —— 新增 `i18n/index.test.ts`
+- [x] `src/features/secrets/store.ts`：`vaultReady`、`getSecret`/`setSecret` 加解密、缺失 KEK/篡改/轮换 KEK —— 新增 `store.test.ts`
+- [x] `src/features/orders/guestAccess.ts`：`claimOrderIdentity` 冲突重试、`reissueGuestAccess` 乐观锁与通知入队、`deleteGuestAccessIfUnsettled` —— 扩展 `guestAccess.test.ts`
+- [x] `src/features/payments/index.ts`：`getPaymentProvider` 各 rail 装配、默认 rail、缺 secret fail-closed —— 扩展 `index.test.ts`
+
+补测后：Statements 78.12%、Branches 73.49%、Functions 75.50%、Lines 79.87%。剩余低覆盖率主要是直接 SQL 的 DB 模块（`refunds/db.ts`、`orders/reservations.ts`、`shipping/labelStore.ts`、`products/variants.ts`、`shipments/read.ts` 等），继续由 `test:integration` 覆盖。

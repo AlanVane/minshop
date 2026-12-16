@@ -1,5 +1,11 @@
 import { describe, it, expect, vi } from "vitest";
-import { guestOrderUrl, resolveAccessToken } from "./guestAccess";
+import {
+  claimOrderIdentity,
+  deleteGuestAccessIfUnsettled,
+  guestOrderUrl,
+  reissueGuestAccess,
+  resolveAccessToken,
+} from "./guestAccess";
 
 describe("guestOrderUrl", () => {
   it("returns null when orderPublicId is null", async () => {
@@ -84,5 +90,201 @@ describe("resolveAccessToken", () => {
       order_public_id: "ord_abc123",
       access_token: token,
     });
+  });
+});
+
+describe("claimOrderIdentity", () => {
+  function claimDb(
+    failures: number,
+    error = () =>
+      new Error("UNIQUE constraint failed: order_guest_access.order_public_id"),
+  ) {
+    let calls = 0;
+    const rows: unknown[][] = [];
+    const db = {
+      prepare: vi.fn(() => ({
+        bind: (...args: unknown[]) => ({
+          async run() {
+            calls += 1;
+            if (calls <= failures) throw error();
+            rows.push(args);
+          },
+        }),
+      })),
+    } as any;
+    return { db, rows, calls: () => calls };
+  }
+
+  it("claims an ord_ public id and otk_ token in the registry", async () => {
+    const { db, rows, calls } = claimDb(0);
+    const identity = await claimOrderIdentity(db);
+    expect(identity.publicId).toMatch(/^ord_[0-9abcdefghjkmnpqrstvwxyz]{10}$/);
+    expect(identity.accessToken).toMatch(/^otk_[A-Za-z0-9_-]+$/);
+    expect(rows).toEqual([[identity.publicId, identity.accessToken]]);
+    expect(calls()).toBe(1);
+  });
+
+  it("regenerates both ids on a unique conflict", async () => {
+    const { db, rows, calls } = claimDb(1);
+    const identity = await claimOrderIdentity(db);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toEqual([identity.publicId, identity.accessToken]);
+    expect(calls()).toBe(2);
+  });
+
+  it("rethrows non-collision errors immediately", async () => {
+    const { db, calls } = claimDb(5, () => new Error("D1 unavailable"));
+    await expect(claimOrderIdentity(db)).rejects.toThrow("D1 unavailable");
+    expect(calls()).toBe(1);
+  });
+
+  it("throws after exhausting collision retries", async () => {
+    const { db, calls } = claimDb(99);
+    await expect(claimOrderIdentity(db)).rejects.toThrow(/retry exhausted/);
+    expect(calls()).toBe(3);
+  });
+});
+
+describe("reissueGuestAccess", () => {
+  function reissueDb(config: {
+    lookups: Array<{ generation: number; order_id: number } | null>;
+    batches: Array<Array<{ meta: { changes: number } }> | Error>;
+  }) {
+    const lookups = [...config.lookups];
+    const batches = [...config.batches];
+    const batchCalls: unknown[][][] = [];
+    const db = {
+      prepare: vi.fn((sql: string) => {
+        let binds: unknown[] = [];
+        const stmt = {
+          sql,
+          binds,
+          bind(...args: unknown[]) {
+            binds = args;
+            stmt.binds = args;
+            return stmt;
+          },
+          async first() {
+            return lookups.shift() ?? null;
+          },
+        };
+        return stmt;
+      }),
+      batch: vi.fn(
+        async (statements: Array<{ sql: string; binds: unknown[] }>) => {
+          batchCalls.push(statements.map((s) => s.binds));
+          const next = batches.shift();
+          if (next instanceof Error) throw next;
+          return next ?? [];
+        },
+      ),
+    } as any;
+    return { db, batchCalls };
+  }
+
+  it("returns null when the order is unknown or unsettled", async () => {
+    const { db, batchCalls } = reissueDb({ lookups: [null], batches: [] });
+    await expect(reissueGuestAccess(db, "ord_missing")).resolves.toBeNull();
+    expect(batchCalls).toEqual([]);
+  });
+
+  it("rotates the token, bumps generation, and queues the reissue notification in one batch", async () => {
+    const { db, batchCalls } = reissueDb({
+      lookups: [{ generation: 1, order_id: 7 }],
+      batches: [[{ meta: { changes: 1 } }, { meta: { changes: 1 } }]],
+    });
+
+    expect(await reissueGuestAccess(db, "ord_abc")).toEqual({ generation: 2 });
+    expect(batchCalls).toHaveLength(1);
+    const [updateBinds, insertBinds] = batchCalls[0]!;
+    expect(updateBinds).toHaveLength(4);
+    expect(updateBinds![1]).toBe(2); // new generation
+    expect(updateBinds![2]).toBe("ord_abc");
+    expect(updateBinds![3]).toBe(1); // optimistic guard on old generation
+    expect(String(updateBinds![0])).toMatch(/^otk_/);
+    expect(insertBinds).toEqual([7, "guest-link-reissue:2", "ord_abc", 2]);
+  });
+
+  it("retries a lost optimistic race by re-reading the row", async () => {
+    const { db, batchCalls } = reissueDb({
+      lookups: [
+        { generation: 1, order_id: 7 },
+        { generation: 2, order_id: 7 },
+      ],
+      batches: [
+        [{ meta: { changes: 0 } }, { meta: { changes: 1 } }],
+        [{ meta: { changes: 1 } }, { meta: { changes: 1 } }],
+      ],
+    });
+
+    expect(await reissueGuestAccess(db, "ord_abc")).toEqual({ generation: 3 });
+    expect(batchCalls).toHaveLength(2);
+    expect(batchCalls[1]![0]![3]).toBe(2); // second attempt guards generation 2
+  });
+
+  it("throws after three lost races or non-conflict errors propagate", async () => {
+    const exhausted = reissueDb({
+      lookups: [
+        { generation: 1, order_id: 7 },
+        { generation: 1, order_id: 7 },
+        { generation: 1, order_id: 7 },
+      ],
+      batches: [
+        [{ meta: { changes: 0 } }, { meta: { changes: 1 } }],
+        [{ meta: { changes: 0 } }, { meta: { changes: 1 } }],
+        [{ meta: { changes: 0 } }, { meta: { changes: 1 } }],
+      ],
+    });
+    await expect(reissueGuestAccess(exhausted.db, "ord_abc")).rejects.toThrow(
+      /retry exhausted/,
+    );
+
+    const failing = reissueDb({
+      lookups: [{ generation: 1, order_id: 7 }],
+      batches: [new Error("D1_ERROR")],
+    });
+    await expect(reissueGuestAccess(failing.db, "ord_abc")).rejects.toThrow(
+      "D1_ERROR",
+    );
+  });
+});
+
+describe("deleteGuestAccessIfUnsettled", () => {
+  function deleteDb(changes: number) {
+    const queries: Array<{ sql: string; binds: unknown[] }> = [];
+    const db = {
+      prepare: vi.fn((sql: string) => {
+        const q = { sql, binds: [] as unknown[] };
+        queries.push(q);
+        return {
+          bind: vi.fn((...args: unknown[]) => {
+            q.binds = args;
+            return {
+              async run() {
+                return { meta: { changes } };
+              },
+            };
+          }),
+        };
+      }),
+    } as any;
+    return { db, queries };
+  }
+
+  it("reports true only when the guarded delete removed the row", async () => {
+    const removed = deleteDb(1);
+    await expect(
+      deleteGuestAccessIfUnsettled(removed.db, "ord_abc"),
+    ).resolves.toBe(true);
+    const q = removed.queries[0]!;
+    expect(q.binds).toEqual(["ord_abc"]);
+    expect(q.sql).toContain(
+      "NOT EXISTS (SELECT 1 FROM orders WHERE public_id = ?1)",
+    );
+
+    const kept = deleteDb(0);
+    await expect(
+      deleteGuestAccessIfUnsettled(kept.db, "ord_abc"),
+    ).resolves.toBe(false);
   });
 });
