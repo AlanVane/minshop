@@ -1,7 +1,9 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
+import { env } from "cloudflare:workers";
 import {
   defaultMethod,
   enabledMethods,
+  getPaymentProvider,
   hasRealMethod,
   isMethodAvailable,
   isPaymentMethod,
@@ -15,13 +17,91 @@ import type { StoreSettings } from "../settings/db";
 const secrets = vi.hoisted(() => ({
   ready: false,
   configured: [] as string[],
+  values: {} as Record<string, string | null>,
 }));
 vi.mock("../secrets/store", () => ({
   vaultReady: () => secrets.ready,
-  getSecret: () => null,
+  getSecret: async (_db: unknown, name: string) => secrets.values[name] ?? null,
 }));
 const config = vi.hoisted(() => ({ currency: "GBP", tax: { enabled: false } }));
 vi.mock("../../config", () => ({ getConfig: () => config }));
+
+const settingsState = vi.hoisted(() => ({
+  settings: null as StoreSettings | null,
+  getStoreSettings: vi.fn(async () => settingsState.settings),
+}));
+vi.mock("../settings/db", () => ({
+  getStoreSettings: settingsState.getStoreSettings,
+}));
+
+const factories = vi.hoisted(() => ({
+  createStripeProvider: vi.fn((...args: unknown[]) => ({
+    provider: "stripe",
+    args,
+  })),
+  createLightningProvider: vi.fn((...args: unknown[]) => ({
+    provider: "lightning",
+    args,
+  })),
+  getLightningBackend: vi.fn(async () => ({ name: "phoenixd" })),
+  createOpenNodeProvider: vi.fn((...args: unknown[]) => ({
+    provider: "opennode",
+    args,
+  })),
+  createPayPalProvider: vi.fn((...args: unknown[]) => ({
+    provider: "paypal",
+    args,
+  })),
+  createSumUpProvider: vi.fn((...args: unknown[]) => ({
+    provider: "sumup",
+    args,
+  })),
+  createChipProvider: vi.fn((...args: unknown[]) => ({
+    provider: "chip",
+    args,
+  })),
+  createPaystackProvider: vi.fn((...args: unknown[]) => ({
+    provider: "paystack",
+    args,
+  })),
+  createDemoProvider: vi.fn((...args: unknown[]) => ({
+    provider: "demo",
+    args,
+  })),
+}));
+vi.mock("./stripe", () => ({
+  createStripeProvider: factories.createStripeProvider,
+}));
+vi.mock("./lightning-provider", () => ({
+  createLightningProvider: factories.createLightningProvider,
+}));
+vi.mock("./lightning", () => ({
+  getLightningBackend: factories.getLightningBackend,
+}));
+vi.mock("./opennode", () => ({
+  createOpenNodeProvider: factories.createOpenNodeProvider,
+}));
+vi.mock("./paypal", () => ({
+  createPayPalProvider: factories.createPayPalProvider,
+}));
+vi.mock("./sumup", () => ({
+  createSumUpProvider: factories.createSumUpProvider,
+}));
+vi.mock("./chip", () => ({
+  createChipProvider: factories.createChipProvider,
+}));
+vi.mock("./demo", () => ({
+  createDemoProvider: factories.createDemoProvider,
+}));
+vi.mock("./paystack", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./paystack")>();
+  return {
+    ...actual,
+    createPaystackProvider: factories.createPaystackProvider,
+  };
+});
+
+const testEnv = env as unknown as { DB: unknown };
 
 function baseSettings(overrides: Partial<StoreSettings> = {}): StoreSettings {
   return {
@@ -39,10 +119,14 @@ function baseSettings(overrides: Partial<StoreSettings> = {}): StoreSettings {
 }
 
 beforeEach(() => {
+  vi.clearAllMocks();
   secrets.ready = false;
   secrets.configured = [];
+  secrets.values = {};
   config.currency = "GBP";
   config.tax = { enabled: false };
+  testEnv.DB = { db: true };
+  settingsState.settings = baseSettings();
 });
 
 describe("isPaymentMethod", () => {
@@ -262,5 +346,174 @@ describe("methodBlockedByTax", () => {
   it("never blocks when tax is off", () => {
     config.tax.enabled = false;
     expect(methodBlockedByTax("sumup", baseSettings())).toBe(false);
+  });
+});
+
+describe("getPaymentProvider", () => {
+  const db = () => testEnv.DB;
+
+  beforeEach(() => {
+    factories.createStripeProvider.mockClear();
+    factories.createLightningProvider.mockClear();
+    factories.getLightningBackend.mockClear();
+    factories.createOpenNodeProvider.mockClear();
+    factories.createPayPalProvider.mockClear();
+    factories.createSumUpProvider.mockClear();
+    factories.createChipProvider.mockClear();
+    factories.createPaystackProvider.mockClear();
+    factories.createDemoProvider.mockClear();
+  });
+
+  it("reads the default method from settings when omitted", async () => {
+    settingsState.settings = baseSettings({ paymentProvider: "lightning" });
+    const result = await getPaymentProvider();
+    expect(result).toMatchObject({ provider: "lightning" });
+    expect(settingsState.getStoreSettings).toHaveBeenCalledWith(db());
+    expect(factories.getLightningBackend).toHaveBeenCalled();
+    expect(factories.createLightningProvider).toHaveBeenCalledWith(db(), {
+      name: "phoenixd",
+    });
+  });
+
+  it("builds the demo provider without any secrets", async () => {
+    expect(await getPaymentProvider("demo")).toEqual({
+      provider: "demo",
+      args: [db()],
+    });
+  });
+
+  it("wires each real rail with its stored secrets and settings overrides", async () => {
+    secrets.values = {
+      opennode_api_key: "od_key",
+      paypal_client_id: "pp_id",
+      paypal_client_secret: "pp_secret",
+      paypal_webhook_id: "pp_wh",
+      sumup_api_key: "su_key",
+      chip_api_key: "chip_key",
+      chip_webhook_public_key: "chip_pub",
+      paystack_secret_key: "ps_secret",
+      paystack_webhook_secret: "ps_wh",
+      stripe_secret_key: "sk_live_x",
+      stripe_webhook_secret: "whsec_x",
+    };
+    settingsState.settings = baseSettings({
+      paymentProvider: "stripe",
+      opennodeApiUrl: "https://od.test",
+      paypalApiUrl: "https://pp.test",
+      sumupMerchantCode: "M1",
+      chipBrandId: "brand",
+      chipApiUrl: "https://chip.test",
+    });
+
+    expect(await getPaymentProvider("opennode")).toEqual({
+      provider: "opennode",
+      args: [db(), "od_key", "https://od.test"],
+    });
+    expect(await getPaymentProvider("paypal")).toEqual({
+      provider: "paypal",
+      args: [
+        db(),
+        {
+          clientId: "pp_id",
+          clientSecret: "pp_secret",
+          webhookId: "pp_wh",
+          apiBase: "https://pp.test",
+        },
+      ],
+    });
+    expect(await getPaymentProvider("sumup")).toEqual({
+      provider: "sumup",
+      args: [db(), { apiKey: "su_key", merchantCode: "M1" }],
+    });
+    expect(await getPaymentProvider("chip")).toEqual({
+      provider: "chip",
+      args: [
+        db(),
+        {
+          apiKey: "chip_key",
+          brandId: "brand",
+          webhookPublicKey: "chip_pub",
+          apiBase: "https://chip.test",
+        },
+      ],
+    });
+    expect(await getPaymentProvider("paystack")).toEqual({
+      provider: "paystack",
+      args: [db(), { secretKey: "ps_secret", webhookSecret: "ps_wh" }],
+    });
+    expect(await getPaymentProvider("stripe")).toEqual({
+      provider: "stripe",
+      args: [db(), "sk_live_x", "whsec_x"],
+    });
+  });
+
+  it("omits optional API base / webhook secret overrides when unset", async () => {
+    secrets.values = {
+      opennode_api_key: "od_key",
+      paystack_secret_key: "ps_secret",
+      stripe_secret_key: "sk",
+      stripe_webhook_secret: "wh",
+    };
+    settingsState.settings = baseSettings();
+
+    expect(await getPaymentProvider("opennode")).toEqual({
+      provider: "opennode",
+      args: [db(), "od_key", undefined],
+    });
+    expect(await getPaymentProvider("paystack")).toEqual({
+      provider: "paystack",
+      args: [db(), { secretKey: "ps_secret", webhookSecret: undefined }],
+    });
+    expect(await getPaymentProvider("stripe")).toMatchObject({
+      provider: "stripe",
+    });
+    expect(factories.createStripeProvider).toHaveBeenCalledWith(
+      db(),
+      "sk",
+      "wh",
+    );
+  });
+
+  it("fails closed with a clear error when a rail is not fully configured", async () => {
+    settingsState.settings = baseSettings();
+    await expect(getPaymentProvider("opennode")).rejects.toThrow(
+      "OpenNode is not configured.",
+    );
+    await expect(getPaymentProvider("paypal")).rejects.toThrow(
+      "PayPal is not fully configured.",
+    );
+    await expect(getPaymentProvider("sumup")).rejects.toThrow(
+      "SumUp is not fully configured.",
+    );
+    await expect(getPaymentProvider("chip")).rejects.toThrow(
+      "CHIP is not fully configured.",
+    );
+    await expect(getPaymentProvider("paystack")).rejects.toThrow(
+      "Paystack is not configured.",
+    );
+    await expect(getPaymentProvider("stripe")).rejects.toThrow(
+      "Stripe is not fully configured.",
+    );
+  });
+
+  it("requires merchant code, brand id, and both PayPal keys where applicable", async () => {
+    settingsState.settings = baseSettings();
+    secrets.values = { sumup_api_key: "su_key" };
+    await expect(getPaymentProvider("sumup")).rejects.toThrow(/SumUp/);
+
+    secrets.values = {
+      paypal_client_id: "id",
+      paypal_client_secret: "secret",
+    };
+    await expect(getPaymentProvider("paypal")).rejects.toThrow(/PayPal/);
+
+    secrets.values = {
+      chip_api_key: "k",
+      chip_webhook_public_key: "p",
+    };
+    await expect(getPaymentProvider("chip")).rejects.toThrow(/CHIP/);
+
+    secrets.values = { stripe_secret_key: "sk" };
+    await expect(getPaymentProvider("stripe")).rejects.toThrow(/Stripe/);
   });
 });

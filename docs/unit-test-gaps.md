@@ -129,9 +129,53 @@
 
 其余未直接单测的模块经核对不属于单元测试缺口：
 
-- `features/shipments/projection.ts`、`shipments/read.ts`、`shipping/sellability.ts`、`categories/slug.ts`、`media/db.ts`、`customers/db.ts`：SQL/DB 查询，已由 `test/integration/shipping.mjs`、`category-slug-redirects.mjs`、`media.mjs` 等集成脚本覆盖。
+- `features/shipments/projection.ts`、`shipments/read.ts`、`shipping/sellability.ts`、`media/db.ts`、`customers/db.ts`：SQL/DB 查询，已由 `test/integration/shipping.mjs`、`category-slug-redirects.mjs`、`media.mjs` 等集成脚本覆盖。
 - `features/email/provider.ts`、`search/provider.ts`、`shipments/types.ts`：仅类型定义。
 - `features/storage/index.ts`、`store.config*.ts`、`worker.ts`、`pages/**`、`middleware.ts`：工厂/路由/入口，按项目约定走集成测试与构建契约（部分页面另有 `sitemap.xml.test.ts` 等契约测试）。
 - `i18n/messages/**/*.ts`：由 `src/i18n/core.test.ts` 的占位符一致性与翻译完整性测试覆盖。
 
 纯 DB/SQL 查询与 Astro 页面路由（`features/*/db.ts`、`pages/api/*` 等）按当前项目约定主要属于集成测试范围，仅在包含明确纯函数或安全状态机时列入本清单。
+
+## 第二批补充（2026-12-17）
+
+按导出函数是否在测试中被直接断言重新审计，补齐已有测试文件的剩余函数和带 DB 分支的纯逻辑：
+
+- [x] `src/features/auth/memberAccess.ts`：`memberAccessEnabled`、`hideMembersOnlyProducts`、`memberLoginRedirect`（含协议相对/绝对 URL 拒绝）、`productRequiresMemberAccess`、`categoryRequiresMemberAccess` 及别名校验 —— 扩展 `memberAccess.test.ts`
+- [x] `src/features/settings/home.ts`：`resolveHomePath`、`homeTargetIsValid`（默认值、草稿/下架回退、隐藏目标校验）—— 扩展 `home.test.ts`
+- [x] `src/features/settings/db.ts`：`parseStoreSettings` 全量映射（默认值、布尔三态、枚举白名单、encrypted secret 收集、时区与重量单位、shipping 文档解析）、`setFeatureEnabled`、`setPaymentMethodDisabled` —— 扩展 `db.test.ts`
+- [x] `src/features/categories/slug.ts`：`redirectedCategorySlug`、`uniqueCategorySlug`（碰撞、`excludeId` 自身豁免、旧 slug 保留、redirect 表缺失）—— 新增 `slug.test.ts`
+- [x] `src/features/products/slug.ts`：`redirectedProductSlug`、`uniqueSlug`（同上）—— 扩展 `slug.test.ts`
+- [x] `src/features/pages/slug.ts`：`pageSlugify` 回退规则、`uniquePageSlug` 碰撞与自身豁免 —— 新增 `slug.test.ts`
+- [x] `src/features/navigation/admin.ts`：`targetChoices`（类型源、LIKE 过滤、60 字截断、remaining）、`menuReferencesFor`（按 90 id 分块、去重合并）—— 扩展 `admin.test.ts`
+- [x] 选项/标签类纯函数：`orders/filter.ts` 的 `orderStatusOptions`/`orderMethodOptions`、`products/filter.ts` 的 `productStatusOptions`/`productStockOptions`/`productFilterParams`、`products/stock.ts` 的 `withAvailableStock`、`products/sort.ts` 的 `storeSorts`、`pages/layouts.ts` 的 `pageLayoutOptions` —— 扩展对应测试文件
+
+## 覆盖率基线与补充（2026-12-17）
+
+已加入 `@vitest/coverage-v8` 与 `npm run test:coverage`（报告输出到已忽略的 `coverage/`）。首次基线：Statements 74.87%、Branches 70.71%、Functions 73.47%、Lines 76.87%。
+
+按覆盖率补测后可单元测的纯逻辑/可 mock 模块：
+
+- [x] `src/features/shipping/labels.ts`：`getLabelProvider` 适配器选择、TGE 环境解析与缺失 secret 回退 —— 新增 `labels.test.ts`
+- [x] `src/features/payments/lightning/index.ts`：`getLightningBackend` 的 phoenixd/LNbits 选择与配置错误 —— 新增 `lightning/index.test.ts`
+- [x] `src/features/storefront/catalog.ts`：`buildSortModel`、`buildPaginationModel`（窗口分页/默认参数省略）、`loadCatalogPage` 接线 —— 新增 `storefront/catalog.test.ts`
+- [x] `src/features/products/search.ts`：`countSearchProducts`/`searchProducts`（FTS 查询、排除 id、公开可见性、库存映射）、`suggestQuery`（编辑距离修正）—— 扩展 `search.test.ts`
+- [x] `src/features/media/usage.ts`：`emptyUsage`/`isUnused`、`mediaUsageForIds` 批量查询与 logo 标记、`mediaUsage` —— 新增 `usage.test.ts`
+- [x] `src/i18n/index.ts`：`storeLocale`、`adminLocale`、`isAdminPath`、`requestI18n` —— 新增 `i18n/index.test.ts`
+- [x] `src/features/secrets/store.ts`：`vaultReady`、`getSecret`/`setSecret` 加解密、缺失 KEK/篡改/轮换 KEK —— 新增 `store.test.ts`
+- [x] `src/features/orders/guestAccess.ts`：`claimOrderIdentity` 冲突重试、`reissueGuestAccess` 乐观锁与通知入队、`deleteGuestAccessIfUnsettled` —— 扩展 `guestAccess.test.ts`
+- [x] `src/features/payments/index.ts`：`getPaymentProvider` 各 rail 装配、默认 rail、缺 secret fail-closed —— 扩展 `index.test.ts`
+
+补测后：Statements 78.12%、Branches 73.49%、Functions 75.50%、Lines 79.87%。剩余低覆盖率主要是直接 SQL 的 DB 模块（`refunds/db.ts`、`orders/reservations.ts`、`shipping/labelStore.ts`、`products/variants.ts`、`shipments/read.ts` 等），继续由 `test:integration` 覆盖。
+
+## 剩余 SQL 模块 fake D1 单测（2026-12-17）
+
+新增 `test/helpers/fakeD1.ts`：基于 Node 26 内置 `node:sqlite` 的 `D1Database` 适配器，加载真实 `migrations/*.sql` 建内存库，保留 guarded UPDATE、RETURNING、UNIQUE 约束、`CASE`、`datetime('now')` 与 `batch` 事务语义。直接用 fake D1 对剩余 SQL/DB 模块逐条补测：
+
+- [x] `shipments/read.ts`、`shipments/projection.ts`、`shipments/db.ts`（读取/投影/履约分配/发货/取消/汇总）
+- [x] `shipping/sellability.ts`、`shipping/labelStore.ts`（缺重量统计、标签购买状态机及全部导出函数与 wrapper）、`shipping/clickDropSyncStore.ts`（轮询轮转、退避、dead 标记）
+- [x] `customers/db.ts`、`pages/db.ts`、`categories/db.ts`、`media/db.ts`、`media/upload.ts`、`media/usage` 已有、`navigation/db.ts`（含 add/reorder/move 守卫函数）
+- [x] `products/variants.ts`、`products/db.ts`（含图片/排序/乐观锁 CAS）
+- [x] `orders/db.ts`、`orders/reservations.ts`、`orders/guestAccess.ts` 的 `sweepAbandonedGuestAccess`、`refunds/db.ts`（全部退款/校正/撤销/复核/事件队列函数）
+- [x] `payments/lightning/pending.ts` 存储函数、`email/outboxStore.ts`、`email/outbox.ts` 的 `rememberStoreUrl`、`shipping/settings.ts` 的 guarded save 函数
+
+覆盖率提升：Statements 91.59%、Branches 82.80%、Functions 94.67%、Lines 93.15%（197 个测试文件 / 2147 个测试）。上述 SQL 模块的行覆盖率均为 100%，Functions 覆盖率 100%。剩余低于 75% 的只有非 SQL 辅助模块（`media/text.ts`、`storage/r2.ts`、`search/vector.ts`、`config.ts`、`shipping/clickDropSync.ts`、`payments/paypal.ts`、`payments/lightning/lnbits.ts`、`pages/sitemap.xml.ts`）。
