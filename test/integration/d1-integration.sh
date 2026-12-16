@@ -95,6 +95,7 @@ npx wrangler dev \
   --persist-to "$state_dir" \
   --var CANONICAL_ORIGIN:https://canonical.example \
   --var AUTH_SECRET:integration-auth-secret \
+  --var SECRETS_KEK:integration-secrets-kek \
   --ip 127.0.0.1 \
   --port "$test_port" >"$worker_log" 2>&1 &
 worker_pid="$!"
@@ -1045,6 +1046,107 @@ if [[ "$bare_status" != "404" ]]; then
   echo "D1 integration failed: bare order public id granted access (HTTP $bare_status)" >&2
   exit 1
 fi
+
+# ── Stripe webhook HTTP integration ──────────────────────────────────────────
+# Configure Stripe's two vault secrets under the worker's SECRETS_KEK, then
+# exercise signature verification, settlement, refund sync, and idempotency
+# through the real HTTP routes. The event objects are signed exactly as Stripe
+# signs them; no external API calls are required for paid checkout sessions or
+# charge.refunded events.
+node --experimental-strip-types --no-warnings --input-type=module -e '
+  import { writeFileSync } from "node:fs";
+  import { encryptSecret } from "./src/features/secrets/crypto.ts";
+  const kek = "integration-secrets-kek";
+  const quote = (v) => String.fromCharCode(39) + v.replaceAll(String.fromCharCode(39), String.fromCharCode(39, 39)) + String.fromCharCode(39);
+  const secretKey = await encryptSecret(kek, "sk_integration");
+  const webhookSecret = await encryptSecret(kek, "whsec_integration");
+  writeFileSync(
+    process.argv[1],
+    `INSERT OR REPLACE INTO settings (key, value) VALUES (${quote("enc:stripe_secret_key")}, ${quote(secretKey)}), (${quote("enc:stripe_webhook_secret")}, ${quote(webhookSecret)});\n`,
+  );
+' "$state_dir/stripe-secrets.sql"
+npx wrangler d1 execute DB --local --persist-to "$state_dir" --file "$state_dir/stripe-secrets.sql" >/dev/null
+
+stripe_post() {
+  local payload_file="$1"
+  local endpoint="$2"
+  local ts sig status
+  ts="$(date +%s)"
+  sig="$(node -e '
+    const crypto = require("node:crypto");
+    const fs = require("node:fs");
+    const [secret, timestamp, file] = process.argv.slice(1);
+    const payload = fs.readFileSync(file, "utf8");
+    process.stdout.write(crypto.createHmac("sha256", secret).update(`${timestamp}.${payload}`).digest("hex"));
+  ' "whsec_integration" "$ts" "$payload_file")"
+  status="$(curl --max-time 30 --silent --show-error \
+    --output "$state_dir/webhook-response.txt" --write-out '%{http_code}' \
+    -X POST -H 'content-type: application/json' \
+    -H "stripe-signature: t=$ts,v1=$sig" \
+    --data-binary "@$payload_file" \
+    "http://127.0.0.1:$test_port$endpoint")"
+  if [[ "$status" != "200" ]] || [[ "$(cat "$state_dir/webhook-response.txt")" != "ok" ]]; then
+    echo "D1 integration failed: signed Stripe webhook $endpoint returned HTTP $status ($(cat "$state_dir/webhook-response.txt"))" >&2
+    exit 1
+  fi
+}
+
+missing_sig_status="$(curl --max-time 30 --silent --output "$state_dir/webhook-missing.txt" --write-out '%{http_code}' \
+  -X POST -H 'content-type: application/json' --data '{}' \
+  "http://127.0.0.1:$test_port/api/webhook")"
+if [[ "$missing_sig_status" != "400" ]] || ! grep -qi 'stripe-signature' "$state_dir/webhook-missing.txt"; then
+  echo "D1 integration failed: unsigned default webhook returned HTTP $missing_sig_status" >&2
+  exit 1
+fi
+
+invalid_sig_status="$(curl --max-time 30 --silent --output "$state_dir/webhook-invalid.txt" --write-out '%{http_code}' \
+  -X POST -H 'content-type: application/json' -H 'stripe-signature: t=1,v1=deadbeef' \
+  --data '{}' "http://127.0.0.1:$test_port/api/webhook/stripe")"
+if [[ "$invalid_sig_status" != "400" ]] || ! grep -qi 'verification failed' "$state_dir/webhook-invalid.txt"; then
+  echo "D1 integration failed: invalid-signature webhook returned HTTP $invalid_sig_status" >&2
+  exit 1
+fi
+
+unknown_method_status="$(curl --max-time 30 --silent --output "$state_dir/webhook-unknown.txt" --write-out '%{http_code}' \
+  -X POST -H 'content-type: application/json' --data '{}' \
+  "http://127.0.0.1:$test_port/api/webhook/sumup")"
+if [[ "$unknown_method_status" != "404" ]] || ! grep -qF 'Unknown or unconfigured payment method' "$state_dir/webhook-unknown.txt"; then
+  echo "D1 integration failed: unconfigured provider webhook returned HTTP $unknown_method_status" >&2
+  exit 1
+fi
+bogus_method_status="$(curl --max-time 30 --silent --output /dev/null --write-out '%{http_code}' \
+  -X POST -H 'content-type: application/json' --data '{}' \
+  "http://127.0.0.1:$test_port/api/webhook/bogus")"
+if [[ "$bogus_method_status" != "404" ]]; then
+  echo "D1 integration failed: bogus provider webhook returned HTTP $bogus_method_status" >&2
+  exit 1
+fi
+
+cat >"$state_dir/stripe-paid-default.json" <<'JSON'
+{"id":"evt_d1_paid_default","object":"event","type":"checkout.session.completed","data":{"object":{"id":"cs_d1_default","object":"checkout.session","payment_status":"paid","status":"complete","amount_total":1500,"currency":"gbp","payment_intent":"pi_d1_default","customer_details":{"email":"default-webhook@example.com"},"metadata":{}}}}
+JSON
+stripe_post "$state_dir/stripe-paid-default.json" "/api/webhook"
+npx wrangler d1 execute DB --local --persist-to "$state_dir" --json \
+  --command "SELECT COUNT(*) AS n, MAX(status) AS status, MAX(email) AS email, MAX(amount_total_cents) AS amount FROM orders WHERE provider_session_id = 'cs_d1_default';" |
+  node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s)[0].results[0];if(r.n!==1||r.status!=="paid"||r.email!=="default-webhook@example.com"||r.amount!==1500){console.error("default webhook order mismatch",r);process.exit(1)}})'
+
+cat >"$state_dir/stripe-paid.json" <<'JSON'
+{"id":"evt_d1_paid","object":"event","type":"checkout.session.completed","data":{"object":{"id":"cs_d1_webhook","object":"checkout.session","payment_status":"paid","status":"complete","amount_total":1234,"currency":"gbp","payment_intent":"pi_d1_webhook","customer_details":{"email":"webhook@example.com"},"metadata":{}}}}
+JSON
+stripe_post "$state_dir/stripe-paid.json" "/api/webhook/stripe"
+stripe_post "$state_dir/stripe-paid.json" "/api/webhook/stripe"
+npx wrangler d1 execute DB --local --persist-to "$state_dir" --json \
+  --command "SELECT COUNT(*) AS n, MAX(status) AS status, MAX(email) AS email, MAX(provider_payment_id) AS pi FROM orders WHERE provider_session_id = 'cs_d1_webhook';" |
+  node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s)[0].results[0];if(r.n!==1||r.status!=="paid"||r.email!=="webhook@example.com"||r.pi!=="pi_d1_webhook"){console.error("idempotent paid webhook mismatch",r);process.exit(1)}})'
+
+cat >"$state_dir/stripe-refund.json" <<'JSON'
+{"id":"evt_d1_refund","object":"event","type":"charge.refunded","data":{"object":{"id":"ch_d1_webhook","object":"charge","payment_intent":"pi_d1_webhook","amount_refunded":500,"currency":"gbp"}}}
+JSON
+stripe_post "$state_dir/stripe-refund.json" "/api/webhook/stripe"
+stripe_post "$state_dir/stripe-refund.json" "/api/webhook/stripe"
+npx wrangler d1 execute DB --local --persist-to "$state_dir" --json \
+  --command "SELECT provider_refunded_cents AS refunded, refunded_cents AS total, (SELECT COUNT(*) FROM refunds WHERE provider_event_id = 'evt_d1_refund') AS events FROM orders WHERE provider_session_id = 'cs_d1_webhook';" |
+  node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s)[0].results[0];if(r.refunded!==500||r.total!==500||r.events!==1){console.error("refund webhook sync mismatch",r);process.exit(1)}})'
 
 # The cron handler only exists because wrangler `main` points at src/worker.ts
 # and the Astro adapter bundles it. If an adapter upgrade stops honouring that,
