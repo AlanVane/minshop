@@ -129,9 +129,22 @@
 
 其余未直接单测的模块经核对不属于单元测试缺口：
 
-- `features/shipments/projection.ts`、`shipments/read.ts`、`shipping/sellability.ts`、`categories/slug.ts`、`media/db.ts`、`customers/db.ts`：SQL/DB 查询，已由 `test/integration/shipping.mjs`、`category-slug-redirects.mjs`、`media.mjs` 等集成脚本覆盖。
+- `features/shipments/projection.ts`、`shipments/read.ts`、`shipping/sellability.ts`、`media/db.ts`、`customers/db.ts`：SQL/DB 查询，已由 `test/integration/shipping.mjs`、`category-slug-redirects.mjs`、`media.mjs` 等集成脚本覆盖。
 - `features/email/provider.ts`、`search/provider.ts`、`shipments/types.ts`：仅类型定义。
 - `features/storage/index.ts`、`store.config*.ts`、`worker.ts`、`pages/**`、`middleware.ts`：工厂/路由/入口，按项目约定走集成测试与构建契约（部分页面另有 `sitemap.xml.test.ts` 等契约测试）。
 - `i18n/messages/**/*.ts`：由 `src/i18n/core.test.ts` 的占位符一致性与翻译完整性测试覆盖。
 
 纯 DB/SQL 查询与 Astro 页面路由（`features/*/db.ts`、`pages/api/*` 等）按当前项目约定主要属于集成测试范围，仅在包含明确纯函数或安全状态机时列入本清单。
+
+## 第二批补充（2026-12-17）
+
+按导出函数是否在测试中被直接断言重新审计，补齐已有测试文件的剩余函数和带 DB 分支的纯逻辑：
+
+- [x] `src/features/auth/memberAccess.ts`：`memberAccessEnabled`、`hideMembersOnlyProducts`、`memberLoginRedirect`（含协议相对/绝对 URL 拒绝）、`productRequiresMemberAccess`、`categoryRequiresMemberAccess` 及别名校验 —— 扩展 `memberAccess.test.ts`
+- [x] `src/features/settings/home.ts`：`resolveHomePath`、`homeTargetIsValid`（默认值、草稿/下架回退、隐藏目标校验）—— 扩展 `home.test.ts`
+- [x] `src/features/settings/db.ts`：`parseStoreSettings` 全量映射（默认值、布尔三态、枚举白名单、encrypted secret 收集、时区与重量单位、shipping 文档解析）、`setFeatureEnabled`、`setPaymentMethodDisabled` —— 扩展 `db.test.ts`
+- [x] `src/features/categories/slug.ts`：`redirectedCategorySlug`、`uniqueCategorySlug`（碰撞、`excludeId` 自身豁免、旧 slug 保留、redirect 表缺失）—— 新增 `slug.test.ts`
+- [x] `src/features/products/slug.ts`：`redirectedProductSlug`、`uniqueSlug`（同上）—— 扩展 `slug.test.ts`
+- [x] `src/features/pages/slug.ts`：`pageSlugify` 回退规则、`uniquePageSlug` 碰撞与自身豁免 —— 新增 `slug.test.ts`
+- [x] `src/features/navigation/admin.ts`：`targetChoices`（类型源、LIKE 过滤、60 字截断、remaining）、`menuReferencesFor`（按 90 id 分块、去重合并）—— 扩展 `admin.test.ts`
+- [x] 选项/标签类纯函数：`orders/filter.ts` 的 `orderStatusOptions`/`orderMethodOptions`、`products/filter.ts` 的 `productStatusOptions`/`productStockOptions`/`productFilterParams`、`products/stock.ts` 的 `withAvailableStock`、`products/sort.ts` 的 `storeSorts`、`pages/layouts.ts` 的 `pageLayoutOptions` —— 扩展对应测试文件
