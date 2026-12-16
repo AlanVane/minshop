@@ -1,0 +1,137 @@
+# 单元测试缺口清单（2026-12-16）
+
+范围：仅单元测试（`src/**/*.test.ts`、`test/storefront/**` 的纯逻辑/契约单测不受影响）。不包含 D1/R2 集成测试、E2E、构建与部署验证。
+
+处理方式：后续按优先级逐项补测试。每项完成后勾选，并在此记录对应测试文件。
+
+状态（2026-12-17）：清单内 P0/P1/P2 全部完成。`npm test` 177 个文件 / 1823 个测试通过，`npm run verify` 全流程通过（exit 0）。
+
+## P0：核心逻辑与安全边界
+
+- [x] `src/features/payments/lightning/pending.ts` 缺 `pendingToPaidOrder` 单测（2026-12-16 完成：`src/features/payments/lightning/pending.test.ts`，7 个测试）
+  - 目标测试：`src/features/payments/lightning/pending.test.ts`
+  - 覆盖：正常快照解析；损坏快照写入 `snapshotIssue`、`raw` 截断到 `SNAPSHOT_ISSUE_RAW_MAX` 并输出日志；非法 `ship_address` JSON 降级为 null；`delivery_method` 的 pickup/shipping/legacy 映射；`reservation_id` 缺省；`settlePaymentHash` 回填。当前其他测试均 `vi.mock` 了该函数，真实实现没有单测。
+
+- [x] `src/features/orders/reservationItems.ts` 与 `src/features/digitalDelivery/rollout.ts`（2026-12-16 完成：`src/features/orders/reservationItems.test.ts` 4 个测试、`src/features/digitalDelivery/rollout.test.ts` 13 个测试）
+  - 目标测试：`src/features/orders/reservationItems.test.ts`、`src/features/digitalDelivery/rollout.test.ts`
+  - 覆盖：`reservationItems` 在 `entitlementWriterActive()` 为真且 `file_key` 存在时复制 `fileKey/fileName/fileMime/fileSizeBytes`；`file_key` 为空时省略文件字段；`requiresShipping` 的 0/1 转换；`variantId/name/priceCents/quantity` 原样保存。rollout 覆盖三个 helper 在 release 1 到 4 的阈值。
+
+- [x] `src/features/payments/index.ts` 支付方式选择逻辑（2026-12-16 完成：`src/features/payments/index.test.ts`，23 个测试）
+  - 目标测试：`src/features/payments/index.test.ts`
+  - 覆盖：`isPaymentMethod`、`defaultMethod`；`isMethodAvailable` 各 rail 的密钥/配置条件（vault 不可用、Stripe 双密钥、PayPal 三密钥、SumUp merchant code、CHIP 仅 MYR 且需公钥、Paystack 币种、Lightning 按 backend、demo 永远可用）；`hasRealMethod`；`paymentsInDemoMode`；`enabledMethods` 的默认项排序、禁用列表、tax 过滤、demo 开关、全部禁用返回空；`offeredMethods` 未配置 rail 保留、额外 rail 插入、全部禁用返回空；`methodBlockedByTax` 补 CHIP/Paystack 分支。当前只有 PayPal/SumUp 的 `methodBlockedByTax` 局部分支有测试。
+
+- [x] `src/features/payments/lightning-provider.ts`（2026-12-16 完成：`src/features/payments/lightning-provider.test.ts`，6 个测试）
+  - 目标测试：`src/features/payments/lightning-provider.test.ts`
+  - 覆盖：`mintLightningOrder` 的 subtotal+shipping 总额、sat 换算、invoice 参数、`/api/webhook/lightning`、过期时间、pending row 字段；`createCheckout` 使用 access token 生成 pay URL、返回 lightning 元数据；`verifyWebhook` 的未支付、未知 payment hash、已支付三种结果，并验证始终以 `backend.getIncoming` 为准。
+
+- [x] `src/features/payments/demo.ts` provider 测试（2026-12-16 完成：`src/features/payments/demo.test.ts`，5 个测试）
+  - 目标测试：`src/features/payments/demo.test.ts`
+  - 覆盖：金额只取 subtotal+`selectedShipping`，未选运费时不回退 `options[0]`；pending row 的 TTL、backend、email、地址和 reservation 字段；`/pay/<accessToken>` 与 legacy publicId URL；`verifyWebhook` 必须抛错。`DemoCheckout.test.ts` 只测了 Astro 组件，不等于 provider 测试。
+
+- [x] `src/features/email/orderConfirmation.ts`（2026-12-16 完成：`src/features/email/orderConfirmation.test.ts`，13 个测试）
+  - 目标测试：补充 `src/features/email/orderConfirmation.test.ts` 或现有邮件测试
+  - 覆盖：商品行金额计算；shipping/discount/tax/total 的条件展示；数字商品下载提示只在有 guest URL 时出现；guest URL 为 null 时省略按钮和链接；缩略图 URL；多语言/币种格式；`formatShipAddress` 遇到非法 JSON 的行为。另补 notification 的地址、折扣、税、总价；refunded 的 stripe/null 与 other 支付方式文案、guest link；shipped 的 tracking 链接、无 tracking、guest link footer。
+
+- [x] `src/features/email/layout.ts`、`loginLink.ts`、`guestLinkReissue.ts`（2026-12-16 完成：`layout.test.ts` 6 个、`loginLink.test.ts` 2 个、`guestLinkReissue.test.ts` 2 个）
+  - 目标测试：`src/features/email/layout.test.ts`、`loginLink.test.ts`、`guestLinkReissue.test.ts`
+  - 覆盖：`escapeHtml`、`emailButton`、`emailLabel`、`emailShell` 可选 subheading/footer、`emailItemsTable` 对名称/标签转义、strong 行样式；登录链接和 guest link 重发邮件的主题、正文、链接、订单号、HTML 与纯文本输出。`customer.test.ts` 将 `loginLinkEmail` mock 掉了，没有验证真实输出。
+
+- [x] `src/features/auth/admin.ts`（2026-12-16 完成：`src/features/auth/admin.test.ts`，13 个测试）
+  - 目标测试：`src/features/auth/admin.test.ts`
+  - 覆盖：`setAdminPassword` 空密码清除及清除 recovery hash；`hasAdminRecoveryCode`；`createAdminRecoveryCode` 并发 hash 不匹配返回 null、格式化为 6 位分组；`recoverAdminPassword` 超长/非法 code 拒绝、大小写与空格横线归一化、错误 code 拒绝、成功改密并删除 recovery；`changeAdminPassword` 当前 hash 不匹配拒绝；`adminCredential` 启用/禁用状态和 `tagSource`。使用 fake D1。
+
+- [x] `src/features/cart/cart.ts` 补齐 `writeCart`/`clearCart`/`resolveCart`（2026-12-16 完成：扩展 `src/features/cart/cart.test.ts`，17 个测试）
+  - 目标测试：补充 `src/features/cart/cart.test.ts`
+  - 覆盖：`writeCart` 写入 v2 envelope 和 `cart_n` 计数 cookie、httpOnly/sameSite/secure/maxAge；`clearCart` 删除两个 cookie；`resolveCart` 丢弃缺失/下架商品、跨商品 variant、非 active extras；价格使用 DB 价格加 variant/extras；库存为 variant stock 或 product stock；无效 key 与空购物车返回空。
+
+- [x] `src/features/auth/customer.ts` 补齐测试（2026-12-16 完成：扩展 `src/features/auth/customer.test.ts`，10 个测试）
+  - 目标测试：补充 `src/features/auth/customer.test.ts`
+  - 覆盖：`accountsEnabled`（设置覆盖、无 AUTH_SECRET、无 email provider）、`isValidEmail`、`clearCustomerSession`、无 secret 时 `requestLogin`/`verifyLoginToken` 的行为、无效/过期 token、错误用途 token、email 发送失败不抛出、`getCustomerEmail` 无 cookie/篡改 cookie。
+
+- [x] `src/features/auth/member.ts` 补齐 DB 校验函数（2026-12-16 完成：扩展 `src/features/auth/member.test.ts`，8 个测试）
+  - 目标测试：补充 `src/features/auth/member.test.ts`
+  - 覆盖：`authenticateMemberCode`（禁用/过期/多个 code 中匹配/写入 `last_used_at`/无匹配返回 null）、`memberCodeIsActive`、`memberSessionIsActive`（签名有效但 DB 已禁用或过期则拒绝）、`verifyMemberCode` 的非法编码格式和低于最小迭代次数。
+
+## P1：业务规则与用户可见行为
+
+- [x] `src/features/shipping/destination.ts`（2026-12-16 完成：`destination.test.ts`，9 个测试）
+  - 目标测试：`src/features/shipping/destination.test.ts`
+  - 覆盖：`stripeDestination` 在 shipping 禁用、无需配送、Stripe 被禁用/未配置、单国家 `hiddenOnly`、多国家 `showSelect`、catch-all 展开、GeoIP 不合法回退第一个国家、国家名称排序和 `label` 输出。
+
+- [x] `src/features/shipping/lines.ts`（2026-12-16 完成：`lines.test.ts`，9 个测试）
+  - 目标测试：`src/features/shipping/lines.test.ts`
+  - 覆盖：`toWeightLine` 的 variant/product 权重、`requires_shipping = 0`、显示名 fallback、qty；`shipmentWeightFor` 的混合行、variant 覆盖、未知重量记录、全数字订单。
+
+- [x] `src/features/shipping/labelStore.ts` 补齐 `isPurchaseStale`（2026-12-16 完成：`labelStore.test.ts`，4 个测试）
+  - 目标测试：`src/features/shipping/labelStore.test.ts`
+  - 覆盖：非 purchasing 永远 false；purchasing 未到期 false；正好等于 lease 秒数 true；非法 `updated_at` true。其余 SQL 状态机留给集成测试。
+
+- [x] `src/features/orders/statusLabels.ts` 与 `tracking.ts`（2026-12-16 完成：`statusLabels.test.ts` + `tracking.test.ts`，22 个测试）
+  - 目标测试：`src/features/orders/statusLabels.test.ts`、`src/features/orders/tracking.test.ts`
+  - 覆盖：paid/refunded/pending 标签；未知状态原样返回；`toString` 等原型键不被误判；`snapshotSourceLabel` 同理；`carrierName` 已知/other/未知/null 返回 `—`；`trackingUrl` 每个 carrier 的 URL 和号码编码、`other`/未知/null 返回 null。
+
+- [x] `src/features/navigation/admin.ts` 纯函数（2026-12-16 完成：`admin.test.ts`，12 个测试）
+  - 目标测试：`src/features/navigation/admin.test.ts`
+  - 覆盖：`unavailableReason` 的 available 返回 null、`targetExists=false` 优先于自定义 label、page draft、product inactive、category 缺失、未知类型；`targetTypeLabel`。`targetChoices`/`menuReferencesFor` 的 SQL 可另行用 fake 或留给集成测试。
+
+- [x] `src/features/pages/save.ts`（2026-12-16 完成：`save.test.ts`，11 个测试）
+  - 目标测试：`src/features/pages/save.test.ts`
+  - 覆盖：`saveWarning` 四个分支；`savePageBody` 未解析媒体仍然保存草稿、草稿发布被拒、已发布页面因缺失媒体保持发布、`unresolved` 列表、事务读回 `published`。可用 fake D1。
+
+- [x] `src/features/email/resend.ts`、`cloudflare.ts`、`index.ts`（2026-12-16 完成：对应 3 个测试文件，12 个测试）
+  - 目标测试：`src/features/email/resend.test.ts`、`cloudflare.test.ts`、`index.test.ts`
+  - 覆盖：Resend 请求 URL、Bearer header、`idempotency-key` 仅在提供时发送、from header 拼接、非 2xx 抛出含 status 和响应文本、2xx 不抛；Cloudflare 的 `binding.send` 参数和 from 对象；`getEmailProvider` 的 disabled、provider 选择、缺 secret 返回 null、缺 binding 返回 null、传入 settings 避免重读。
+
+- [x] `src/features/payments/checkout/settle.ts`（2026-12-16 完成：`settle.test.ts`，10 个测试）
+  - 目标测试：`src/features/payments/checkout/settle.test.ts`
+  - 覆盖：`settleDemoCheckout` 过期拒绝、email 校验、approve/insufficient/其他 decline 文案、是否调用 `recordPaidWebhookOrder`；`settleLightningOnLoad` 未支付 false、节点异常 false、已支付成功、已提前结算的 redelivery、缺 reservation 抛错、`waitUntil` 与同步投递分支。
+
+- [x] `src/features/payments/stripe.ts` 与 `sumup.ts` provider 主流程（2026-12-16 完成：扩展 `stripe.test.ts`、`sumup.test.ts`；分别 33 和 21 个测试）
+  - 目标测试：补充 `src/features/payments/stripe.test.ts`、`src/features/payments/sumup.test.ts`
+  - 覆盖：`createStripeProvider` 的 createCheckout/webhook/refund、checkout 参数与元数据、shipping/tax 开关、webhook 验签失败路径、pending 写入失败/过期路径；SumUp 的 `createSumUpProvider`、`settleSumUpCheckout`、checkout 参数、webhook 非 JSON/缺 id、settle 分支。`sumupSweep.test.ts` 目前 mock 了整个 `settleSumUpCheckout`。
+
+- [x] `src/features/refunds/`（2026-12-16 完成：`db.test.ts`、`providerRefund.test.ts`、`sync.test.ts`，19 个测试）
+  - 目标测试：`src/features/refunds/db.test.ts`、`providerRefund.test.ts`、`sync.test.ts`
+  - 覆盖：`refundableCents` 下限 0；`reversedRefundIds` 仅识别 `manual_reversal` 且 `reverses_refund_id` 非空；`syncProviderRefundWithReview` 同步失败时不打开 review；`applyRefundEvent` 的 currency mismatch、allowDecrease 修正、unmatched、no_change、processed、review 分支。可用 fake D1。
+
+## P2：低优先或容易遗漏的边界
+
+- [x] `src/features/shipping/labelProvider.ts`：补 `labelReference`（order only、shipment only、两者拼接、空白 trim、全空返回 null）；`defaultCarrierCodeFor` 的 royal mail、dpd、evri/hermes、tnt、大小写和 unknown；`parseParcelForm` 边界值和小数。（2026-12-16 完成：`src/features/shipping/labelProvider.test.ts`，15 个测试；`parseDimension` 的 `1e3` 是合法输入）
+
+- [x] `src/features/shipping/regions.ts`：补 `normalizeRegion` 的 NFKC、首尾空格、连续空白、大小写。（2026-12-16 完成：`src/features/shipping/regions.test.ts`，5 个测试）
+
+- [x] `src/features/shipping/countries.ts`：补 `isCountryCode`、`countryName`、`countryOptions` 的大小写、非字符串、无 ICU 名称回退、排序。（2026-12-16 完成：`src/features/shipping/countries.test.ts`，8 个测试；未知 code 经 Intl 渲染为 "Unknown Region" 而非回退到 code 本身，`?? cc` 分支实际不可达）
+
+- [x] `src/features/shipping/clickDrop.ts`：补 `isClickDropPushClaimActive` 的 lease 边界、无 claim/过期 claim；补 `clickDropOrdersListUrl`。（2026-12-16 完成：扩展 `src/features/shipping/clickDrop.test.ts`，+6 个测试）
+
+- [x] `src/features/media/text.ts`：补 `attachError` 的 `already_attached` 与 `not_in_library` 文案。（2026-12-16 完成：`src/features/media/text.test.ts`，2 个测试）
+
+- [x] `src/features/products/imageOptimize.ts`：用 stub env 补 optimize 关闭、D1 override 开启、无 IMAGES binding、transform 返回空 buffer、transform 抛错回退原文件。（2026-12-16 完成：`src/features/products/imageOptimize.test.ts`，6 个测试）
+
+- [x] `src/features/orders/guestAccess.ts`：补 `guestOrderUrl` 的 legacy public id、无 registry row、有 registry row 三个分支；`resolveAccessToken` 非法 token 形态。（2026-12-16 完成：`src/features/orders/guestAccess.test.ts`，7 个测试）
+
+- [x] `src/features/shipping/effective.ts`：mocked `getConfig`/settings 覆盖 `shippingFor` 的 build-time invalid 回退、runtime 有效文档覆盖、invalid 文档 fail-closed、日志去重。（2026-12-16 完成：`src/features/shipping/effective.test.ts`，5 个测试）
+
+- [x] `src/i18n/format.ts`：补 `createTranslator` 未知 key 返回 key 本身、`number()` 缓存与选项、`th` 转义。（2026-12-16 完成：`src/i18n/format.test.ts`，8 个测试）
+
+## 已核对，不计入缺口
+
+以下文件没有同名 `.test.ts`，但实际已被其他测试覆盖，不列入缺口：`media/text.ts`、`media/url.ts`、`pages/slug.ts`、`shipping/labelProvider.ts` 的部分解析函数、`shipping/countries.ts` 的常量（被 `stripeCountries.test.ts`、`iso3.test.ts` 引用）、`storefront/*`（由 `test/storefront/*` 覆盖）。
+
+## 补充审计（2026-12-17）
+
+按导入关系重新扫描全部 `src/**/*.ts`，补齐了清单外发现的纯逻辑缺口：
+
+- [x] `src/features/catalog/http.ts`（`catalogJson`/`catalogPreflight`）：`catalog/http.test.ts`，3 个测试
+- [x] `src/features/search/fts.ts`（直接查询、排除 id 重计数、拼写纠正回退、空查询）：`search/fts.test.ts`，7 个测试
+- [x] `src/features/storefront/controls/i18n.ts`（传入 translator 透传、英文降级、仅含 storefront/common 目录）：`storefront/controls/i18n.test.ts`，4 个测试
+- [x] `src/features/search/index.ts`（`getRelatedStored` 顺序/过滤、`getSearchProvider` 选择与降级、hybrid 合并/分页/错误降级、vector 辅助函数）：`search/index.test.ts`，18 个测试
+
+其余未直接单测的模块经核对不属于单元测试缺口：
+
+- `features/shipments/projection.ts`、`shipments/read.ts`、`shipping/sellability.ts`、`categories/slug.ts`、`media/db.ts`、`customers/db.ts`：SQL/DB 查询，已由 `test/integration/shipping.mjs`、`category-slug-redirects.mjs`、`media.mjs` 等集成脚本覆盖。
+- `features/email/provider.ts`、`search/provider.ts`、`shipments/types.ts`：仅类型定义。
+- `features/storage/index.ts`、`store.config*.ts`、`worker.ts`、`pages/**`、`middleware.ts`：工厂/路由/入口，按项目约定走集成测试与构建契约（部分页面另有 `sitemap.xml.test.ts` 等契约测试）。
+- `i18n/messages/**/*.ts`：由 `src/i18n/core.test.ts` 的占位符一致性与翻译完整性测试覆盖。
+
+纯 DB/SQL 查询与 Astro 页面路由（`features/*/db.ts`、`pages/api/*` 等）按当前项目约定主要属于集成测试范围，仅在包含明确纯函数或安全状态机时列入本清单。
