@@ -166,3 +166,16 @@
 - [x] `src/features/payments/index.ts`：`getPaymentProvider` 各 rail 装配、默认 rail、缺 secret fail-closed —— 扩展 `index.test.ts`
 
 补测后：Statements 78.12%、Branches 73.49%、Functions 75.50%、Lines 79.87%。剩余低覆盖率主要是直接 SQL 的 DB 模块（`refunds/db.ts`、`orders/reservations.ts`、`shipping/labelStore.ts`、`products/variants.ts`、`shipments/read.ts` 等），继续由 `test:integration` 覆盖。
+
+## 剩余 SQL 模块 fake D1 单测（2026-12-17）
+
+新增 `test/helpers/fakeD1.ts`：基于 Node 26 内置 `node:sqlite` 的 `D1Database` 适配器，加载真实 `migrations/*.sql` 建内存库，保留 guarded UPDATE、RETURNING、UNIQUE 约束、`CASE`、`datetime('now')` 与 `batch` 事务语义。直接用 fake D1 对剩余 SQL/DB 模块逐条补测：
+
+- [x] `shipments/read.ts`、`shipments/projection.ts`、`shipments/db.ts`（读取/投影/履约分配/发货/取消/汇总）
+- [x] `shipping/sellability.ts`、`shipping/labelStore.ts`（缺重量统计、标签购买状态机及全部导出函数与 wrapper）、`shipping/clickDropSyncStore.ts`（轮询轮转、退避、dead 标记）
+- [x] `customers/db.ts`、`pages/db.ts`、`categories/db.ts`、`media/db.ts`、`media/upload.ts`、`media/usage` 已有、`navigation/db.ts`（含 add/reorder/move 守卫函数）
+- [x] `products/variants.ts`、`products/db.ts`（含图片/排序/乐观锁 CAS）
+- [x] `orders/db.ts`、`orders/reservations.ts`、`orders/guestAccess.ts` 的 `sweepAbandonedGuestAccess`、`refunds/db.ts`（全部退款/校正/撤销/复核/事件队列函数）
+- [x] `payments/lightning/pending.ts` 存储函数、`email/outboxStore.ts`、`email/outbox.ts` 的 `rememberStoreUrl`、`shipping/settings.ts` 的 guarded save 函数
+
+覆盖率提升：Statements 91.59%、Branches 82.80%、Functions 94.67%、Lines 93.15%（197 个测试文件 / 2147 个测试）。上述 SQL 模块的行覆盖率均为 100%，Functions 覆盖率 100%。剩余低于 75% 的只有非 SQL 辅助模块（`media/text.ts`、`storage/r2.ts`、`search/vector.ts`、`config.ts`、`shipping/clickDropSync.ts`、`payments/paypal.ts`、`payments/lightning/lnbits.ts`、`pages/sitemap.xml.ts`）。

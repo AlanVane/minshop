@@ -1,159 +1,192 @@
-import { describe, it, expect } from 'vitest';
-import type { ShippingConfig } from './calculator';
-import { formatWeightValue } from './weight';
+import { describe, it, expect } from "vitest";
+import type { ShippingConfig } from "./calculator";
+import { formatWeightValue } from "./weight";
+import { createFakeD1 } from "../../../test/helpers/fakeD1";
 import {
   SHIPPING_SCHEMA_VERSION,
+  SHIPPING_CONFIG_KEY,
   documentToForm,
   effectiveShippingConfig,
+  errorsFor,
   fingerprintRawConfig,
   legacyZoneName,
+  localizedShippingIssue,
   migrationCandidate,
   parseRuntimeShippingConfig,
   parseShippingForm,
+  replaceInvalidShippingConfig,
+  saveRuntimeShippingConfig,
   serializeRuntimeShippingConfig,
   validateBuildTimeShipping,
   validateShippingDocument,
+  weightErrorMessage,
   type RuntimeShippingConfig,
-} from './settings';
+} from "./settings";
 
 const buildTime: ShippingConfig = {
   enabled: true,
   zones: [
     {
-      countries: ['US'],
+      countries: ["US"],
       rates: [
-        { label: 'Standard', amountCents: 500 },
-        { label: 'Express', amountCents: 1500 },
+        { label: "Standard", amountCents: 500 },
+        { label: "Express", amountCents: 1500 },
       ],
       freeOverCents: 5000,
     },
   ],
 };
 
-const doc = (over: Partial<RuntimeShippingConfig> = {}): RuntimeShippingConfig => ({
+const doc = (
+  over: Partial<RuntimeShippingConfig> = {},
+): RuntimeShippingConfig => ({
   schema: SHIPPING_SCHEMA_VERSION,
   revision: 1,
   enabled: true,
   packageWeightGrams: 0,
   zones: [
     {
-      name: 'United States',
-      countries: ['US'],
-      rates: [{ label: 'Standard', pricing: { type: 'flat', amountCents: 600 } }],
+      name: "United States",
+      countries: ["US"],
+      rates: [
+        { label: "Standard", pricing: { type: "flat", amountCents: 600 } },
+      ],
       freeOverCents: null,
     },
   ],
   ...over,
 });
 
-describe('parseRuntimeShippingConfig', () => {
-  it('reports an absent row', () => {
-    expect(parseRuntimeShippingConfig(null)).toEqual({ status: 'absent' });
-    expect(parseRuntimeShippingConfig('')).toEqual({ status: 'absent' });
+describe("parseRuntimeShippingConfig", () => {
+  it("reports an absent row", () => {
+    expect(parseRuntimeShippingConfig(null)).toEqual({ status: "absent" });
+    expect(parseRuntimeShippingConfig("")).toEqual({ status: "absent" });
   });
-  it('accepts a valid document', () => {
-    const parsed = parseRuntimeShippingConfig(serializeRuntimeShippingConfig(doc()));
-    expect(parsed.status).toBe('valid');
+  it("accepts a valid document", () => {
+    const parsed = parseRuntimeShippingConfig(
+      serializeRuntimeShippingConfig(doc()),
+    );
+    expect(parsed.status).toBe("valid");
   });
-  it('keeps the raw value for repair when the JSON is broken', () => {
-    const parsed = parseRuntimeShippingConfig('{ not json');
-    expect(parsed.status).toBe('invalid');
-    if (parsed.status === 'invalid') expect(parsed.raw).toBe('{ not json');
+  it("keeps the raw value for repair when the JSON is broken", () => {
+    const parsed = parseRuntimeShippingConfig("{ not json");
+    expect(parsed.status).toBe("invalid");
+    if (parsed.status === "invalid") expect(parsed.raw).toBe("{ not json");
   });
-  it('rejects an unsupported schema version', () => {
-    const parsed = parseRuntimeShippingConfig(JSON.stringify(doc({ schema: 99 })));
-    expect(parsed.status).toBe('invalid');
+  it("rejects an unsupported schema version", () => {
+    const parsed = parseRuntimeShippingConfig(
+      JSON.stringify(doc({ schema: 99 })),
+    );
+    expect(parsed.status).toBe("invalid");
   });
-  it('rejects a document with no usable revision', () => {
-    const parsed = parseRuntimeShippingConfig(JSON.stringify({ ...doc(), revision: 'x' }));
-    expect(parsed.status).toBe('invalid');
+  it("rejects a document with no usable revision", () => {
+    const parsed = parseRuntimeShippingConfig(
+      JSON.stringify({ ...doc(), revision: "x" }),
+    );
+    expect(parsed.status).toBe("invalid");
   });
-  it('rejects a schema 2 document with a non-boolean enabled', () => {
+  it("rejects a schema 2 document with a non-boolean enabled", () => {
     // Coercing this to `false` would read as "the merchant switched shipping off"
     // and bypass checkout entirely — the opposite of failing closed.
-    const parsed = parseRuntimeShippingConfig(JSON.stringify({ ...doc(), enabled: 'yes' }));
-    expect(parsed.status).toBe('invalid');
-  });
-  it('rejects a schema 2 document with malformed zones or rates', () => {
-    expect(parseRuntimeShippingConfig(JSON.stringify({ ...doc(), zones: 'US' })).status).toBe('invalid');
-    const badZone = doc({ zones: [{ ...doc().zones[0]!, countries: [1, 2] } as never] });
-    expect(parseRuntimeShippingConfig(JSON.stringify(badZone)).status).toBe('invalid');
-    const badRate = doc({ zones: [{ ...doc().zones[0]!, rates: [{ label: 'X' }] as never }] });
-    expect(parseRuntimeShippingConfig(JSON.stringify(badRate)).status).toBe('invalid');
-  });
-  it('rejects a schema 2 document with an invalid packaging weight', () => {
     const parsed = parseRuntimeShippingConfig(
-      JSON.stringify({ ...doc(), packageWeightGrams: '40' }),
+      JSON.stringify({ ...doc(), enabled: "yes" }),
     );
-    expect(parsed.status).toBe('invalid');
+    expect(parsed.status).toBe("invalid");
   });
-  it('normalizes a schema 1 flat rate in memory', () => {
+  it("rejects a schema 2 document with malformed zones or rates", () => {
+    expect(
+      parseRuntimeShippingConfig(JSON.stringify({ ...doc(), zones: "US" }))
+        .status,
+    ).toBe("invalid");
+    const badZone = doc({
+      zones: [{ ...doc().zones[0]!, countries: [1, 2] } as never],
+    });
+    expect(parseRuntimeShippingConfig(JSON.stringify(badZone)).status).toBe(
+      "invalid",
+    );
+    const badRate = doc({
+      zones: [{ ...doc().zones[0]!, rates: [{ label: "X" }] as never }],
+    });
+    expect(parseRuntimeShippingConfig(JSON.stringify(badRate)).status).toBe(
+      "invalid",
+    );
+  });
+  it("rejects a schema 2 document with an invalid packaging weight", () => {
+    const parsed = parseRuntimeShippingConfig(
+      JSON.stringify({ ...doc(), packageWeightGrams: "40" }),
+    );
+    expect(parsed.status).toBe("invalid");
+  });
+  it("normalizes a schema 1 flat rate in memory", () => {
     const legacy = {
       schema: 1,
       revision: 3,
       enabled: true,
       zones: [
         {
-          name: 'United States',
-          countries: ['US'],
-          rates: [{ label: 'Standard', amountCents: 500 }],
+          name: "United States",
+          countries: ["US"],
+          rates: [{ label: "Standard", amountCents: 500 }],
           freeOverCents: null,
         },
       ],
     };
     const parsed = parseRuntimeShippingConfig(JSON.stringify(legacy));
-    expect(parsed.status).toBe('valid');
-    if (parsed.status === 'valid') {
-      expect(parsed.config.zones[0]!.rates[0]!.pricing).toEqual({ type: 'flat', amountCents: 500 });
+    expect(parsed.status).toBe("valid");
+    if (parsed.status === "valid") {
+      expect(parsed.config.zones[0]!.rates[0]!.pricing).toEqual({
+        type: "flat",
+        amountCents: 500,
+      });
       expect(parsed.config.packageWeightGrams).toBe(0);
     }
   });
 });
 
-describe('effectiveShippingConfig', () => {
-  it('inherits build-time zones and the legacy enabled override when absent', () => {
-    const off = effectiveShippingConfig(buildTime, { status: 'absent' }, false);
-    expect(off.source).toBe('build-time');
+describe("effectiveShippingConfig", () => {
+  it("inherits build-time zones and the legacy enabled override when absent", () => {
+    const off = effectiveShippingConfig(buildTime, { status: "absent" }, false);
+    expect(off.source).toBe("build-time");
     expect(off.config.enabled).toBe(false);
     expect(off.config.zones).toHaveLength(1);
-    const on = effectiveShippingConfig(buildTime, { status: 'absent' }, null);
+    const on = effectiveShippingConfig(buildTime, { status: "absent" }, null);
     expect(on.config.enabled).toBe(true);
   });
-  it('lets a valid document replace build-time configuration entirely', () => {
+  it("lets a valid document replace build-time configuration entirely", () => {
     const parsed = parseRuntimeShippingConfig(
       serializeRuntimeShippingConfig(doc({ packageWeightGrams: 40 })),
     );
     const effective = effectiveShippingConfig(buildTime, parsed, false);
-    expect(effective.source).toBe('admin');
+    expect(effective.source).toBe("admin");
     // The document owns `enabled`; the legacy override must not leak back in.
     expect(effective.config.enabled).toBe(true);
     expect(effective.config.packageWeightGrams).toBe(40);
-    expect(effective.config.zones[0]!.name).toBe('United States');
+    expect(effective.config.zones[0]!.name).toBe("United States");
   });
-  it('fails closed on an invalid document instead of restoring build-time rates', () => {
+  it("fails closed on an invalid document instead of restoring build-time rates", () => {
     const effective = effectiveShippingConfig(
       buildTime,
-      { status: 'invalid', raw: 'x', error: 'broken' },
+      { status: "invalid", raw: "x", error: "broken" },
       null,
     );
     expect(effective.config.zones).toEqual([]);
     // Enabled must stay true: checkout bypasses shipping when disabled, so
     // flipping this would turn corrupt configuration into free shipping.
     expect(effective.config.enabled).toBe(true);
-    expect(effective.issue).toEqual({ source: 'admin', reason: 'broken' });
+    expect(effective.issue).toEqual({ source: "admin", reason: "broken" });
   });
-  it('fails closed on an over-cap build-time configuration', () => {
+  it("fails closed on an over-cap build-time configuration", () => {
     const overCap: ShippingConfig = {
       enabled: true,
       zones: [
         {
-          countries: ['US'],
+          countries: ["US"],
           rates: [
-            { label: 'A', amountCents: 100 },
-            { label: 'B', amountCents: 200 },
-            { label: 'C', amountCents: 300 },
-            { label: 'D', amountCents: 400 },
-            { label: 'E', amountCents: 500 },
+            { label: "A", amountCents: 100 },
+            { label: "B", amountCents: 200 },
+            { label: "C", amountCents: 300 },
+            { label: "D", amountCents: 400 },
+            { label: "E", amountCents: 500 },
           ],
           // Free shipping synthesizes a sixth option — one past Stripe's maximum.
           freeOverCents: 1000,
@@ -161,35 +194,45 @@ describe('effectiveShippingConfig', () => {
       ],
     };
     expect(validateBuildTimeShipping(overCap)).toMatch(/at most 5 options/i);
-    const effective = effectiveShippingConfig(overCap, { status: 'absent' }, null);
+    const effective = effectiveShippingConfig(
+      overCap,
+      { status: "absent" },
+      null,
+    );
     expect(effective.config.zones).toEqual([]);
-    expect(effective.issue?.source).toBe('build-time');
+    expect(effective.issue?.source).toBe("build-time");
   });
-  it('accepts a legacy threshold-only zone with no rates', () => {
+  it("accepts a legacy threshold-only zone with no rates", () => {
     // The calculator has always synthesized free shipping for these; the Admin
     // editor requires a rate, but that rule must not retire a working store.
     const thresholdOnly: ShippingConfig = {
       enabled: true,
-      zones: [{ countries: ['US'], rates: [], freeOverCents: 5000 }],
+      zones: [{ countries: ["US"], rates: [], freeOverCents: 5000 }],
     };
     expect(validateBuildTimeShipping(thresholdOnly)).toBeNull();
-    const effective = effectiveShippingConfig(thresholdOnly, { status: 'absent' }, null);
+    const effective = effectiveShippingConfig(
+      thresholdOnly,
+      { status: "absent" },
+      null,
+    );
     expect(effective.issue).toBeNull();
     expect(effective.config.zones).toHaveLength(1);
   });
-  it('still rejects a build-time zone with neither rates nor a threshold', () => {
+  it("still rejects a build-time zone with neither rates nor a threshold", () => {
     // Such a zone can ship nothing; the threshold-only exemption must not widen
     // into accepting it.
     const empty: ShippingConfig = {
       enabled: true,
-      zones: [{ countries: ['US'], rates: [], freeOverCents: null }],
+      zones: [{ countries: ["US"], rates: [], freeOverCents: null }],
     };
-    expect(validateBuildTimeShipping(empty)).toMatch(/at least one shipping rate/i);
+    expect(validateBuildTimeShipping(empty)).toMatch(
+      /at least one shipping rate/i,
+    );
   });
-  it('accepts an ordinary build-time configuration', () => {
+  it("accepts an ordinary build-time configuration", () => {
     expect(validateBuildTimeShipping(buildTime)).toBeNull();
   });
-  it('allows a disabled store with no zones', () => {
+  it("allows a disabled store with no zones", () => {
     expect(validateBuildTimeShipping({ enabled: false, zones: [] })).toBeNull();
   });
 });
@@ -197,94 +240,113 @@ describe('effectiveShippingConfig', () => {
 const messages = (config: RuntimeShippingConfig) =>
   validateShippingDocument(config).map((e) => e.message);
 
-describe('validateShippingDocument', () => {
-  it('accepts a well-formed document', () => {
+describe("validateShippingDocument", () => {
+  it("accepts a well-formed document", () => {
     expect(validateShippingDocument(doc())).toEqual([]);
   });
-  it('requires a zone and rate before enabling', () => {
+  it("requires a zone and rate before enabling", () => {
     expect(messages(doc({ zones: [] }))).toContain(
-      'Add at least one zone with one rate before turning shipping on.',
+      "Add at least one zone with one rate before turning shipping on.",
     );
   });
-  it('rejects a country appearing in two zones', () => {
+  it("rejects a country appearing in two zones", () => {
     const two = doc({
       zones: [
-        { ...doc().zones[0]!, name: 'A' },
-        { ...doc().zones[0]!, name: 'B' },
+        { ...doc().zones[0]!, name: "A" },
+        { ...doc().zones[0]!, name: "B" },
       ],
     });
-    expect(messages(two).some((m) => /already in another zone/.test(m))).toBe(true);
-  });
-  it('rejects duplicate zone names case-insensitively', () => {
-    const two = doc({
-      zones: [
-        { ...doc().zones[0]!, name: 'Home' },
-        { ...doc().zones[0]!, name: 'HOME', countries: ['CA'] },
-      ],
-    });
-    expect(messages(two)).toContain('Another zone already uses this name.');
-  });
-  it('rejects an unknown country code', () => {
-    expect(messages(doc({ zones: [{ ...doc().zones[0]!, countries: ['ZZ'] }] }))).toContain(
-      'ZZ is not a country code.',
+    expect(messages(two).some((m) => /already in another zone/.test(m))).toBe(
+      true,
     );
   });
-  it('keeps the catch-all alone and last', () => {
-    const mixed = doc({ zones: [{ ...doc().zones[0]!, countries: ['*', 'US'] }] });
-    expect(messages(mixed)).toContain('Rest of world cannot be combined with specific countries.');
+  it("rejects duplicate zone names case-insensitively", () => {
+    const two = doc({
+      zones: [
+        { ...doc().zones[0]!, name: "Home" },
+        { ...doc().zones[0]!, name: "HOME", countries: ["CA"] },
+      ],
+    });
+    expect(messages(two)).toContain("Another zone already uses this name.");
+  });
+  it("rejects an unknown country code", () => {
+    expect(
+      messages(doc({ zones: [{ ...doc().zones[0]!, countries: ["ZZ"] }] })),
+    ).toContain("ZZ is not a country code.");
+  });
+  it("keeps the catch-all alone and last", () => {
+    const mixed = doc({
+      zones: [{ ...doc().zones[0]!, countries: ["*", "US"] }],
+    });
+    expect(messages(mixed)).toContain(
+      "Rest of world cannot be combined with specific countries.",
+    );
     const notLast = doc({
       zones: [
-        { ...doc().zones[0]!, name: 'World', countries: ['*'] },
-        { ...doc().zones[0]!, name: 'US', countries: ['US'] },
+        { ...doc().zones[0]!, name: "World", countries: ["*"] },
+        { ...doc().zones[0]!, name: "US", countries: ["US"] },
       ],
     });
-    expect(messages(notLast)).toContain('Rest of world must be the last zone.');
+    expect(messages(notLast)).toContain("Rest of world must be the last zone.");
   });
-  it('rejects duplicate rate labels within a zone', () => {
+  it("rejects duplicate rate labels within a zone", () => {
     const dupe = doc({
       zones: [
         {
           ...doc().zones[0]!,
           rates: [
-            { label: 'Standard', pricing: { type: 'flat', amountCents: 100 } },
-            { label: 'standard', pricing: { type: 'flat', amountCents: 200 } },
+            { label: "Standard", pricing: { type: "flat", amountCents: 100 } },
+            { label: "standard", pricing: { type: "flat", amountCents: 200 } },
           ],
         },
       ],
     });
-    expect(messages(dupe)).toContain('Another rate in this zone uses this label.');
+    expect(messages(dupe)).toContain(
+      "Another rate in this zone uses this label.",
+    );
   });
-  it('reserves the free-shipping label while a threshold is set', () => {
+  it("reserves the free-shipping label while a threshold is set", () => {
     const collide = doc({
       zones: [
         {
           ...doc().zones[0]!,
           freeOverCents: 5000,
-          rates: [{ label: 'Free shipping', pricing: { type: 'flat', amountCents: 0 } }],
+          rates: [
+            {
+              label: "Free shipping",
+              pricing: { type: "flat", amountCents: 0 },
+            },
+          ],
         },
       ],
     });
     expect(messages(collide).some((m) => /reserved/.test(m))).toBe(true);
   });
-  it('enforces the five-option ceiling with the synthesized free option', () => {
-    const rates = ['A', 'B', 'C', 'D', 'E'].map((label) => ({
+  it("enforces the five-option ceiling with the synthesized free option", () => {
+    const rates = ["A", "B", "C", "D", "E"].map((label) => ({
       label,
-      pricing: { type: 'flat' as const, amountCents: 100 },
+      pricing: { type: "flat" as const, amountCents: 100 },
     }));
-    expect(messages(doc({ zones: [{ ...doc().zones[0]!, rates }] }))).toEqual([]);
-    const withFree = doc({ zones: [{ ...doc().zones[0]!, rates, freeOverCents: 1000 }] });
-    expect(messages(withFree).some((m) => /at most 5 options/i.test(m))).toBe(true);
+    expect(messages(doc({ zones: [{ ...doc().zones[0]!, rates }] }))).toEqual(
+      [],
+    );
+    const withFree = doc({
+      zones: [{ ...doc().zones[0]!, rates, freeOverCents: 1000 }],
+    });
+    expect(messages(withFree).some((m) => /at most 5 options/i.test(m))).toBe(
+      true,
+    );
   });
-  it('requires strictly increasing band maxima', () => {
+  it("requires strictly increasing band maxima", () => {
     const bands = doc({
       zones: [
         {
           ...doc().zones[0]!,
           rates: [
             {
-              label: 'By weight',
+              label: "By weight",
               pricing: {
-                type: 'weight',
+                type: "weight",
                 bands: [
                   { upToGrams: 1000, amountCents: 500 },
                   { upToGrams: 500, amountCents: 800 },
@@ -295,18 +357,20 @@ describe('validateShippingDocument', () => {
         },
       ],
     });
-    expect(messages(bands)).toContain('Each band must be heavier than the one above it.');
+    expect(messages(bands)).toContain(
+      "Each band must be heavier than the one above it.",
+    );
   });
-  it('allows no maximum only on the final band', () => {
+  it("allows no maximum only on the final band", () => {
     const bands = doc({
       zones: [
         {
           ...doc().zones[0]!,
           rates: [
             {
-              label: 'By weight',
+              label: "By weight",
               pricing: {
-                type: 'weight',
+                type: "weight",
                 bands: [
                   { upToGrams: null, amountCents: 500 },
                   { upToGrams: 1000, amountCents: 800 },
@@ -317,14 +381,21 @@ describe('validateShippingDocument', () => {
         },
       ],
     });
-    expect(messages(bands)).toContain('Only the last band can have no maximum.');
+    expect(messages(bands)).toContain(
+      "Only the last band can have no maximum.",
+    );
   });
-  it('accepts a pickup rate and validates its fee like a flat price', () => {
+  it("accepts a pickup rate and validates its fee like a flat price", () => {
     const pickup = doc({
       zones: [
         {
           ...doc().zones[0]!,
-          rates: [{ label: 'Local pickup', pricing: { type: 'pickup', amountCents: 0 } }],
+          rates: [
+            {
+              label: "Local pickup",
+              pricing: { type: "pickup", amountCents: 0 },
+            },
+          ],
         },
       ],
     });
@@ -333,22 +404,27 @@ describe('validateShippingDocument', () => {
       zones: [
         {
           ...doc().zones[0]!,
-          rates: [{ label: 'Local pickup', pricing: { type: 'pickup', amountCents: -1 } }],
+          rates: [
+            {
+              label: "Local pickup",
+              pricing: { type: "pickup", amountCents: -1 },
+            },
+          ],
         },
       ],
     });
-    expect(messages(bad)).toContain('Enter a price.');
+    expect(messages(bad)).toContain("Enter a price.");
   });
-  it('accepts continuous per-kilogram pricing with an optional cap', () => {
+  it("accepts continuous per-kilogram pricing with an optional cap", () => {
     const perKg = doc({
       zones: [
         {
           ...doc().zones[0]!,
           rates: [
             {
-              label: 'Parcel',
+              label: "Parcel",
               pricing: {
-                type: 'per_weight',
+                type: "per_weight",
                 baseCents: 200,
                 centsPerKg: 350,
                 maxCents: 2000,
@@ -365,8 +441,13 @@ describe('validateShippingDocument', () => {
           ...doc().zones[0]!,
           rates: [
             {
-              label: 'Parcel',
-              pricing: { type: 'per_weight', baseCents: 0, centsPerKg: 100, maxCents: null },
+              label: "Parcel",
+              pricing: {
+                type: "per_weight",
+                baseCents: 0,
+                centsPerKg: 100,
+                maxCents: null,
+              },
             },
           ],
         },
@@ -374,16 +455,16 @@ describe('validateShippingDocument', () => {
     });
     expect(validateShippingDocument(uncapped)).toEqual([]);
   });
-  it('rejects a per-kilogram rate with a bad ceiling', () => {
+  it("rejects a per-kilogram rate with a bad ceiling", () => {
     const bad = doc({
       zones: [
         {
           ...doc().zones[0]!,
           rates: [
             {
-              label: 'Parcel',
+              label: "Parcel",
               pricing: {
-                type: 'per_weight',
+                type: "per_weight",
                 baseCents: 0,
                 centsPerKg: 100,
                 maxCents: -1,
@@ -393,80 +474,84 @@ describe('validateShippingDocument', () => {
         },
       ],
     });
-    expect(messages(bad)).toContain('Enter a maximum price, or leave blank.');
+    expect(messages(bad)).toContain("Enter a maximum price, or leave blank.");
   });
-  it('requires at least one band on a weight rate', () => {
+  it("requires at least one band on a weight rate", () => {
     const empty = doc({
       zones: [
         {
           ...doc().zones[0]!,
-          rates: [{ label: 'By weight', pricing: { type: 'weight', bands: [] } }],
+          rates: [
+            { label: "By weight", pricing: { type: "weight", bands: [] } },
+          ],
         },
       ],
     });
-    expect(messages(empty)).toContain('Add at least one weight band.');
+    expect(messages(empty)).toContain("Add at least one weight band.");
   });
 });
 
-describe('regional zones and free-shipping cap', () => {
+describe("regional zones and free-shipping cap", () => {
   const zone = (over = {}) => ({ ...doc().zones[0]!, ...over });
   const regionalDoc = (over = {}) =>
     doc({
       zones: [
         zone({
-          name: 'Greater Accra',
-          countries: ['GH'],
-          regions: ['Greater Accra'],
+          name: "Greater Accra",
+          countries: ["GH"],
+          regions: ["Greater Accra"],
           freeOverCents: 5000,
           freeShippingPolicy: { maxWeightGrams: 2000 },
         }),
         zone({
-          name: 'Ghana fallback',
-          countries: ['GH'],
-          rates: [{ label: 'Ghana', pricing: { type: 'flat', amountCents: 3000 } }],
+          name: "Ghana fallback",
+          countries: ["GH"],
+          rates: [
+            { label: "Ghana", pricing: { type: "flat", amountCents: 3000 } },
+          ],
         }),
       ],
       ...over,
     });
 
-  it('accepts a regional zone beside its country-wide fallback', () => {
+  it("accepts a regional zone beside its country-wide fallback", () => {
     expect(validateShippingDocument(regionalDoc())).toEqual([]);
   });
 
-  it('requires exactly one country per regional zone', () => {
+  it("requires exactly one country per regional zone", () => {
     const many = doc({
       zones: [
         zone({
-          countries: ['GH', 'NG'],
-          regions: ['Greater Accra'],
+          countries: ["GH", "NG"],
+          regions: ["Greater Accra"],
         }),
       ],
     });
-    expect(messages(many)).toContain('A regional zone must target exactly one country.');
-  });
-
-  it('rejects the same region in two zones for one country', () => {
-    const dupe = doc({
-      zones: [
-        zone({ name: 'A', countries: ['GH'], regions: ['Greater Accra'] }),
-        zone({ name: 'B', countries: ['GH'], regions: ['greater  accra'] }),
-      ],
-    });
-    expect(messages(dupe)).toContain(
-      'greater  accra is already in another zone for this country.',
+    expect(messages(many)).toContain(
+      "A regional zone must target exactly one country.",
     );
   });
 
-  it('rejects an over-long region name', () => {
-    const long = doc({
+  it("rejects the same region in two zones for one country", () => {
+    const dupe = doc({
       zones: [
-        zone({ countries: ['GH'], regions: ['x'.repeat(81)] }),
+        zone({ name: "A", countries: ["GH"], regions: ["Greater Accra"] }),
+        zone({ name: "B", countries: ["GH"], regions: ["greater  accra"] }),
       ],
+    });
+    expect(messages(dupe)).toContain(
+      "greater  accra is already in another zone for this country.",
+    );
+  });
+
+  it("rejects an over-long region name", () => {
+    const long = doc({
+      zones: [zone({ countries: ["GH"], regions: ["x".repeat(81)] })],
     });
     expect(messages(long).some((m) => /region name/.test(m))).toBe(true);
   });
 
-  it('rejects a free-shipping weight cap without a free-over amount', () => {
+  it("rejects a free-shipping weight cap without a free-over amount", () => {
     const bad = doc({
       zones: [
         zone({
@@ -476,7 +561,7 @@ describe('regional zones and free-shipping cap', () => {
       ],
     });
     expect(messages(bad)).toContain(
-      'Set a free-shipping amount before adding a weight cap.',
+      "Set a free-shipping amount before adding a weight cap.",
     );
     const zero = regionalDoc({
       zones: [
@@ -486,111 +571,146 @@ describe('regional zones and free-shipping cap', () => {
         }),
       ],
     });
-    expect(messages(zero)).toContain('Enter a free-shipping weight above zero.');
+    expect(messages(zero)).toContain(
+      "Enter a free-shipping weight above zero.",
+    );
   });
 
-  it('round-trips regions and the weight cap through the parser', () => {
-    const parsed = parseRuntimeShippingConfig(serializeRuntimeShippingConfig(regionalDoc()));
-    expect(parsed.status).toBe('valid');
-    if (parsed.status === 'valid') {
+  it("round-trips regions and the weight cap through the parser", () => {
+    const parsed = parseRuntimeShippingConfig(
+      serializeRuntimeShippingConfig(regionalDoc()),
+    );
+    expect(parsed.status).toBe("valid");
+    if (parsed.status === "valid") {
       expect(parsed.config.schema).toBe(SHIPPING_SCHEMA_VERSION);
-      expect(parsed.config.zones[0]!.regions).toEqual(['Greater Accra']);
-      expect(parsed.config.zones[0]!.freeShippingPolicy).toEqual({ maxWeightGrams: 2000 });
+      expect(parsed.config.zones[0]!.regions).toEqual(["Greater Accra"]);
+      expect(parsed.config.zones[0]!.freeShippingPolicy).toEqual({
+        maxWeightGrams: 2000,
+      });
       expect(parsed.config.zones[1]!.regions).toEqual([]);
     }
   });
 
-  it('shows both fields in the editor model', () => {
-    const model = documentToForm(regionalDoc(), 'usd', 'g', formatWeightValue);
-    expect(model.zones[0]!.regions).toEqual(['Greater Accra']);
-    expect(model.zones[0]!.freeMaxWeightValue).toBe('2000');
+  it("shows both fields in the editor model", () => {
+    const model = documentToForm(regionalDoc(), "usd", "g", formatWeightValue);
+    expect(model.zones[0]!.regions).toEqual(["Greater Accra"]);
+    expect(model.zones[0]!.freeMaxWeightValue).toBe("2000");
     expect(model.zones[1]!.regions).toEqual([]);
-    expect(model.zones[1]!.freeMaxWeightValue).toBe('');
+    expect(model.zones[1]!.freeMaxWeightValue).toBe("");
   });
 
-  it('parses the regions textarea and the weight cap from the form', () => {
+  it("parses the regions textarea and the weight cap from the form", () => {
     const form = new TestForm()
-      .set('enabled', '1')
-      .set('revision', '1')
-      .set('zone_order', 'z_a')
-      .set('zone[z_a][name]', 'Greater Accra')
-      .set('zone[z_a][countries][]', 'GH')
-      .set('zone[z_a][regions]', 'Greater Accra\nNorthern, Ashanti')
-      .set('zone[z_a][free_over]', '50')
-      .set('zone[z_a][free_max_weight]', '2000')
-      .set('zone[z_a][rate_order]', 'r_1')
-      .set('zone[z_a][rate][r_1][label]', 'Accra')
-      .set('zone[z_a][rate][r_1][mode]', 'flat')
-      .set('zone[z_a][rate][r_1][amount]', '10');
-    const { document, errors } = parseShippingForm(form, { currency: 'usd', unit: 'g' });
+      .set("enabled", "1")
+      .set("revision", "1")
+      .set("zone_order", "z_a")
+      .set("zone[z_a][name]", "Greater Accra")
+      .set("zone[z_a][countries][]", "GH")
+      .set("zone[z_a][regions]", "Greater Accra\nNorthern, Ashanti")
+      .set("zone[z_a][free_over]", "50")
+      .set("zone[z_a][free_max_weight]", "2000")
+      .set("zone[z_a][rate_order]", "r_1")
+      .set("zone[z_a][rate][r_1][label]", "Accra")
+      .set("zone[z_a][rate][r_1][mode]", "flat")
+      .set("zone[z_a][rate][r_1][amount]", "10");
+    const { document, errors } = parseShippingForm(form, {
+      currency: "usd",
+      unit: "g",
+    });
     expect(errors).toEqual([]);
     expect(document.zones[0]!.regions).toEqual([
-      'Greater Accra',
-      'Northern',
-      'Ashanti',
+      "Greater Accra",
+      "Northern",
+      "Ashanti",
     ]);
-    expect(document.zones[0]!.freeShippingPolicy).toEqual({ maxWeightGrams: 2000 });
+    expect(document.zones[0]!.freeShippingPolicy).toEqual({
+      maxWeightGrams: 2000,
+    });
   });
 
-  it('carries regional config into the migration candidate', () => {
+  it("carries regional config into the migration candidate", () => {
     const build: ShippingConfig = {
       enabled: true,
       zones: [
         {
-          countries: ['GH'],
-          regions: ['Greater Accra'],
-          rates: [{ label: 'Accra', amountCents: 1000 }],
+          countries: ["GH"],
+          regions: ["Greater Accra"],
+          rates: [{ label: "Accra", amountCents: 1000 }],
           freeOverCents: 5000,
           freeShippingPolicy: { maxWeightGrams: 2000 },
         },
       ],
     };
-    const model = migrationCandidate(build, null, 'usd', 'g', formatWeightValue);
-    expect(model.zones[0]!.regions).toEqual(['Greater Accra']);
-    expect(model.zones[0]!.freeMaxWeightValue).toBe('2000');
+    const model = migrationCandidate(
+      build,
+      null,
+      "usd",
+      "g",
+      formatWeightValue,
+    );
+    expect(model.zones[0]!.regions).toEqual(["Greater Accra"]);
+    expect(model.zones[0]!.freeMaxWeightValue).toBe("2000");
   });
 });
 
-describe('legacy migration', () => {
-  it('names zones deterministically', () => {
-    expect(legacyZoneName(['US'], 0)).toBe('United States');
-    expect(legacyZoneName(['*'], 1)).toBe('Rest of world');
-    expect(legacyZoneName(['US', 'CA'], 2)).toBe('Zone 3');
+describe("legacy migration", () => {
+  it("names zones deterministically", () => {
+    expect(legacyZoneName(["US"], 0)).toBe("United States");
+    expect(legacyZoneName(["*"], 1)).toBe("Rest of world");
+    expect(legacyZoneName(["US", "CA"], 2)).toBe("Zone 3");
   });
-  it('builds an editable candidate from raw build-time values', () => {
-    const model = migrationCandidate(buildTime, null, 'usd', 'g', formatWeightValue);
+  it("builds an editable candidate from raw build-time values", () => {
+    const model = migrationCandidate(
+      buildTime,
+      null,
+      "usd",
+      "g",
+      formatWeightValue,
+    );
     expect(model.revision).toBe(0);
-    expect(model.zones[0]!.name).toBe('United States');
-    expect(model.zones[0]!.rates.map((r) => r.amountValue)).toEqual(['5', '15']);
-    expect(model.zones[0]!.freeOverValue).toBe('50');
+    expect(model.zones[0]!.name).toBe("United States");
+    expect(model.zones[0]!.rates.map((r) => r.amountValue)).toEqual([
+      "5",
+      "15",
+    ]);
+    expect(model.zones[0]!.freeOverValue).toBe("50");
   });
-  it('shows offending legacy values even when the storefront fails closed', () => {
+  it("shows offending legacy values even when the storefront fails closed", () => {
     const broken: ShippingConfig = {
       enabled: true,
-      zones: [{ countries: ['US', 'ZZ'], rates: [{ label: 'Std', amountCents: 500 }], freeOverCents: null }],
+      zones: [
+        {
+          countries: ["US", "ZZ"],
+          rates: [{ label: "Std", amountCents: 500 }],
+          freeOverCents: null,
+        },
+      ],
     };
-    expect(effectiveShippingConfig(broken, { status: 'absent' }, null).config.zones).toEqual([]);
+    expect(
+      effectiveShippingConfig(broken, { status: "absent" }, null).config.zones,
+    ).toEqual([]);
     // Admin still renders the bad code so the merchant can fix it.
     expect(
-      migrationCandidate(broken, null, 'usd', 'g', formatWeightValue).zones[0]!.countries,
-    ).toEqual(['US', 'ZZ']);
+      migrationCandidate(broken, null, "usd", "g", formatWeightValue).zones[0]!
+        .countries,
+    ).toEqual(["US", "ZZ"]);
   });
 });
 
-describe('documentToForm', () => {
-  it('round-trips amounts and weights into editable strings', () => {
+describe("documentToForm", () => {
+  it("round-trips amounts and weights into editable strings", () => {
     const model = documentToForm(
       doc({
         packageWeightGrams: 40,
         zones: [
           {
-            name: 'United States',
-            countries: ['US'],
+            name: "United States",
+            countries: ["US"],
             rates: [
               {
-                label: 'By weight',
+                label: "By weight",
                 pricing: {
-                  type: 'weight',
+                  type: "weight",
                   bands: [
                     { upToGrams: 500, amountCents: 500 },
                     { upToGrams: null, amountCents: 2500 },
@@ -602,15 +722,23 @@ describe('documentToForm', () => {
           },
         ],
       }),
-      'usd',
-      'g',
+      "usd",
+      "g",
       formatWeightValue,
     );
-    expect(model.packageWeightValue).toBe('40');
-    expect(model.zones[0]!.freeOverValue).toBe('50');
+    expect(model.packageWeightValue).toBe("40");
+    expect(model.zones[0]!.freeOverValue).toBe("50");
     const bands = model.zones[0]!.rates[0]!.bands;
-    expect(bands[0]).toMatchObject({ upToValue: '500', noMax: false, amountValue: '5' });
-    expect(bands[1]).toMatchObject({ upToValue: '', noMax: true, amountValue: '25' });
+    expect(bands[0]).toMatchObject({
+      upToValue: "500",
+      noMax: false,
+      amountValue: "5",
+    });
+    expect(bands[1]).toMatchObject({
+      upToValue: "",
+      noMax: true,
+      amountValue: "25",
+    });
   });
 });
 
@@ -628,123 +756,371 @@ class TestForm {
   }
 }
 
-describe('parseShippingForm', () => {
+describe("parseShippingForm", () => {
   const submitted = () =>
     new TestForm()
-      .set('enabled', '1')
-      .set('revision', '3')
-      .set('package_weight', '40')
-      .set('zone_order', 'z_a,z_b')
-      .set('zone[z_a][name]', 'United States')
-      .set('zone[z_a][countries][]', 'us')
-      .set('zone[z_a][rate_order]', 'r_1,r_2')
-      .set('zone[z_a][rate][r_1][label]', 'Standard')
-      .set('zone[z_a][rate][r_1][mode]', 'flat')
-      .set('zone[z_a][rate][r_1][amount]', '6.00')
-      .set('zone[z_a][rate][r_2][label]', 'By weight')
-      .set('zone[z_a][rate][r_2][mode]', 'weight')
-      .set('zone[z_a][rate][r_2][band_order]', 'b_1,b_2')
-      .set('zone[z_a][rate][r_2][band][b_1][up_to]', '500')
-      .set('zone[z_a][rate][r_2][band][b_1][amount]', '5')
-      .set('zone[z_a][rate][r_2][band][b_2][no_max]', '1')
-      .set('zone[z_a][rate][r_2][band][b_2][amount]', '25')
-      .set('zone[z_a][free_over]', '50')
-      .set('zone[z_b][name]', 'Rest of world')
-      .set('zone[z_b][countries][]', '*')
-      .set('zone[z_b][rate_order]', 'r_3')
-      .set('zone[z_b][rate][r_3][label]', 'International')
-      .set('zone[z_b][rate][r_3][mode]', 'flat')
-      .set('zone[z_b][rate][r_3][amount]', '30');
+      .set("enabled", "1")
+      .set("revision", "3")
+      .set("package_weight", "40")
+      .set("zone_order", "z_a,z_b")
+      .set("zone[z_a][name]", "United States")
+      .set("zone[z_a][countries][]", "us")
+      .set("zone[z_a][rate_order]", "r_1,r_2")
+      .set("zone[z_a][rate][r_1][label]", "Standard")
+      .set("zone[z_a][rate][r_1][mode]", "flat")
+      .set("zone[z_a][rate][r_1][amount]", "6.00")
+      .set("zone[z_a][rate][r_2][label]", "By weight")
+      .set("zone[z_a][rate][r_2][mode]", "weight")
+      .set("zone[z_a][rate][r_2][band_order]", "b_1,b_2")
+      .set("zone[z_a][rate][r_2][band][b_1][up_to]", "500")
+      .set("zone[z_a][rate][r_2][band][b_1][amount]", "5")
+      .set("zone[z_a][rate][r_2][band][b_2][no_max]", "1")
+      .set("zone[z_a][rate][r_2][band][b_2][amount]", "25")
+      .set("zone[z_a][free_over]", "50")
+      .set("zone[z_b][name]", "Rest of world")
+      .set("zone[z_b][countries][]", "*")
+      .set("zone[z_b][rate_order]", "r_3")
+      .set("zone[z_b][rate][r_3][label]", "International")
+      .set("zone[z_b][rate][r_3][mode]", "flat")
+      .set("zone[z_b][rate][r_3][amount]", "30");
 
-  it('parses a complete submission into a valid document', () => {
+  it("parses a complete submission into a valid document", () => {
     const { document, revision, errors } = parseShippingForm(submitted(), {
-      currency: 'usd',
-      unit: 'g',
+      currency: "usd",
+      unit: "g",
     });
     expect(errors).toEqual([]);
     expect(revision).toBe(3);
     expect(document.enabled).toBe(true);
     expect(document.packageWeightGrams).toBe(40);
-    expect(document.zones[0]!.countries).toEqual(['US']);
-    expect(document.zones[0]!.rates[0]!.pricing).toEqual({ type: 'flat', amountCents: 600 });
+    expect(document.zones[0]!.countries).toEqual(["US"]);
+    expect(document.zones[0]!.rates[0]!.pricing).toEqual({
+      type: "flat",
+      amountCents: 600,
+    });
     expect(document.zones[0]!.rates[1]!.pricing).toEqual({
-      type: 'weight',
+      type: "weight",
       bands: [
         { upToGrams: 500, amountCents: 500 },
         { upToGrams: null, amountCents: 2500 },
       ],
     });
-    expect(document.zones[1]!.rates[0]!.pricing).toEqual({ type: 'flat', amountCents: 3000 });
+    expect(document.zones[1]!.rates[0]!.pricing).toEqual({
+      type: "flat",
+      amountCents: 3000,
+    });
   });
-  it('preserves order and ignores unreferenced rows', () => {
-    const form = submitted().set('zone[z_ghost][name]', 'Nowhere');
-    const { document } = parseShippingForm(form, { currency: 'usd', unit: 'g' });
-    expect(document.zones.map((z) => z.name)).toEqual(['United States', 'Rest of world']);
+  it("preserves order and ignores unreferenced rows", () => {
+    const form = submitted().set("zone[z_ghost][name]", "Nowhere");
+    const { document } = parseShippingForm(form, {
+      currency: "usd",
+      unit: "g",
+    });
+    expect(document.zones.map((z) => z.name)).toEqual([
+      "United States",
+      "Rest of world",
+    ]);
   });
-  it('parses a pickup rate from the editor', () => {
+  it("parses a pickup rate from the editor", () => {
     const form = new TestForm()
-      .set('enabled', '1')
-      .set('revision', '1')
-      .set('zone_order', 'z_a')
-      .set('zone[z_a][name]', 'US')
-      .set('zone[z_a][countries][]', 'US')
-      .set('zone[z_a][rate_order]', 'r_1')
-      .set('zone[z_a][rate][r_1][label]', 'Local pickup')
-      .set('zone[z_a][rate][r_1][mode]', 'pickup')
-      .set('zone[z_a][rate][r_1][amount]', '0');
-    const { document, errors } = parseShippingForm(form, { currency: 'usd', unit: 'g' });
-    expect(errors).toEqual([]);
-    expect(document.zones[0]!.rates[0]!.pricing).toEqual({ type: 'pickup', amountCents: 0 });
-  });
-  it('parses continuous per-kilogram pricing from the editor', () => {
-    const form = new TestForm()
-      .set('enabled', '1')
-      .set('revision', '1')
-      .set('zone_order', 'z_a')
-      .set('zone[z_a][name]', 'UK')
-      .set('zone[z_a][countries][]', 'GB')
-      .set('zone[z_a][rate_order]', 'r_1')
-      .set('zone[z_a][rate][r_1][label]', 'Parcel')
-      .set('zone[z_a][rate][r_1][mode]', 'per_weight')
-      .set('zone[z_a][rate][r_1][amount]', '2.00')
-      .set('zone[z_a][rate][r_1][rate_per_kg]', '3.50')
-      .set('zone[z_a][rate][r_1][max]', '20');
-    const { document, errors } = parseShippingForm(form, { currency: 'gbp', unit: 'g' });
+      .set("enabled", "1")
+      .set("revision", "1")
+      .set("zone_order", "z_a")
+      .set("zone[z_a][name]", "US")
+      .set("zone[z_a][countries][]", "US")
+      .set("zone[z_a][rate_order]", "r_1")
+      .set("zone[z_a][rate][r_1][label]", "Local pickup")
+      .set("zone[z_a][rate][r_1][mode]", "pickup")
+      .set("zone[z_a][rate][r_1][amount]", "0");
+    const { document, errors } = parseShippingForm(form, {
+      currency: "usd",
+      unit: "g",
+    });
     expect(errors).toEqual([]);
     expect(document.zones[0]!.rates[0]!.pricing).toEqual({
-      type: 'per_weight',
+      type: "pickup",
+      amountCents: 0,
+    });
+  });
+  it("parses continuous per-kilogram pricing from the editor", () => {
+    const form = new TestForm()
+      .set("enabled", "1")
+      .set("revision", "1")
+      .set("zone_order", "z_a")
+      .set("zone[z_a][name]", "UK")
+      .set("zone[z_a][countries][]", "GB")
+      .set("zone[z_a][rate_order]", "r_1")
+      .set("zone[z_a][rate][r_1][label]", "Parcel")
+      .set("zone[z_a][rate][r_1][mode]", "per_weight")
+      .set("zone[z_a][rate][r_1][amount]", "2.00")
+      .set("zone[z_a][rate][r_1][rate_per_kg]", "3.50")
+      .set("zone[z_a][rate][r_1][max]", "20");
+    const { document, errors } = parseShippingForm(form, {
+      currency: "gbp",
+      unit: "g",
+    });
+    expect(errors).toEqual([]);
+    expect(document.zones[0]!.rates[0]!.pricing).toEqual({
+      type: "per_weight",
       baseCents: 200,
       centsPerKg: 350,
       maxCents: 2000,
     });
   });
-  it('scales amounts by the currency, not by a hardcoded 100', () => {
-    const { document } = parseShippingForm(submitted(), { currency: 'jpy', unit: 'g' });
-    expect(document.zones[0]!.rates[0]!.pricing).toEqual({ type: 'flat', amountCents: 6 });
+  it("scales amounts by the currency, not by a hardcoded 100", () => {
+    const { document } = parseShippingForm(submitted(), {
+      currency: "jpy",
+      unit: "g",
+    });
+    expect(document.zones[0]!.rates[0]!.pricing).toEqual({
+      type: "flat",
+      amountCents: 6,
+    });
   });
-  it('reports a band weight the merchant mistyped', () => {
+  it("reports a band weight the merchant mistyped", () => {
     const bad = new TestForm()
-      .set('enabled', '1')
-      .set('revision', '1')
-      .set('zone_order', 'z_a')
-      .set('zone[z_a][name]', 'US')
-      .set('zone[z_a][countries][]', 'US')
-      .set('zone[z_a][rate_order]', 'r_1')
-      .set('zone[z_a][rate][r_1][label]', 'By weight')
-      .set('zone[z_a][rate][r_1][mode]', 'weight')
-      .set('zone[z_a][rate][r_1][band_order]', 'b_1')
-      .set('zone[z_a][rate][r_1][band][b_1][up_to]', 'heavy')
-      .set('zone[z_a][rate][r_1][band][b_1][amount]', '5');
-    const { errors } = parseShippingForm(bad, { currency: 'usd', unit: 'g' });
-    expect(errors.some((e) => e.field === 'upTo')).toBe(true);
+      .set("enabled", "1")
+      .set("revision", "1")
+      .set("zone_order", "z_a")
+      .set("zone[z_a][name]", "US")
+      .set("zone[z_a][countries][]", "US")
+      .set("zone[z_a][rate_order]", "r_1")
+      .set("zone[z_a][rate][r_1][label]", "By weight")
+      .set("zone[z_a][rate][r_1][mode]", "weight")
+      .set("zone[z_a][rate][r_1][band_order]", "b_1")
+      .set("zone[z_a][rate][r_1][band][b_1][up_to]", "heavy")
+      .set("zone[z_a][rate][r_1][band][b_1][amount]", "5");
+    const { errors } = parseShippingForm(bad, { currency: "usd", unit: "g" });
+    expect(errors.some((e) => e.field === "upTo")).toBe(true);
   });
 });
 
-describe('fingerprintRawConfig', () => {
-  it('is stable for the same bytes and differs for a repair', async () => {
-    const a = await fingerprintRawConfig('{ broken');
-    expect(await fingerprintRawConfig('{ broken')).toBe(a);
-    expect(await fingerprintRawConfig('{ broken ')).not.toBe(a);
+describe("fingerprintRawConfig", () => {
+  it("is stable for the same bytes and differs for a repair", async () => {
+    const a = await fingerprintRawConfig("{ broken");
+    expect(await fingerprintRawConfig("{ broken")).toBe(a);
+    expect(await fingerprintRawConfig("{ broken ")).not.toBe(a);
     expect(a).toMatch(/^[0-9a-f]{64}$/);
+  });
+});
+
+describe("localizedShippingIssue", () => {
+  const issue = { source: "admin" as const, reason: "original reason" };
+
+  it("returns the original reason when the document parses", () => {
+    const parsed = { status: "valid" as const, config: doc() };
+    expect(localizedShippingIssue(issue, parsed, buildTime)).toBe(issue.reason);
+  });
+
+  it("reparses an invalid admin document for a localized error", () => {
+    const invalid = parseRuntimeShippingConfig("{ broken");
+    if (invalid.status !== "invalid") throw new Error("expected invalid");
+    const localized = localizedShippingIssue(issue, invalid, buildTime, {
+      t: (key: string) => `<${key}>`,
+      intl: "en-US",
+    } as never);
+    expect(localized).not.toBe(issue.reason);
+    expect(localized).toContain("<");
+  });
+
+  it("revalidates build-time issues and falls back to the supplied reason", () => {
+    expect(
+      localizedShippingIssue(
+        { source: "build-time", reason: "fallback" },
+        { status: "absent" as const },
+        buildTime,
+      ),
+    ).toBe("fallback");
+    const invalidBuildTime: ShippingConfig = {
+      enabled: true,
+      zones: [
+        {
+          countries: ["US"],
+          rates: Array.from({ length: 6 }, (_, i) => ({
+            label: `Rate ${i}`,
+            amountCents: 100,
+          })),
+          freeOverCents: null,
+        },
+      ],
+    };
+    const localized = localizedShippingIssue(
+      { source: "build-time", reason: "fallback" },
+      { status: "absent" as const },
+      invalidBuildTime,
+    );
+    expect(localized).toBeTruthy();
+    expect(localized).not.toBe("fallback");
+  });
+});
+
+describe("saveRuntimeShippingConfig", () => {
+  const fields = () => {
+    const { schema: _schema, revision: _revision, ...rest } = doc();
+    return rest;
+  };
+
+  it("inserts revision 1, updates on a matching revision, and rejects stale or malformed guards", async () => {
+    const fake = createFakeD1();
+    const first = await saveRuntimeShippingConfig(fake.db, 0, fields());
+    expect(first).toMatchObject({ ok: true, config: { revision: 1 } });
+    const stored = async () =>
+      JSON.parse(
+        (await fake.db
+          .prepare("SELECT value FROM settings WHERE key = ?")
+          .bind(SHIPPING_CONFIG_KEY)
+          .first<{ value: string }>())!.value,
+      ) as RuntimeShippingConfig;
+    expect((await stored()).revision).toBe(1);
+
+    const second = await saveRuntimeShippingConfig(fake.db, 1, fields());
+    expect(second).toMatchObject({ ok: true, config: { revision: 2 } });
+    expect((await stored()).revision).toBe(2);
+
+    const stale = await saveRuntimeShippingConfig(fake.db, 1, fields());
+    expect(stale).toEqual({ ok: false, reason: "conflict" });
+    expect((await stored()).revision).toBe(2);
+
+    const invalid = await saveRuntimeShippingConfig(fake.db, 2, {
+      ...fields(),
+      enabled: "yes",
+    } as never);
+    expect(invalid).toMatchObject({ ok: false, reason: "invalid" });
+    if (!invalid.ok) expect(invalid.errors?.length).toBeGreaterThan(0);
+
+    const broken = createFakeD1();
+    await broken.db
+      .prepare("INSERT INTO settings (key, value) VALUES (?, ?)")
+      .bind(SHIPPING_CONFIG_KEY, "{ broken")
+      .run();
+    expect(await saveRuntimeShippingConfig(broken.db, 0, fields())).toEqual({
+      ok: false,
+      reason: "conflict",
+    });
+    fake.close();
+    broken.close();
+  });
+});
+
+describe("replaceInvalidShippingConfig", () => {
+  const fields = () => {
+    const { schema: _schema, revision: _revision, ...rest } = doc();
+    return rest;
+  };
+
+  it("requires a current row whose fingerprint matches before replacing", async () => {
+    const empty = createFakeD1();
+    expect(
+      await replaceInvalidShippingConfig(empty.db, "whatever", fields()),
+    ).toEqual({ ok: false, reason: "conflict" });
+    empty.close();
+
+    const raw = "{ broken";
+    const fake = createFakeD1();
+    await fake.db
+      .prepare("INSERT INTO settings (key, value) VALUES (?, ?)")
+      .bind(SHIPPING_CONFIG_KEY, raw)
+      .run();
+    expect(
+      await replaceInvalidShippingConfig(
+        fake.db,
+        "wrong-fingerprint",
+        fields(),
+      ),
+    ).toEqual({ ok: false, reason: "conflict" });
+    expect(
+      (
+        await fake.db
+          .prepare("SELECT value FROM settings WHERE key = ?")
+          .bind(SHIPPING_CONFIG_KEY)
+          .first<{ value: string }>()
+      )?.value,
+    ).toBe(raw);
+
+    const fingerprint = await fingerprintRawConfig(raw);
+    const invalid = await replaceInvalidShippingConfig(fake.db, fingerprint, {
+      ...fields(),
+      enabled: "no",
+    } as never);
+    expect(invalid).toMatchObject({ ok: false, reason: "invalid" });
+
+    const replaced = await replaceInvalidShippingConfig(
+      fake.db,
+      fingerprint,
+      fields(),
+    );
+    expect(replaced).toMatchObject({
+      ok: true,
+      config: { revision: 1, schema: SHIPPING_SCHEMA_VERSION },
+    });
+    const after = await fake.db
+      .prepare("SELECT value FROM settings WHERE key = ?")
+      .bind(SHIPPING_CONFIG_KEY)
+      .first<{ value: string }>();
+    expect(JSON.parse(after!.value)).toMatchObject({ revision: 1 });
+    fake.close();
+  });
+});
+
+describe("weightErrorMessage / errorsFor", () => {
+  it("maps weight parse reasons to localized messages", () => {
+    const i18n = {
+      t: (key: string, params?: Record<string, unknown>) =>
+        params ? `<${key}:${params.unit}>` : `<${key}>`,
+      intl: "en-US",
+    } as never;
+    expect(weightErrorMessage("negative", "g", i18n)).toBe(
+      "<adminSettings.shippingErrors.weightNegative>",
+    );
+    expect(weightErrorMessage("precision", "kg", i18n)).toBe(
+      "<adminSettings.shippingErrors.weightPrecision:kg>",
+    );
+    expect(weightErrorMessage("over_limit", "lb", i18n)).toBe(
+      "<adminSettings.shippingErrors.weightOverLimit>",
+    );
+    expect(weightErrorMessage("not_number", "oz", i18n)).toBe(
+      "<adminSettings.shippingErrors.weightNotNumber>",
+    );
+  });
+
+  it("errorsFor filters by exact zone/rate/band indices", () => {
+    const errors = [
+      {
+        zoneIndex: 0,
+        rateIndex: 1,
+        bandIndex: 0,
+        field: "amount",
+        message: "a",
+      },
+      {
+        zoneIndex: 0,
+        rateIndex: 1,
+        bandIndex: 1,
+        field: "amount",
+        message: "b",
+      },
+      {
+        zoneIndex: 0,
+        rateIndex: 1,
+        bandIndex: undefined,
+        field: "label",
+        message: "c",
+      },
+      {
+        zoneIndex: 1,
+        rateIndex: 0,
+        bandIndex: undefined,
+        field: "name",
+        message: "d",
+      },
+    ] as never[];
+    expect(
+      errorsFor(errors, 0, 1, undefined).map(
+        (e: { message: string }) => e.message,
+      ),
+    ).toEqual(["c"]);
+    expect(errorsFor(errors, 0, 1, 0)).toHaveLength(1);
+    expect(errorsFor(errors, 0, 1)).toHaveLength(1);
+    expect(errorsFor(errors, 9)).toEqual([]);
   });
 });

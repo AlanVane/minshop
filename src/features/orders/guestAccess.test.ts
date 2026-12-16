@@ -1,10 +1,13 @@
 import { describe, it, expect, vi } from "vitest";
+import { createFakeD1 } from "../../../test/helpers/fakeD1";
 import {
   claimOrderIdentity,
   deleteGuestAccessIfUnsettled,
+  getGuestAccess,
   guestOrderUrl,
   reissueGuestAccess,
   resolveAccessToken,
+  sweepAbandonedGuestAccess,
 } from "./guestAccess";
 
 describe("guestOrderUrl", () => {
@@ -286,5 +289,92 @@ describe("deleteGuestAccessIfUnsettled", () => {
     await expect(
       deleteGuestAccessIfUnsettled(kept.db, "ord_abc"),
     ).resolves.toBe(false);
+  });
+});
+
+describe("guest access storage sweep (fake D1)", () => {
+  function sweepDb() {
+    return createFakeD1({
+      seed: `
+        INSERT INTO order_guest_access (order_public_id, access_token, created_at, hidden_at)
+          VALUES
+            ('ord_expired_recent', 'otk_1', datetime('now', '-10 days'), NULL),
+            ('ord_expired_too_recent', 'otk_2', datetime('now', '-10 days'), NULL),
+            ('ord_old_orphan', 'otk_3', datetime('now', '-8 days'), NULL),
+            ('ord_old_reservation', 'otk_4', datetime('now', '-8 days'), NULL),
+            ('ord_new_orphan', 'otk_5', datetime('now', '-2 days'), NULL),
+            ('ord_old_pending_payment', 'otk_6', datetime('now', '-8 days'), NULL),
+            ('ord_settled', 'otk_7', datetime('now', '-10 days'), NULL),
+            ('ord_already_hidden', 'otk_8', datetime('now', '-1 days'), '2026-01-01 00:00:00');
+        INSERT INTO checkout_reservations (public_id, items, payment_method, status, expires_at, terminal_at)
+          VALUES
+            ('ord_expired_recent', '[]', 'demo', 'expired', '2026-01-01 00:00:00', datetime('now', '-4 days')),
+            ('ord_expired_too_recent', '[]', 'demo', 'expired', '2026-01-01 00:00:00', datetime('now', '-2 days')),
+            ('ord_old_reservation', '[]', 'demo', 'active', '2026-12-20 00:00:00', NULL),
+            ('ord_settled', '[]', 'demo', 'expired', '2026-01-01 00:00:00', datetime('now', '-4 days'));
+        INSERT INTO orders (id, public_id, amount_total_cents) VALUES (1, 'ord_settled', 1000);
+        INSERT INTO pending_payments (public_id, payment_hash, backend, amount_total_cents, currency)
+          VALUES ('ord_old_pending_payment', 'hash_6', 'phoenixd', 1000, 'GBP');
+      `,
+    });
+  }
+
+  it("hides stale expired-reservation rows, deletes old orphans, and spares settled/live rows", async () => {
+    const fake = sweepDb();
+    const swept = await sweepAbandonedGuestAccess(fake.db);
+    expect(swept).toBe(2); // hid ord_expired_recent; deleted ord_old_orphan
+
+    const remaining = await fake.db
+      .prepare(
+        "SELECT order_public_id, hidden_at FROM order_guest_access ORDER BY order_public_id",
+      )
+      .all<{ order_public_id: string; hidden_at: string | null }>();
+    const ids = remaining.results.map((r) => r.order_public_id);
+    expect(ids).toEqual([
+      "ord_already_hidden",
+      "ord_expired_recent",
+      "ord_expired_too_recent",
+      "ord_new_orphan",
+      "ord_old_pending_payment",
+      "ord_old_reservation",
+      "ord_settled",
+    ]);
+    const byId = new Map(
+      remaining.results.map((r) => [r.order_public_id, r.hidden_at]),
+    );
+    expect(byId.get("ord_expired_recent")).toBeTruthy();
+    expect(byId.get("ord_already_hidden")).toBe("2026-01-01 00:00:00"); // preserved
+    expect(byId.get("ord_expired_too_recent")).toBeNull();
+    expect(byId.get("ord_settled")).toBeNull(); // settled order protects it
+    expect(byId.get("ord_old_reservation")).toBeNull();
+    expect(byId.get("ord_old_pending_payment")).toBeNull();
+    fake.close();
+  });
+
+  it("respects the per-pass limit and returns 0 on an empty sweep", async () => {
+    const fake = sweepDb();
+    const first = await sweepAbandonedGuestAccess(fake.db, 1);
+    expect(first).toBe(2);
+    fake.close();
+
+    const empty = createFakeD1();
+    await expect(sweepAbandonedGuestAccess(empty.db)).resolves.toBe(0);
+    empty.close();
+  });
+
+  it("getGuestAccess finds registry rows by order public id", async () => {
+    const fake = createFakeD1({
+      seed: `
+        INSERT INTO order_guest_access (order_public_id, access_token, generation)
+          VALUES ('ord_abc', 'otk_token', 3);
+      `,
+    });
+    expect(await getGuestAccess(fake.db, "ord_abc")).toMatchObject({
+      order_public_id: "ord_abc",
+      access_token: "otk_token",
+      generation: 3,
+    });
+    expect(await getGuestAccess(fake.db, "ord_missing")).toBeNull();
+    fake.close();
   });
 });
