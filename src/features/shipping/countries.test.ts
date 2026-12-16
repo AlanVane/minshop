@@ -46,11 +46,12 @@ describe("countryName", () => {
     expect(countryName("de")).toBe("Germany");
   });
   it("renders a code with no name as ICU's placeholder, never throwing", () => {
-    // Intl.DisplayNames answers undefined for unknown codes and falls back to
-    // the default locale for an unknown tag; both paths keep rendering.
-    expect(countryName("GB", "qq")).toBe("英国");
+    // Intl.DisplayNames answers undefined for unknown codes; an unrecognized
+    // locale tag falls back to the runtime's default locale. Pin an explicit
+    // locale for asserts so the result does not depend on the host's locale.
     expect(countryName("ZZ", "en")).toBe("Unknown Region");
-    expect(countryName("zz", "qq")).toBe("未知地区");
+    expect(countryName("zz", "zh-CN")).toBe("未知地区");
+    expect(countryName("zz", "qq")).toBeTruthy();
   });
 });
 
