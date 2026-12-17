@@ -2,9 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 
 // One provider that never answers must not hold the whole cron pass open and
-// strand every later sweep, so each sweep is raced against a deadline. This
-// guards the wiring: a newly added sweep cannot bypass the bound unnoticed.
+// strand every later sweep, so every step is raced against a deadline. This
+// guards the wiring: a newly added sweep cannot bypass the bounded pass.
 const source = readFileSync(new URL('../../src/worker.ts', import.meta.url), 'utf8');
+const runner = readFileSync(
+  new URL('../../src/features/ops/scheduledPass.ts', import.meta.url),
+  'utf8',
+);
 
 const SWEEPS = [
   'sweepExpiredLightningInvoices',
@@ -26,23 +30,22 @@ const pass = source.slice(
 );
 
 const calls = [...pass.matchAll(/\b(sweep\w+|releaseExpiredReservations|syncPendingClickDropOrders)\s*\(/g)]
-  .map((match) => ({ name: match[1], before: pass.slice(0, match.index) }));
+  .map((match) => match[1]);
 
 describe('scheduled sweep deadlines', () => {
   it('schedules every known sweep exactly once', () => {
-    expect(calls.map((call) => call.name).sort()).toEqual([...SWEEPS].sort());
+    expect(calls.sort()).toEqual([...SWEEPS].sort());
   });
 
-  it('wraps every sweep call in an awaited withTimeout', () => {
-    for (const call of calls) {
-      expect(call.before, `${call.name} must run inside withTimeout`).toMatch(
-        /await\s+withTimeout\(\s*$/,
-      );
-    }
+  it('runs the whole list through the shared bounded pass', () => {
+    expect(pass).toContain('await runScheduledPass(steps, { timeoutMs: 15_000 });');
+    expect(pass).not.toContain('withTimeout(');
   });
 
-  it('bounds every sweep with the same 15s deadline', () => {
-    expect(pass.match(/\bwithTimeout\(/g) ?? []).toHaveLength(SWEEPS.length);
-    expect(pass.match(/,\s*15_000,\s*'/g) ?? []).toHaveLength(SWEEPS.length);
+  it('wraps each step in the runner with the deadline', () => {
+    expect(runner).toContain('await withTimeout(');
+    expect(runner).toContain('timeoutMs = 15_000');
+    expect(runner).toContain('catch (error)');
+    expect(runner).toContain('log(step.label, error)');
   });
 });

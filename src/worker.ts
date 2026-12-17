@@ -3,7 +3,7 @@ import { env } from 'cloudflare:workers';
 import { sweepStaleNotifications } from './features/email/outbox';
 import { releaseExpiredReservations } from './features/orders/reservations';
 import { sweepAbandonedGuestAccess } from './features/orders/guestAccess';
-import { withTimeout } from './features/http/timeout';
+import { runScheduledPass } from './features/ops/scheduledPass';
 import { getSecret } from './features/secrets/store';
 import { getSetting } from './features/settings/db';
 import { syncPendingClickDropOrders } from './features/shipping/clickDropSync';
@@ -57,106 +57,62 @@ async function runScheduledSweeps(): Promise<void> {
   // Self-rendered Lightning invoices settle only by webhook or an open /pay
   // tab. Poll them BEFORE the inventory sweep below: a paid invoice whose
   // callback was lost must be recorded before its stock is freed.
-  try {
-    await withTimeout(sweepExpiredLightningInvoices(db, origin), 15_000, 'Lightning');
-  } catch (err) {
-    console.error('Scheduled Lightning sweep failed:', err);
-  }
-
-  // Inventory next: it needs no configuration and it is the one that silently
-  // costs sales, since held stock reads as sold out to every shopper.
-  try {
-    await withTimeout(releaseExpiredReservations(db, 50), 15_000, 'reservation release');
-  } catch (err) {
-    console.error('Scheduled reservation sweep failed:', err);
-  }
-
-  // Guest credentials next. Unconditionally, unlike the notification sweep
-  // below: its deadlines are ours, not a provider's, so it needs no store URL.
-  // This pass is the only driver; settlements do not duplicate it.
-  try {
-    await withTimeout(sweepAbandonedGuestAccess(db), 15_000, 'guest access');
-  } catch (err) {
-    console.error('Scheduled guest-access sweep failed:', err);
-  }
+  const steps: Array<{ label: string; run: () => Promise<unknown> | unknown }> = [
+    { label: 'Lightning', run: () => sweepExpiredLightningInvoices(db, origin) },
+    // Inventory next: it needs no configuration and it is the one that silently
+    // costs sales, since held stock reads as sold out to every shopper.
+    { label: 'reservation release', run: () => releaseExpiredReservations(db, 50) },
+    // Guest credentials next. Unconditionally, unlike the notification sweep
+    // below: its deadlines are ours, not a provider's, so it needs no store URL.
+    // This pass is the only driver; settlements do not duplicate it.
+    { label: 'guest access', run: () => sweepAbandonedGuestAccess(db) },
+  ];
 
   // Notification retry needs the origin resolved above.
   if (origin) {
-    try {
-      await withTimeout(sweepStaleNotifications(db, origin), 15_000, 'notifications');
-    } catch (err) {
-      console.error('Scheduled notification sweep failed:', err);
-    }
+    steps.push({ label: 'notifications', run: () => sweepStaleNotifications(db, origin) });
   }
 
-  // Stripe expiry/failure is webhook-only. Re-fetch expired sessions so a lost
-  // callback cannot hold inventory forever; paid settles, expired releases,
-  // anything still open waits for the next pass.
-  try {
-    await withTimeout(sweepExpiredStripeSessions(db, origin), 15_000, 'Stripe');
-  } catch (err) {
-    console.error('Scheduled Stripe sweep failed:', err);
-  }
+  steps.push(
+    // Stripe expiry/failure is webhook-only. Re-fetch expired sessions so a lost
+    // callback cannot hold inventory forever; paid settles, expired releases,
+    // anything still open waits for the next pass.
+    { label: 'Stripe', run: () => sweepExpiredStripeSessions(db, origin) },
+    // OpenNode settlement/expiry is webhook-only. Re-fetch expired charges so a
+    // lost callback cannot hold inventory forever; "expired" and "failed" release,
+    // while "underpaid" is parked for a human because the sats may have arrived.
+    { label: 'OpenNode', run: () => sweepExpiredOpenNodeCharges(db, origin) },
+    // SumUp releases stock only from a return/webhook nudge. Re-fetch expired
+    // pending rows so a lost nudge cannot hold inventory forever; only the
+    // provider's FAILED/EXPIRED answer releases the reservation.
+    { label: 'SumUp', run: () => sweepExpiredSumUpCheckouts(db, origin) },
+    // PayPal's return/webhook can both be lost. Re-fetch expired pending rows;
+    // release only on PayPal's own VOIDED/EXPIRED/DECLINED state, and capture an
+    // APPROVED order so a lost return does not lose a real payment.
+    { label: 'PayPal', run: () => sweepExpiredPayPalOrders(db, origin) },
+    // CHIP purchases stay payable past our hold. At the TTL, cancel any purchase
+    // CHIP still considers payable before the reservation sweep frees its stock.
+    { label: 'CHIP', run: () => sweepExpiredChipPurchases(db, origin) },
+    // Paystack only webhooks successes. Re-verify expired pending transactions;
+    // abandoned ones release, pending ones are re-checked later.
+    { label: 'Paystack', run: () => sweepExpiredPaystackTransactions(db, origin) },
+    // Click & Drop has no webhook for custom API keys — poll orders we pushed
+    // and fulfill when C&D shows printed/shipped/tracking.
+    {
+      label: 'Click & Drop',
+      run: async () => {
+        const token = await getSecret(db, 'royal_mail_click_drop_api_key');
+        if (token) {
+          await syncPendingClickDropOrders(db, token, { limit: 25, origin });
+        }
+      },
+    },
+  );
 
-  // OpenNode settlement/expiry is webhook-only. Re-fetch expired charges so a
-  // lost callback cannot hold inventory forever; "expired" and "failed" release,
-  // while "underpaid" is parked for a human because the sats may have arrived.
-  try {
-    await withTimeout(sweepExpiredOpenNodeCharges(db, origin), 15_000, 'OpenNode');
-  } catch (err) {
-    console.error('Scheduled OpenNode sweep failed:', err);
-  }
-
-  // SumUp releases stock only from a return/webhook nudge. Re-fetch expired
-  // pending rows so a lost nudge cannot hold inventory forever; only the
-  // provider's FAILED/EXPIRED answer releases the reservation.
-  try {
-    await withTimeout(sweepExpiredSumUpCheckouts(db, origin), 15_000, 'SumUp');
-  } catch (err) {
-    console.error('Scheduled SumUp sweep failed:', err);
-  }
-
-  // PayPal's return/webhook can both be lost. Re-fetch expired pending rows;
-  // release only on PayPal's own VOIDED/EXPIRED/DECLINED state, and capture an
-  // APPROVED order so a lost return does not lose a real payment.
-  try {
-    await withTimeout(sweepExpiredPayPalOrders(db, origin), 15_000, 'PayPal');
-  } catch (err) {
-    console.error('Scheduled PayPal sweep failed:', err);
-  }
-
-  // CHIP purchases stay payable past our hold. At the TTL, cancel any purchase
-  // CHIP still considers payable before the reservation sweep frees its stock.
-  try {
-    await withTimeout(sweepExpiredChipPurchases(db, origin), 15_000, 'CHIP');
-  } catch (err) {
-    console.error('Scheduled CHIP sweep failed:', err);
-  }
-
-  // Paystack only webhooks successes. Re-verify expired pending transactions;
-  // abandoned ones release, pending ones are re-checked later.
-  try {
-    await withTimeout(sweepExpiredPaystackTransactions(db, origin), 15_000, 'Paystack');
-  } catch (err) {
-    console.error('Scheduled Paystack sweep failed:', err);
-  }
-
-  // Click & Drop has no webhook for custom API keys — poll orders we pushed
-  // and fulfill when C&D shows printed/shipped/tracking.
-  try {
-    const token = await getSecret(db, 'royal_mail_click_drop_api_key');
-    if (token) {
-      await withTimeout(
-        syncPendingClickDropOrders(db, token, { limit: 25, origin }),
-        15_000,
-        'Click & Drop',
-      );
-    }
-  } catch (err) {
-    console.error('Scheduled Click & Drop sync failed:', err);
-  }
+  // Each sweep catches its own errors and races a deadline, so one hung or
+  // failing provider never strands the others.
+  await runScheduledPass(steps, { timeoutMs: 15_000 });
 }
-
 export default {
   fetch: handle,
 

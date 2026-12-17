@@ -254,6 +254,73 @@ describe('executeDeployPlan side effects', () => {
   });
 });
 
+describe('deploy failure injection', () => {
+  const spies = (overrides = {}) => ({
+    expectedTheme: 'acme',
+    readStamp: vi.fn(() => '{"theme":"acme"}'),
+    build: vi.fn(),
+    loadCacheConfig: vi.fn(() => ({ crossVersion: false })),
+    readMigrationHold: vi.fn(() => null),
+    migrate: vi.fn(),
+    deploy: vi.fn(),
+    purge: vi.fn(),
+    ...overrides,
+  });
+
+  it('a migration failure prevents deploy and purge', async () => {
+    const ops = spies({
+      migrate: vi.fn(() => {
+        throw new Error('d1 migration failed');
+      }),
+    });
+    await expect(executeDeployPlan({ skipBuild: true }, ops)).rejects.toThrow(
+      'd1 migration failed',
+    );
+    expect(ops.migrate).toHaveBeenCalled();
+    expect(ops.deploy).not.toHaveBeenCalled();
+    expect(ops.purge).not.toHaveBeenCalled();
+  });
+
+  it('a deploy failure prevents the post-deploy purge', async () => {
+    const ops = spies({
+      loadCacheConfig: () => ({ crossVersion: true, origin: 'https://x', secret: 's' }),
+      deploy: vi.fn(() => {
+        throw new Error('deploy rejected');
+      }),
+    });
+    await expect(executeDeployPlan({ skipBuild: true }, ops)).rejects.toThrow(
+      'deploy rejected',
+    );
+    expect(ops.migrate).toHaveBeenCalled();
+    expect(ops.deploy).toHaveBeenCalled();
+    expect(ops.purge).not.toHaveBeenCalled();
+  });
+
+  it('a stale artifact check prevents every remote mutation', async () => {
+    const ops = spies({
+      loadCacheConfig: vi.fn(() => {
+        throw new Error(
+          'dist/server/wrangler.json is older than the root wrangler config',
+        );
+      }),
+    });
+    await expect(executeDeployPlan({ skipBuild: true }, ops)).rejects.toThrow(
+      /older than the root wrangler config/,
+    );
+    expect(ops.migrate).not.toHaveBeenCalled();
+    expect(ops.deploy).not.toHaveBeenCalled();
+    expect(ops.purge).not.toHaveBeenCalled();
+  });
+
+  it('a preflight never purges even when cross-version caching is configured', async () => {
+    const ops = spies({
+      loadCacheConfig: () => ({ crossVersion: true, origin: 'https://x', secret: 's' }),
+    });
+    await executeDeployPlan({ skipBuild: true, preflightOnly: true }, ops);
+    expect(ops.purge).not.toHaveBeenCalled();
+  });
+});
+
 describe('deploy.mjs stays on the executor', () => {
   it('supplies operations to executeDeployPlan and calls wrangler only inside them', () => {
     // The spy tests above prove the mapping; this pins that deploy.mjs
