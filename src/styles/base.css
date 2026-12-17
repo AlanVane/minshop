@@ -147,7 +147,7 @@
   .admin-table td::before {
     content: attr(data-label);
     flex: none;
-    color: #9ca3af; /* gray-400, matches the table-header labels */
+    color: var(--color-faint, #6b7280);
     font-size: 0.625rem;
     letter-spacing: 0.1em;
     text-transform: uppercase;

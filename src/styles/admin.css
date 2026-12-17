@@ -36,6 +36,12 @@
   --color-faint: #6b7280;
   --color-on-brand: #ffffff;
 
+  /* Admin table meta and stat labels use Tailwind's gray-400/300. Upstream
+     values are 2.4-2.6:1 on paper; darken them to gray-500 so real text
+     clears 4.5:1. (Placeholders keep their documented base.css exception.) */
+  --color-gray-400: #6b7280;
+  --color-gray-300: #6b7280;
+
   --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto,
     Helvetica, Arial, sans-serif;
   --font-serif: 'Hoefler Text', 'Iowan Old Style', 'Palatino Linotype', Palatino,

@@ -15,8 +15,6 @@ const menuRefs = await menuReferencesFor(
 const { t, th, intl } = Astro.locals.i18n;
 const dateFmt = new Intl.DateTimeFormat(intl, { dateStyle: 'medium' });
 const formatDate = (iso: string) => dateFmt.format(new Date(`${iso.replace(' ', 'T')}Z`));
-// Messages land inside single-quoted JS strings in inline confirm() handlers.
-const jsQuote = (s: string) => s.replace(/[\\']/g, '\\$&');
 ---
 
 <AdminLayout title={t('adminContent.pages.title')} active="pages">
@@ -87,11 +85,11 @@ const jsQuote = (s: string) => s.replace(/[\\']/g, '\\$&');
                     <form
                       method="POST"
                       action={`/api/admin/pages/${page.public_id}`}
-                      onsubmit={`return confirm('${jsQuote(
+                      data-confirm={
                         menuRefs.has(page.id)
                           ? t('adminContent.pages.deleteLinkedConfirm')
-                          : t('adminContent.pages.deleteConfirm'),
-                      )}')`}
+                          : t('adminContent.pages.deleteConfirm')
+                      }
                     >
                       <input type="hidden" name="_action" value="delete" />
                       <button

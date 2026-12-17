@@ -1676,7 +1676,8 @@ const sections = [
     </dl>
   </section>
 
-  <script is:inline>
+  <script>
+    // @ts-nocheck -- plain-JS client script (annotations would ship to the browser)
     // Flash polish: fade the confirmation out, and strip any ?msg the URL still has
     // (e.g. from the reindex redirect) so a refresh doesn't re-show it.
     (function () {
@@ -1694,7 +1695,8 @@ const sections = [
     })();
   </script>
 
-  <script is:inline>
+  <script>
+    // @ts-nocheck -- plain-JS client script (annotations would ship to the browser)
     // Reindex in bounded Worker requests. The server also carries the cursor
     // through redirects, so without JS the same form becomes a Continue button.
     (function () {
@@ -1763,7 +1765,8 @@ const sections = [
     })();
   </script>
 
-  <script is:inline>
+  <script>
+    // @ts-nocheck -- plain-JS client script (annotations would ship to the browser)
     // The selected Lightning backend owns the required URL + credential pair.
     // Delegated events survive the settings section's inline-save replacement.
     (function () {
@@ -1790,19 +1793,23 @@ const sections = [
     })();
   </script>
 
-  <script
-    is:inline
+  <div
+    hidden
+    data-inline-save-msg
     data-msg-saved={t('adminSettings.inlineSave.saved')}
     data-msg-failed={t('adminSettings.inlineSave.failed')}
-  >
+  ></div>
+  <script>
+    // @ts-nocheck -- plain-JS client script (annotations would ship to the browser)
     // Inline saves (progressive enhancement). Without JS each section form POSTs
     // normally (303 + flash). With JS we submit in the background, then re-fetch the
     // page and swap just this section's freshly-rendered markup — so chips, inputs,
     // and toggles update without a full reload or losing your scroll position.
-    // The toast messages are this script element's data-msg-* attributes: it is the
-    // one element the section swaps never replace.
+    // The toast messages live on the hidden [data-inline-save-msg] element, which
+    // the section swaps never replace.
     (function () {
-      var msg = document.currentScript ? document.currentScript.dataset : {};
+      var el = document.querySelector('[data-inline-save-msg]');
+      var msg = el ? el.dataset : {};
       if (!window.fetch || !window.DOMParser) return;
       var path = location.pathname;
 
@@ -1869,7 +1876,8 @@ const sections = [
     })();
   </script>
 
-  <script is:inline>
+  <script>
+    // @ts-nocheck -- plain-JS client script (annotations would ship to the browser)
     // Email section: live-toggle the provider-specific block (Resend key vs the
     // Cloudflare note) as the dropdown changes, and send a test email inline.
     // Delegated from document so it survives the inline-save section swap.

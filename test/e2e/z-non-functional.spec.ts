@@ -27,6 +27,162 @@ async function signInAsAdmin(page: Page) {
   await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
 }
 
+async function installCspProbe(page: Page) {
+  await page.addInitScript(() => {
+    const bag = window as typeof window & { __cspViolations?: string[] };
+    bag.__cspViolations = [];
+    document.addEventListener(
+      "securitypolicyviolation",
+      (event) => {
+        bag.__cspViolations?.push(
+          `${event.violatedDirective} blocked ${event.blockedURI || "inline"} at ${event.sourceFile || "?"}:${event.lineNumber}`,
+        );
+      },
+      true,
+    );
+  });
+}
+
+async function assertNoCspViolations(page: Page, label: string) {
+  const violations = await page.evaluate(
+    () =>
+      (window as typeof window & { __cspViolations?: string[] })
+        .__cspViolations ?? [],
+  );
+  expect(violations, `CSP violations on ${label}`).toEqual([]);
+}
+
+async function auditContrast(page: Page, label: string) {
+  const violations = await page.evaluate(() => {
+    const issues: string[] = [];
+    const canvas = document.createElement("canvas");
+    canvas.width = 1;
+    canvas.height = 1;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return issues;
+
+    type Rgba = [number, number, number, number];
+    const cache = new Map<string, Rgba>();
+    const rgba = (value: string): Rgba => {
+      const cached = cache.get(value);
+      if (cached) return cached;
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = "rgba(0, 0, 0, 0)";
+      ctx.fillStyle = value;
+      ctx.fillRect(0, 0, 1, 1);
+      const data = ctx.getImageData(0, 0, 1, 1).data;
+      const out: Rgba = [data[0], data[1], data[2], data[3] / 255];
+      cache.set(value, out);
+      return out;
+    };
+    const blend = (top: Rgba, bottom: Rgba): Rgba => {
+      const alpha = top[3];
+      return [
+        top[0] * alpha + bottom[0] * (1 - alpha),
+        top[1] * alpha + bottom[1] * (1 - alpha),
+        top[2] * alpha + bottom[2] * (1 - alpha),
+        1,
+      ];
+    };
+    const luminance = ([r, g, b]: Rgba) => {
+      const channel = (value: number) => {
+        const c = value / 255;
+        return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+    };
+    const describe = (el: Element) => {
+      const name = el.getAttribute("name") ?? el.getAttribute("id") ?? "";
+      const cls =
+        el.getAttribute("class")?.trim().split(/\s+/).slice(0, 2).join(".") ??
+        "";
+      return `<${el.tagName.toLowerCase()}${name ? ` ${name}` : ""}${cls ? ` .${cls}` : ""}>`;
+    };
+
+    const walker = document.createTreeWalker(
+      document.body,
+      NodeFilter.SHOW_TEXT,
+    );
+    let node = walker.nextNode();
+    while (node) {
+      const current = node;
+      node = walker.nextNode();
+      const text = current.nodeValue?.replace(/\s+/g, " ").trim() ?? "";
+      const parent = current.parentElement;
+      if (!text || !parent) continue;
+      if (
+        parent.closest(
+          "script,style,noscript,template,option,optgroup,select,textarea",
+        )
+      )
+        continue;
+      if (
+        parent.closest(
+          'button[disabled], input[disabled], select[disabled], textarea[disabled], [aria-disabled="true"]',
+        )
+      )
+        continue;
+
+      let hidden = false;
+      let bgImage = false;
+      const chain: Element[] = [];
+      for (let el: Element | null = parent; el; el = el.parentElement) {
+        chain.push(el);
+        if (el.hasAttribute("hidden")) hidden = true;
+      }
+      if (hidden) continue;
+      const range = document.createRange();
+      range.selectNodeContents(current);
+      const rects = [...range.getClientRects()].filter(
+        (rect) => rect.width > 0 && rect.height > 0,
+      );
+      if (rects.length === 0) continue;
+
+      let background: Rgba = [255, 255, 255, 1];
+      for (const el of chain.reverse()) {
+        const style = getComputedStyle(el);
+        if (
+          style.visibility === "hidden" ||
+          style.visibility === "collapse" ||
+          Number.parseFloat(style.opacity) === 0
+        ) {
+          hidden = true;
+          break;
+        }
+        const color = rgba(style.backgroundColor);
+        if (color[3] > 0) background = blend(color, background);
+        if (style.backgroundImage && style.backgroundImage !== "none")
+          bgImage = true;
+      }
+      if (hidden || bgImage) continue;
+
+      const style = getComputedStyle(parent);
+      const rawFg = rgba(style.color);
+      const foreground: Rgba = rawFg[3] < 1 ? blend(rawFg, background) : rawFg;
+      const fontSize = Number.parseFloat(style.fontSize);
+      const weight = Number.parseInt(style.fontWeight, 10);
+      const large = fontSize >= 24 || (fontSize >= 18.66 && weight >= 700);
+      const threshold = large ? 3 : 4.5;
+      const l1 = luminance(foreground);
+      const l2 = luminance(background);
+      const ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      if (ratio + 0.01 < threshold) {
+        issues.push(
+          `${describe(parent)} "${text.slice(0, 32)}" contrast ${ratio.toFixed(2)}:1 < ${threshold}:1 (${style.color} on rgb(${background[0].toFixed(0)}, ${background[1].toFixed(0)}, ${background[2].toFixed(0)}))`,
+        );
+      }
+    }
+    if (issues.length > 40) {
+      return [
+        ...issues.slice(0, 40),
+        `... and ${issues.length - 40} more low-contrast text node(s)`,
+      ];
+    }
+    return issues;
+  });
+  expect(violations, `contrast violations on ${label}`).toEqual([]);
+}
+
 async function auditA11y(page: Page, label: string) {
   const violations = await page.evaluate(() => {
     const issues: string[] = [];
@@ -134,6 +290,8 @@ async function auditA11y(page: Page, label: string) {
     return issues;
   });
   expect(violations, `accessibility violations on ${label}`).toEqual([]);
+  await auditContrast(page, label);
+  await assertNoCspViolations(page, label);
 }
 
 async function assertNoHorizontalOverflow(page: Page, path: string) {
@@ -155,6 +313,7 @@ test("storefront pages meet baseline accessibility semantics", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
+  await installCspProbe(page);
   await ensureStoreReady(page);
 
   await page.goto("/products/merino-wool-beanie");
@@ -180,6 +339,7 @@ test("storefront pages meet baseline accessibility semantics", async ({
 
 test("admin pages meet baseline accessibility semantics", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
+  await installCspProbe(page);
   await ensureStoreReady(page);
   await signInAsAdmin(page);
 
@@ -197,12 +357,25 @@ test("admin pages meet baseline accessibility semantics", async ({ page }) => {
     expect(response?.status(), `${path} status`).toBe(200);
     await auditA11y(page, path);
   }
+
+  // Native confirm() cancellation leaves the row in place; the delegated
+  // data-confirm listener replaces inline onsubmit handlers blocked by CSP.
+  await page.goto("/admin/products");
+  const row = page
+    .locator("tbody tr")
+    .filter({ hasText: "E2E Members Product" });
+  await expect(row).toBeVisible();
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await row.getByRole("button", { name: "Delete" }).click();
+  await expect(row).toBeVisible();
+  await assertNoCspViolations(page, "admin destructive cancel");
 });
 
 test("storefront and admin pages fit narrow mobile viewports", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 375, height: 812 });
+  await installCspProbe(page);
   await ensureStoreReady(page);
 
   await page.goto("/products/merino-wool-beanie");
@@ -217,6 +390,7 @@ test("storefront and admin pages fit narrow mobile viewports", async ({
     "/not-a-route",
   ]) {
     await assertNoHorizontalOverflow(page, path);
+    await assertNoCspViolations(page, path);
   }
 
   await signInAsAdmin(page);
@@ -230,5 +404,55 @@ test("storefront and admin pages fit narrow mobile viewports", async ({
     "/admin/navigation",
   ]) {
     await assertNoHorizontalOverflow(page, path);
+    await assertNoCspViolations(page, path);
   }
+});
+
+test("cart drawer manages keyboard focus and restores it on close", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await installCspProbe(page);
+  await ensureStoreReady(page);
+
+  await page.goto("/products/merino-wool-beanie");
+  const addButton = page.getByRole("button", { name: "Add to cart" });
+  await addButton.click();
+  const drawer = page.getByRole("dialog", { name: "Cart" });
+  await expect(drawer).toBeVisible();
+  await expect(page.locator("[data-cart-close]")).toBeFocused();
+
+  // Shift+Tab from the first control wraps to the last focusable inside the
+  // dialog instead of escaping into the page behind the modal.
+  await page.keyboard.press("Shift+Tab");
+  const focusInsideDrawer = await page.evaluate(
+    () => !!document.activeElement?.closest("[data-cart-drawer]"),
+  );
+  expect(focusInsideDrawer).toBe(true);
+
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+  await expect(addButton).toBeFocused();
+  await assertNoCspViolations(page, "cart drawer keyboard flow");
+});
+
+test("checkout errors are announced", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await installCspProbe(page);
+  await ensureStoreReady(page);
+
+  await page.goto("/products/merino-wool-beanie");
+  await page.getByRole("button", { name: "Add to cart" }).click();
+  await expect(page.getByRole("dialog", { name: "Cart" })).toBeVisible();
+  await page.goto("/cart");
+  await page.getByRole("button", { name: /Demo checkout/ }).click();
+  await expect(page).toHaveURL(/\/pay\/otk_/);
+
+  await page.locator("#email").fill("buyer@example.com");
+  await page.locator("#outcome").selectOption("decline");
+  await page.getByRole("button", { name: /^Pay / }).click();
+  const alert = page.getByRole("alert");
+  await expect(alert).toBeVisible();
+  await expect(alert).toContainText(/declin/i);
+  await assertNoCspViolations(page, "demo decline error");
 });

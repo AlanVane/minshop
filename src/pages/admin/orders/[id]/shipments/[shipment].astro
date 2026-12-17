@@ -39,8 +39,6 @@ import type { MessageKey } from '../../../../../i18n';
 
 const i18n = Astro.locals.i18n;
 const { t, th, intl } = i18n;
-// Messages land inside single-quoted JS strings in inline confirm() handlers.
-const jsQuote = (value: string) => value.replace(/[\\']/g, '\\$&');
 
 // Label-attempt outcomes are stored codes; unknown ones are shown capitalised.
 const OUTCOME_LABELS: Record<string, MessageKey> = {
@@ -353,7 +351,7 @@ const systemSummary = items
             method="POST"
             action={`/api/admin/shipments/${shipment.public_id}`}
             class="mt-3"
-            onsubmit={`return confirm('${jsQuote(t('adminOrders.detail.markLabelRefundedConfirm'))}')`}
+            data-confirm={t('adminOrders.detail.markLabelRefundedConfirm')}
           >
             <input type="hidden" name="_action" value="label_mark_refunded" />
             <button class="rounded-md border border-line px-3 py-1.5 text-xs font-medium uppercase tracking-wider text-muted hover:border-brand">
@@ -409,7 +407,7 @@ const systemSummary = items
           <form
             method="POST"
             action={`/api/admin/shipments/${shipment.public_id}`}
-            onsubmit={`return confirm('${jsQuote(t('adminOrders.shipment.unfulfillConfirm'))}')`}
+            data-confirm={t('adminOrders.shipment.unfulfillConfirm')}
           >
             <input type="hidden" name="_action" value="unfulfill" />
             <button class="mt-2 text-xs uppercase tracking-widest text-gray-400 hover:text-red-600">
@@ -738,7 +736,7 @@ const systemSummary = items
           <form
             method="POST"
             action={`/api/admin/shipments/${shipment.public_id}`}
-            onsubmit={`return confirm('${jsQuote(t('adminOrders.shipment.cancelConfirm'))}')`}
+            data-confirm={t('adminOrders.shipment.cancelConfirm')}
           >
             <input type="hidden" name="_action" value="cancel_package" />
             <button class="rounded-md border border-red-300 px-4 py-2 text-xs font-medium uppercase tracking-wider text-red-700 hover:bg-red-50">

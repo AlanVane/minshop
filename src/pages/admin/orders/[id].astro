@@ -52,8 +52,6 @@ import type { MessageKey } from '../../../i18n';
 
 const i18n = Astro.locals.i18n;
 const { t, th, intl } = i18n;
-// Messages land inside single-quoted JS strings in inline confirm() handlers.
-const jsQuote = (s: string) => s.replace(/[\\']/g, '\\$&');
 
 // The route param is the order public ID — ord_ or a preserved legacy shape
 // (hex32/UUID). Numeric row ids are not accepted.
@@ -584,7 +582,7 @@ const willEmailCustomer =
                         method="POST"
                         action={`/api/admin/orders/${order.public_id}`}
                         class="space-y-2"
-                        onsubmit={`return confirm('${jsQuote(t('adminOrders.detail.clickDropRepushConfirm'))}')`}
+                        data-confirm={t('adminOrders.detail.clickDropRepushConfirm')}
                       >
                         <p class="text-xs text-gray-600">{t('adminOrders.detail.clickDropRepushHelp')}</p>
                         <button
@@ -622,7 +620,7 @@ const willEmailCustomer =
                 <form
                   method="POST"
                   action={`/api/admin/orders/${order.public_id}`}
-                  onsubmit={`return confirm('${jsQuote(t('adminOrders.detail.clickDropClearConfirm'))}')`}
+                  data-confirm={t('adminOrders.detail.clickDropClearConfirm')}
                 >
                   <button
                     type="submit"
@@ -1058,7 +1056,7 @@ const willEmailCustomer =
                   method="POST"
                   action={`/api/admin/orders/${order.public_id}`}
                   class="mt-2"
-                  onsubmit={`return confirm('${jsQuote(t('adminOrders.detail.notificationRetryConfirm'))}')`}
+                  data-confirm={t('adminOrders.detail.notificationRetryConfirm')}
                 >
                   <input type="hidden" name="_action" value="notification_retry" />
                   <input type="hidden" name="kind" value={row.kind} />
@@ -1087,7 +1085,7 @@ const willEmailCustomer =
         <form
           method="POST"
           action={`/api/admin/orders/${order.public_id}`}
-          onsubmit={`return confirm('${jsQuote(t('adminOrders.detail.reissueConfirm', { email: order.email ?? '' }))}')`}
+          data-confirm={t('adminOrders.detail.reissueConfirm', { email: order.email ?? '' })}
         >
           <input type="hidden" name="_action" value="reissue_link" />
           <button

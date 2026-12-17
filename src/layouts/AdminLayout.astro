@@ -241,5 +241,15 @@ const currentLabel = nav.find((n) => n.key === active)?.label ?? t('admin.nav.me
         <slot />
       </main>
     </div>
+    <script>
+      // Delegated confirmation for destructive admin forms. A delegated
+      // listener avoids inline event handlers, which a hash-based CSP blocks.
+      document.addEventListener('submit', (event) => {
+        const form = event.target;
+        if (!(form instanceof HTMLFormElement)) return;
+        const message = form.dataset.confirm;
+        if (message && !window.confirm(message)) event.preventDefault();
+      });
+    </script>
   </body>
 </html>

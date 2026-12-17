@@ -20,9 +20,6 @@ import {
 
 const { t, intl } = Astro.locals.i18n;
 const currency = getConfig().currency;
-// confirm() receives the message inside a single-quoted JS string in an
-// attribute, so a translation's apostrophe must not end that string.
-const jsString = (s: string) => s.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 
 // Auth: /admin + /api/admin are gated by src/middleware.ts. The admin password is
 // set in the first-run setup wizard (hashed in D1); Cloudflare Access at the edge
@@ -170,11 +167,11 @@ const arrow = (col: string) => (sort === col ? (dir === 'asc' ? ' ↑' : ' ↓')
                 <form
                   method="POST"
                   action={`/api/admin/products/${p.public_id}`}
-                  onsubmit={`return confirm('${jsString(
+                  data-confirm={
                     menuRefs.has(p.id)
                       ? t('adminProducts.list.confirmDeleteLinked')
-                      : t('adminProducts.list.confirmDelete'),
-                  )}')`}
+                      : t('adminProducts.list.confirmDelete')
+                  }
                 >
                   <input type="hidden" name="_action" value="delete" />
                   <button type="submit" class="text-red-600 hover:underline">
