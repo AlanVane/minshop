@@ -1148,6 +1148,444 @@ npx wrangler d1 execute DB --local --persist-to "$state_dir" --json \
   --command "SELECT provider_refunded_cents AS refunded, refunded_cents AS total, (SELECT COUNT(*) FROM refunds WHERE provider_event_id = 'evt_d1_refund') AS events FROM orders WHERE provider_session_id = 'cs_d1_webhook';" |
   node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s)[0].results[0];if(r.refunded!==500||r.total!==500||r.events!==1){console.error("refund webhook sync mismatch",r);process.exit(1)}})'
 
+# ── Admin route HTTP integration ──────────────────────────────────────────────
+# Exercise the admin gate, setup/login/logout sessions, CSRF origin guard,
+# order money/fulfillment actions, and catalog/content create-save-delete
+# routes through real HTTP requests against the built Worker.
+admin_origin="http://127.0.0.1:$test_port"
+
+admin_sql_value() {
+  local sql="$1" column="$2"
+  npx wrangler d1 execute DB --local --persist-to "$state_dir" --json --command "$sql" |
+    node -e '
+      let s = "";
+      process.stdin.on("data", d => s += d).on("end", () => {
+        const rows = JSON.parse(s)[0]?.results ?? [];
+        const value = rows[0]?.[process.argv[1]];
+        if (value === undefined || value === null) {
+          console.error("missing SQL value", process.argv[1], rows);
+          process.exit(1);
+        }
+        process.stdout.write(String(value));
+      });
+    ' "$column"
+}
+
+admin_check_sql() {
+  local sql="$1" code="$2"
+  npx wrangler d1 execute DB --local --persist-to "$state_dir" --json --command "$sql" |
+    node -e '
+      let s = "";
+      process.stdin.on("data", d => s += d).on("end", () => {
+        const rows = JSON.parse(s)[0]?.results ?? [];
+        const row = rows[0] ?? {};
+        const fail = (message) => { console.error(message, row); process.exit(1); };
+        new Function("r", "fail", process.argv[1])(row, fail);
+      });
+    ' "$code"
+}
+
+admin_request() {
+  local jar="$1" path="$2"
+  shift 2
+  local args=(--max-time 30 --silent --show-error --cookie-jar "$jar"
+    --dump-header "$state_dir/admin-last-headers.txt"
+    --output "$state_dir/admin-last-body.txt"
+    --write-out '%{http_code} %{redirect_url}'
+    -H "origin: $admin_origin")
+  if [[ -f "$jar" ]]; then args+=(--cookie "$jar"); fi
+  curl "${args[@]}" "$@" "$admin_origin$path"
+}
+
+# Bootstrap mode before a password is set: the page redirects to setup and the
+# admin API rejects without a credential.
+bootstrap_admin="$(admin_request "$state_dir/admin-bootstrap-jar.txt" /admin)"
+if [[ "$bootstrap_admin" != "303 $admin_origin/admin/setup" ]]; then
+  echo "D1 integration failed: bootstrap /admin returned '$bootstrap_admin'" >&2
+  exit 1
+fi
+bootstrap_api_status="$(curl --max-time 30 --silent --output /dev/null --write-out '%{http_code}' \
+  "$admin_origin/api/admin/products")"
+if [[ "$bootstrap_api_status" != "401" ]]; then
+  echo "D1 integration failed: bootstrap admin API returned HTTP $bootstrap_api_status (expected 401)" >&2
+  exit 1
+fi
+
+# Complete the setup wizard: it hashes the password, marks setup done, and
+# auto-logs the operator in.
+admin_setup_jar="$state_dir/admin-setup-cookies.txt"
+setup_result="$(admin_request "$admin_setup_jar" /admin/setup \
+  -H 'content-type: application/x-www-form-urlencoded' \
+  --data 'store_name=Integration+Store&time_zone=UTC&admin_password=integration-admin-pw')"
+if [[ "$setup_result" != "303 $admin_origin/admin?msg=setup-complete" ]]; then
+  echo "D1 integration failed: admin setup returned '$setup_result'" >&2
+  exit 1
+fi
+if ! grep -q 'admin_session' "$admin_setup_jar"; then
+  echo "D1 integration failed: admin setup did not issue an admin session" >&2
+  exit 1
+fi
+admin_check_sql "SELECT value FROM settings WHERE key = 'admin_password_hash';" \
+  'if (!r.value?.startsWith("pbkdf2$")) fail("admin password was not stored as a hash");'
+
+setup_home_status="$(curl --max-time 30 --silent --output /dev/null --cookie "$admin_setup_jar" \
+  --write-out '%{http_code}' "$admin_origin/admin")"
+if [[ "$setup_home_status" != "200" ]]; then
+  echo "D1 integration failed: setup auto-session could not read /admin (HTTP $setup_home_status)" >&2
+  exit 1
+fi
+
+# Logout is POST-only and clears the session cookie; the API must reject the
+# session afterwards.
+logout_result="$(admin_request "$admin_setup_jar" /admin/logout -X POST \
+  -H 'content-type: application/x-www-form-urlencoded' --data '')"
+if [[ "$logout_result" != "303 $admin_origin/admin/login" ]]; then
+  echo "D1 integration failed: admin logout returned '$logout_result'" >&2
+  exit 1
+fi
+after_logout_api="$(curl --max-time 30 --silent --output /dev/null --cookie "$admin_setup_jar" \
+  --write-out '%{http_code}' "$admin_origin/api/admin/products")"
+if [[ "$after_logout_api" != "401" ]]; then
+  echo "D1 integration failed: logged-out admin session still reached the API (HTTP $after_logout_api)" >&2
+  exit 1
+fi
+
+# Wrong password stays on the login form and sets no session; the right
+# password redirects to /admin with a signed cookie.
+admin_jar="$state_dir/admin-login-cookies.txt"
+wrong_login="$(admin_request "$admin_jar" /admin/login \
+  -H 'content-type: application/x-www-form-urlencoded' --data 'password=wrong-password')"
+if [[ "$wrong_login" != 200* ]]; then
+  echo "D1 integration failed: wrong admin login returned '$wrong_login' (expected 200)" >&2
+  exit 1
+fi
+if grep -qi '^set-cookie: admin_session=' "$state_dir/admin-last-headers.txt"; then
+  echo "D1 integration failed: wrong admin password still issued a session cookie" >&2
+  exit 1
+fi
+correct_login="$(admin_request "$admin_jar" /admin/login \
+  -H 'content-type: application/x-www-form-urlencoded' --data 'password=integration-admin-pw')"
+if [[ "$correct_login" != "303 $admin_origin/admin" ]]; then
+  echo "D1 integration failed: admin login returned '$correct_login'" >&2
+  exit 1
+fi
+if ! grep -q 'admin_session' "$admin_jar"; then
+  echo "D1 integration failed: admin login did not persist a session cookie" >&2
+  exit 1
+fi
+
+no_cookie_api="$(curl --max-time 30 --silent --output /dev/null --write-out '%{http_code}' \
+  "$admin_origin/api/admin/products")"
+if [[ "$no_cookie_api" != "401" ]]; then
+  echo "D1 integration failed: unauthenticated admin API returned HTTP $no_cookie_api" >&2
+  exit 1
+fi
+forged_cookie_api="$(curl --max-time 30 --silent --output /dev/null --write-out '%{http_code}' \
+  --cookie 'admin_session=v1.9999999999.aaaaaaaaaaaaaaaa.ffff' \
+  "$admin_origin/api/admin/products")"
+if [[ "$forged_cookie_api" != "401" ]]; then
+  echo "D1 integration failed: forged admin session reached the API (HTTP $forged_cookie_api)" >&2
+  exit 1
+fi
+admin_home_status="$(curl --max-time 30 --silent --output /dev/null --cookie "$admin_jar" \
+  --write-out '%{http_code}' "$admin_origin/admin")"
+if [[ "$admin_home_status" != "200" ]]; then
+  echo "D1 integration failed: authenticated /admin returned HTTP $admin_home_status" >&2
+  exit 1
+fi
+media_list="$(curl --max-time 30 --fail --silent --show-error --cookie "$admin_jar" \
+  "$admin_origin/api/admin/media?limit=1")"
+node -e '
+  const body = JSON.parse(process.argv[1]);
+  if (!Array.isArray(body.media) || typeof body.total !== "number") {
+    throw new Error("authenticated admin media API shape is wrong");
+  }
+' "$media_list"
+
+# Cookie-authenticated admin form POSTs still require a same-origin Origin.
+csrf_status="$(curl --max-time 30 --silent --output /dev/null --write-out '%{http_code}' \
+  --cookie "$admin_jar" -H 'content-type: application/x-www-form-urlencoded' \
+  --data '_action=delete' "$admin_origin/api/admin/products")"
+if [[ "$csrf_status" != "403" ]]; then
+  echo "D1 integration failed: cross-origin admin form POST returned HTTP $csrf_status" >&2
+  exit 1
+fi
+
+# Admin product create / stale-edit CAS / update / delete.
+product_create="$(admin_request "$admin_jar" /api/admin/products \
+  -H 'content-type: application/x-www-form-urlencoded' \
+  --data 'name=Admin+Route+Product&price=12.34&stock=5&active=on&requires_shipping=on&slug=admin-route-product')"
+if [[ "$product_create" != "303 $admin_origin/admin/products" ]]; then
+  echo "D1 integration failed: admin product create returned '$product_create'" >&2
+  exit 1
+fi
+admin_check_sql "SELECT public_id, price_cents, stock, active, requires_shipping FROM products WHERE slug = 'admin-route-product';" \
+  'if (!r.public_id?.startsWith("prod_") || r.price_cents !== 1234 || r.stock !== 5 || r.active !== 1 || r.requires_shipping !== 1) fail("created product mismatch");'
+route_product_id="$(admin_sql_value "SELECT public_id FROM products WHERE slug = 'admin-route-product';" public_id)"
+route_product_updated_at="$(admin_sql_value "SELECT updated_at FROM products WHERE slug = 'admin-route-product';" updated_at)"
+stale_product_update="$(admin_request "$admin_jar" "/api/admin/products/$route_product_id" \
+  -H 'content-type: application/x-www-form-urlencoded' \
+  --data 'name=Stale+Name&price=99.99&stock=9&active=on&requires_shipping=on&slug=admin-route-product' \
+  --data-urlencode "updated_at=2000-01-01 00:00:00.000")"
+if [[ "$stale_product_update" != "303 $admin_origin/admin/products/$route_product_id/edit?error="* ]]; then
+  echo "D1 integration failed: stale product update did not surface a conflict: '$stale_product_update'" >&2
+  exit 1
+fi
+product_update="$(admin_request "$admin_jar" "/api/admin/products/$route_product_id" \
+  -H 'content-type: application/x-www-form-urlencoded' \
+  --data 'name=Admin+Route+Product+Updated&price=19.99&stock=7&active=on&requires_shipping=on&slug=admin-route-product' \
+  --data-urlencode "updated_at=$route_product_updated_at")"
+if [[ "$product_update" != "303 $admin_origin/admin/products" ]]; then
+  echo "D1 integration failed: admin product update returned '$product_update'" >&2
+  exit 1
+fi
+admin_check_sql "SELECT name, price_cents, stock FROM products WHERE slug = 'admin-route-product';" \
+  'if (r.name !== "Admin Route Product Updated" || r.price_cents !== 1999 || r.stock !== 7) fail("updated product mismatch");'
+product_delete="$(admin_request "$admin_jar" "/api/admin/products/$route_product_id" \
+  -H 'content-type: application/x-www-form-urlencoded' --data '_action=delete')"
+if [[ "$product_delete" != "303 $admin_origin/admin/products" ]]; then
+  echo "D1 integration failed: admin product delete returned '$product_delete'" >&2
+  exit 1
+fi
+admin_check_sql "SELECT COUNT(*) AS n FROM products WHERE slug = 'admin-route-product';" \
+  'if (r.n !== 0) fail("deleted product row still exists");'
+
+# Admin category create / update / delete.
+category_create="$(admin_request "$admin_jar" /api/admin/categories \
+  -H 'content-type: application/x-www-form-urlencoded' \
+  --data 'name=Admin+Route+Category&slug=admin-route-category&robots_index=on')"
+if [[ "$category_create" != "303 $admin_origin/admin/categories" ]]; then
+  echo "D1 integration failed: admin category create returned '$category_create'" >&2
+  exit 1
+fi
+admin_check_sql "SELECT public_id, name, robots_index FROM categories WHERE slug = 'admin-route-category';" \
+  'if (!r.public_id?.startsWith("cat_") || r.name !== "Admin Route Category" || r.robots_index !== 1) fail("created category mismatch");'
+route_category_id="$(admin_sql_value "SELECT public_id FROM categories WHERE slug = 'admin-route-category';" public_id)"
+category_update="$(admin_request "$admin_jar" "/api/admin/categories/$route_category_id" \
+  -H 'content-type: application/x-www-form-urlencoded' \
+  --data 'name=Admin+Route+Category+Renamed&slug=admin-route-category&robots_index=on')"
+if [[ "$category_update" != "303 $admin_origin/admin/categories" ]]; then
+  echo "D1 integration failed: admin category update returned '$category_update'" >&2
+  exit 1
+fi
+admin_check_sql "SELECT name FROM categories WHERE slug = 'admin-route-category';" \
+  'if (r.name !== "Admin Route Category Renamed") fail("updated category mismatch");'
+category_delete="$(admin_request "$admin_jar" "/api/admin/categories/$route_category_id" \
+  -H 'content-type: application/x-www-form-urlencoded' --data '_action=delete')"
+if [[ "$category_delete" != "303 $admin_origin/admin/categories" ]]; then
+  echo "D1 integration failed: admin category delete returned '$category_delete'" >&2
+  exit 1
+fi
+admin_check_sql "SELECT COUNT(*) AS n FROM categories WHERE slug = 'admin-route-category';" \
+  'if (r.n !== 0) fail("deleted category row still exists");'
+
+# Admin page create draft / save publish / delete.
+page_create="$(admin_request "$admin_jar" /api/admin/pages \
+  -H 'content-type: application/x-www-form-urlencoded' \
+  --data 'title=Admin+Route+Page&slug=admin-route-page')"
+if [[ "$page_create" != "303 $admin_origin/admin/pages/page_"*"/edit" ]]; then
+  echo "D1 integration failed: admin page create returned '$page_create'" >&2
+  exit 1
+fi
+admin_check_sql "SELECT public_id, title, published FROM pages WHERE slug = 'admin-route-page';" \
+  'if (!r.public_id?.startsWith("page_") || r.title !== "Admin Route Page" || r.published !== 0) fail("created page mismatch");'
+route_page_id="$(admin_sql_value "SELECT public_id FROM pages WHERE slug = 'admin-route-page';" public_id)"
+page_save="$(admin_request "$admin_jar" "/api/admin/pages/$route_page_id" \
+  -H 'content-type: application/x-www-form-urlencoded' \
+  --data 'title=Admin+Route+Page&slug=admin-route-page&body_markdown=Hello+from+admin&layout=standard&published=on')"
+if [[ "$page_save" != "303 $admin_origin/admin/pages/$route_page_id/edit?saved=1" ]]; then
+  echo "D1 integration failed: admin page save returned '$page_save'" >&2
+  exit 1
+fi
+admin_check_sql "SELECT published, body_markdown FROM pages WHERE slug = 'admin-route-page';" \
+  'if (r.published !== 1 || r.body_markdown !== "Hello from admin") fail("saved page mismatch");'
+page_delete="$(admin_request "$admin_jar" "/api/admin/pages/$route_page_id" \
+  -H 'content-type: application/x-www-form-urlencoded' --data '_action=delete')"
+if [[ "$page_delete" != "303 $admin_origin/admin/pages" ]]; then
+  echo "D1 integration failed: admin page delete returned '$page_delete'" >&2
+  exit 1
+fi
+admin_check_sql "SELECT COUNT(*) AS n FROM pages WHERE slug = 'admin-route-page';" \
+  'if (r.n !== 0) fail("deleted page row still exists");'
+
+# Admin order actions run against a freshly settled Stripe order (2000 minor
+# units) so the refund ledger has room to exercise manual recording, voids,
+# provider sync, over-refund review, and fulfillment.
+cat >"$state_dir/stripe-admin-order.json" <<'JSON'
+{"id":"evt_d1_admin_paid","object":"event","type":"checkout.session.completed","data":{"object":{"id":"cs_d1_admin","object":"checkout.session","payment_status":"paid","status":"complete","amount_total":2000,"currency":"gbp","payment_intent":"pi_d1_admin","customer_details":{"email":"admin-route@example.com"},"metadata":{}}}}
+JSON
+stripe_post "$state_dir/stripe-admin-order.json" "/api/webhook/stripe"
+admin_order_public_id="$(admin_sql_value "SELECT public_id FROM orders WHERE provider_session_id = 'cs_d1_admin';" public_id)"
+admin_order_row="$(admin_sql_value "SELECT id FROM orders WHERE provider_session_id = 'cs_d1_admin';" id)"
+admin_order_path="/api/admin/orders/$admin_order_public_id"
+admin_order_back="303 $admin_origin/admin/orders/$admin_order_public_id"
+
+unknown_action="$(admin_request "$admin_jar" "$admin_order_path" \
+  -H 'content-type: application/x-www-form-urlencoded' --data '_action=unknown_route_action')"
+if [[ "$unknown_action" != "$admin_order_back?error="* ]]; then
+  echo "D1 integration failed: unknown order action returned '$unknown_action'" >&2
+  exit 1
+fi
+
+record_refund="$(admin_request "$admin_jar" "$admin_order_path" \
+  -H 'content-type: application/x-www-form-urlencoded' \
+  --data '_action=record_refund&amount=5.00&note=first&reason=route+test&refund_nonce=route-nonce-1')"
+if [[ "$record_refund" != "$admin_order_back" ]]; then
+  echo "D1 integration failed: record_refund returned '$record_refund'" >&2
+  exit 1
+fi
+admin_check_sql "SELECT provider_refunded_cents AS provider, external_refunded_cents AS external_refunded, refunded_cents AS total, status FROM orders WHERE id = $admin_order_row;" \
+  'if (r.provider !== 0 || r.external_refunded !== 500 || r.total !== 500 || r.status !== "paid") fail("record_refund totals mismatch");'
+admin_check_sql "SELECT public_id, kind, status, amount_cents, note, reason, created_by, idempotency_key FROM refunds WHERE order_id = $admin_order_row ORDER BY id DESC LIMIT 1;" \
+  'if (!r.public_id?.startsWith("rfnd_") || r.kind !== "manual_external" || r.status !== "succeeded" || r.amount_cents !== 500 || r.note !== "first" || r.reason !== "route test" || r.created_by !== "admin" || !r.idempotency_key.endsWith(":500:first:route-nonce-1")) fail("record_refund ledger mismatch");'
+first_refund_id="$(admin_sql_value "SELECT public_id FROM refunds WHERE order_id = $admin_order_row ORDER BY id DESC LIMIT 1;" public_id)"
+
+duplicate_refund="$(admin_request "$admin_jar" "$admin_order_path" \
+  -H 'content-type: application/x-www-form-urlencoded' \
+  --data '_action=record_refund&amount=5.00&note=first&reason=route+test&refund_nonce=route-nonce-1')"
+if [[ "$duplicate_refund" != "$admin_order_back?error="* ]]; then
+  echo "D1 integration failed: duplicate record_refund was not refused: '$duplicate_refund'" >&2
+  exit 1
+fi
+admin_check_sql "SELECT external_refunded_cents AS external_refunded, (SELECT COUNT(*) FROM refunds WHERE order_id = $admin_order_row) AS refunds FROM orders WHERE id = $admin_order_row;" \
+  'if (r.external_refunded !== 500 || r.refunds !== 1) fail("duplicate record_refund was not collapsed");'
+
+zero_refund="$(admin_request "$admin_jar" "$admin_order_path" \
+  -H 'content-type: application/x-www-form-urlencoded' \
+  --data '_action=record_refund&amount=0&note=zero&refund_nonce=zero-1')"
+if [[ "$zero_refund" != "$admin_order_back?error="* ]]; then
+  echo "D1 integration failed: zero record_refund was accepted: '$zero_refund'" >&2
+  exit 1
+fi
+over_balance_refund="$(admin_request "$admin_jar" "$admin_order_path" \
+  -H 'content-type: application/x-www-form-urlencoded' \
+  --data '_action=record_refund&amount=99.00&note=too-much&refund_nonce=over-1')"
+if [[ "$over_balance_refund" != "$admin_order_back?error="* ]]; then
+  echo "D1 integration failed: over-balance record_refund was accepted: '$over_balance_refund'" >&2
+  exit 1
+fi
+admin_check_sql "SELECT external_refunded_cents AS external_refunded, (SELECT COUNT(*) FROM refunds WHERE order_id = $admin_order_row) AS refunds FROM orders WHERE id = $admin_order_row;" \
+  'if (r.external_refunded !== 500 || r.refunds !== 1) fail("invalid record_refund changed the ledger");'
+
+refund_guard="$(admin_request "$admin_jar" "$admin_order_path" \
+  -H 'content-type: application/x-www-form-urlencoded' --data '_action=refund')"
+if [[ "$refund_guard" != "$admin_order_back?error="* ]]; then
+  echo "D1 integration failed: provider refund bypassed the manual-refund guard: '$refund_guard'" >&2
+  exit 1
+fi
+
+void_refund="$(admin_request "$admin_jar" "$admin_order_path" \
+  -H 'content-type: application/x-www-form-urlencoded' \
+  --data "_action=void_refund&refund_id=$first_refund_id&reason=typo&refund_nonce=void-1")"
+if [[ "$void_refund" != "$admin_order_back" ]]; then
+  echo "D1 integration failed: void_refund returned '$void_refund'" >&2
+  exit 1
+fi
+admin_check_sql "SELECT external_refunded_cents AS external_refunded, refunded_cents AS total, status FROM orders WHERE id = $admin_order_row;" \
+  'if (r.external_refunded !== 0 || r.total !== 0 || r.status !== "paid") fail("void_refund totals mismatch");'
+admin_check_sql "SELECT (SELECT COUNT(*) FROM refunds WHERE order_id = $admin_order_row) AS n, (SELECT kind FROM refunds WHERE order_id = $admin_order_row ORDER BY id DESC LIMIT 1) AS kind, (SELECT amount_cents FROM refunds WHERE order_id = $admin_order_row ORDER BY id DESC LIMIT 1) AS amount, (SELECT reverses_refund_id FROM refunds WHERE order_id = $admin_order_row ORDER BY id DESC LIMIT 1) AS reverses, (SELECT id FROM refunds WHERE public_id = '$first_refund_id') AS original_id;" \
+  'if (r.n !== 2 || r.kind !== "manual_reversal" || r.amount !== -500 || r.reverses !== r.original_id) fail("void_refund ledger mismatch");'
+void_duplicate="$(admin_request "$admin_jar" "$admin_order_path" \
+  -H 'content-type: application/x-www-form-urlencoded' \
+  --data "_action=void_refund&refund_id=$first_refund_id&reason=again")"
+if [[ "$void_duplicate" != "$admin_order_back?error="* ]]; then
+  echo "D1 integration failed: duplicate void_refund was not refused: '$void_duplicate'" >&2
+  exit 1
+fi
+admin_check_sql "SELECT COUNT(*) AS n FROM refunds WHERE order_id = $admin_order_row;" \
+  'if (r.n !== 2) fail("duplicate void_refund added a ledger row");'
+
+sync_one="$(admin_request "$admin_jar" "$admin_order_path" \
+  -H 'content-type: application/x-www-form-urlencoded' \
+  --data '_action=sync_refund&amount=6.00&reason=manual+sync&refund_nonce=sync-1')"
+if [[ "$sync_one" != "$admin_order_back" ]]; then
+  echo "D1 integration failed: sync_refund returned '$sync_one'" >&2
+  exit 1
+fi
+admin_check_sql "SELECT provider_refunded_cents AS provider, external_refunded_cents AS external_refunded, refunded_cents AS total, status FROM orders WHERE id = $admin_order_row;" \
+  'if (r.provider !== 600 || r.external_refunded !== 0 || r.total !== 600 || r.status !== "paid") fail("sync_refund totals mismatch");'
+admin_check_sql "SELECT kind, amount_cents, status, reason, created_by FROM refunds WHERE order_id = $admin_order_row ORDER BY id DESC LIMIT 1;" \
+  'if (r.kind !== "provider_sync" || r.amount_cents !== 600 || r.status !== "succeeded" || r.reason !== "manual sync" || r.created_by !== "admin") fail("sync_refund ledger mismatch");'
+
+sync_duplicate="$(admin_request "$admin_jar" "$admin_order_path" \
+  -H 'content-type: application/x-www-form-urlencoded' \
+  --data '_action=sync_refund&amount=6.00&reason=manual+sync&refund_nonce=sync-2')"
+if [[ "$sync_duplicate" != "$admin_order_back?error="* ]]; then
+  echo "D1 integration failed: no-op sync_refund was not refused: '$sync_duplicate'" >&2
+  exit 1
+fi
+sync_over_total="$(admin_request "$admin_jar" "$admin_order_path" \
+  -H 'content-type: application/x-www-form-urlencoded' \
+  --data '_action=sync_refund&amount=25.00&reason=over&refund_nonce=sync-over')"
+if [[ "$sync_over_total" != "$admin_order_back?error="* ]]; then
+  echo "D1 integration failed: sync_refund above the order total was accepted: '$sync_over_total'" >&2
+  exit 1
+fi
+admin_check_sql "SELECT provider_refunded_cents AS provider, (SELECT COUNT(*) FROM refunds WHERE order_id = $admin_order_row) AS refunds FROM orders WHERE id = $admin_order_row;" \
+  'if (r.provider !== 600 || r.refunds !== 3) fail("no-op or over-total sync_refund changed the ledger");'
+
+record_conflict="$(admin_request "$admin_jar" "$admin_order_path" \
+  -H 'content-type: application/x-www-form-urlencoded' \
+  --data '_action=record_refund&amount=8.00&note=conflict&refund_nonce=conflict-1')"
+if [[ "$record_conflict" != "$admin_order_back" ]]; then
+  echo "D1 integration failed: conflict-setup record_refund returned '$record_conflict'" >&2
+  exit 1
+fi
+admin_check_sql "SELECT provider_refunded_cents AS provider, external_refunded_cents AS external_refunded, refunded_cents AS total, status FROM orders WHERE id = $admin_order_row;" \
+  'if (r.provider !== 600 || r.external_refunded !== 800 || r.total !== 1400 || r.status !== "paid") fail("conflict setup totals mismatch");'
+
+sync_conflict="$(admin_request "$admin_jar" "$admin_order_path" \
+  -H 'content-type: application/x-www-form-urlencoded' \
+  --data '_action=sync_refund&amount=15.00&reason=conflict+sync&refund_nonce=sync-conflict-1')"
+if [[ "$sync_conflict" != "$admin_order_back?error="* ]]; then
+  echo "D1 integration failed: over-refund sync did not report a conflict: '$sync_conflict'" >&2
+  exit 1
+fi
+admin_check_sql "SELECT provider_refunded_cents AS provider, external_refunded_cents AS external_refunded, refunded_cents AS total, status, refund_review_reason AS review_reason, refund_reviewed_at AS reviewed_at FROM orders WHERE id = $admin_order_row;" \
+  'if (r.provider !== 1500 || r.external_refunded !== 800 || r.total !== 2000 || r.status !== "refunded" || r.review_reason !== "exceeds_order_total" || r.reviewed_at !== null) fail("over-refund conflict did not open review");'
+admin_check_sql "SELECT kind, amount_cents FROM refunds WHERE order_id = $admin_order_row ORDER BY id DESC LIMIT 1;" \
+  'if (r.kind !== "provider_sync" || r.amount_cents !== 900) fail("over-refund sync delta mismatch");'
+
+review_refund="$(admin_request "$admin_jar" "$admin_order_path" \
+  -H 'content-type: application/x-www-form-urlencoded' --data '_action=review_refund')"
+if [[ "$review_refund" != "$admin_order_back" ]]; then
+  echo "D1 integration failed: review_refund returned '$review_refund'" >&2
+  exit 1
+fi
+admin_check_sql "SELECT refund_review_reason AS review_reason, refund_reviewed_at AS reviewed_at, refund_reviewed_by AS reviewed_by FROM orders WHERE id = $admin_order_row;" \
+  'if (r.review_reason !== "exceeds_order_total" || r.reviewed_at === null || r.reviewed_by !== "admin") fail("review_refund did not acknowledge");'
+
+# Admin package creation, manual fulfillment, and unfulfillment on the demo
+# order from the checkout section above.
+demo_order_row="$(admin_sql_value "SELECT id FROM orders WHERE public_id = '$order_id';" id)"
+demo_item_id="$(admin_sql_value "SELECT id FROM order_items WHERE order_id = $demo_order_row AND requires_shipping = 1 ORDER BY id LIMIT 1;" id)"
+create_package="$(admin_request "$admin_jar" "/api/admin/orders/$order_id/shipments" \
+  -H 'content-type: application/x-www-form-urlencoded' \
+  --data "_action=create_package&quantity_$demo_item_id=1")"
+if [[ "$create_package" != "303 $admin_origin/admin/orders/$order_id/shipments/shp_"* ]]; then
+  echo "D1 integration failed: admin package create returned '$create_package'" >&2
+  exit 1
+fi
+admin_check_sql "SELECT COUNT(*) AS shipments, (SELECT SUM(si.quantity) FROM shipment_items si JOIN shipments s ON s.id = si.shipment_id WHERE s.order_id = $demo_order_row) AS units, (SELECT status FROM shipments WHERE order_id = $demo_order_row LIMIT 1) AS status FROM shipments WHERE order_id = $demo_order_row;" \
+  'if (r.shipments !== 1 || r.units !== 1 || r.status !== "pending") fail("admin package create mismatch");'
+fulfill_result="$(admin_request "$admin_jar" "/api/admin/orders/$order_id" \
+  -H 'content-type: application/x-www-form-urlencoded' \
+  --data '_action=fulfill&carrier=other&tracking_number=ROUTETRACK1')"
+if [[ "$fulfill_result" != "303 $admin_origin/admin/orders/$order_id" ]]; then
+  echo "D1 integration failed: admin fulfill returned '$fulfill_result'" >&2
+  exit 1
+fi
+admin_check_sql "SELECT o.fulfillment_status AS fulfillment_status, o.tracking_carrier AS carrier, o.tracking_number AS tracking, o.fulfilled_at IS NOT NULL AS fulfilled, s.status AS shipment_status, s.tracking_number AS shipment_tracking FROM orders o JOIN shipments s ON s.order_id = o.id WHERE o.id = $demo_order_row;" \
+  'if (r.fulfillment_status !== "fulfilled" || r.carrier !== "other" || r.tracking !== "ROUTETRACK1" || r.fulfilled !== 1 || r.shipment_status !== "shipped" || r.shipment_tracking !== "ROUTETRACK1") fail("admin fulfill mismatch");'
+unfulfill_result="$(admin_request "$admin_jar" "/api/admin/orders/$order_id" \
+  -H 'content-type: application/x-www-form-urlencoded' --data '_action=unfulfill')"
+if [[ "$unfulfill_result" != "303 $admin_origin/admin/orders/$order_id" ]]; then
+  echo "D1 integration failed: admin unfulfill returned '$unfulfill_result'" >&2
+  exit 1
+fi
+admin_check_sql "SELECT o.fulfillment_status AS fulfillment_status, o.tracking_number AS tracking, o.fulfilled_at AS fulfilled_at, s.status AS shipment_status, s.tracking_number AS shipment_tracking FROM orders o JOIN shipments s ON s.order_id = o.id WHERE o.id = $demo_order_row;" \
+  'if (r.fulfillment_status !== "unfulfilled" || r.tracking !== null || r.fulfilled_at !== null || r.shipment_status !== "pending" || r.shipment_tracking !== null) fail("admin unfulfill mismatch");'
+
 # The cron handler only exists because wrangler `main` points at src/worker.ts
 # and the Astro adapter bundles it. If an adapter upgrade stops honouring that,
 # the build still succeeds and every scheduled sweep silently stops running —

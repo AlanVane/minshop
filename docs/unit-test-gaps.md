@@ -220,3 +220,11 @@
 - [x] 展示加载与组件分支：新增 `storefront/productDetail.test.ts`，补充 `checkout/DemoCheckout.test.ts`
 
 覆盖率：Statements 98.31%、Branches 97.00%、Functions 97.93%、Lines 98.65%（201 个测试文件 / 2441 个测试）。剩余低分支项主要是防御性不可达分支、Astro 模板条件渲染分支和少量未改动的 DB/界面辅助函数。
+
+## Admin 路由层 HTTP 集成（2026-12-17）
+
+`test/integration/d1-integration.sh` 新增真实 Worker HTTP 集成段，覆盖：
+
+- 管理端门禁与认证：bootstrap 重定向与 API 401、`/admin/setup` 设置密码并自动签发会话、`/admin/logout` 清除会话、错误密码不签发 cookie、正确密码登录、无 cookie/伪造 cookie 401、同源表单 CSRF 403。
+- 订单路由动作：未知 action、`record_refund` 的记录/重放/零额/超余额校验与 `refund` 手记退款守卫、`void_refund` 撤销与重复拒绝、`sync_refund` 同步/无变化/超总额/超额冲突开启 review、`review_refund` 确认；`/api/admin/orders/:id/shipments` 创建包裹、`fulfill`/`unfulfill` 投影。
+- 后台 CRUD 路由：商品创建/乐观锁过期拒绝/更新/删除，分类创建/更新/删除，页面草稿创建/保存发布/删除。
