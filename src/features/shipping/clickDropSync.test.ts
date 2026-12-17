@@ -21,10 +21,17 @@ vi.mock("../settings/db.ts", () => ({
   getStoreSettings: vi.fn(async () => ({})),
 }));
 
-import { syncOneClickDropOrder } from "./clickDropSync.ts";
+import {
+  syncOneClickDropOrder,
+  syncPendingClickDropOrders,
+} from "./clickDropSync.ts";
 import { listOrdersAwaitingClickDropSync } from "./clickDropSyncStore.ts";
 import { fulfillOrder, getOrder } from "../orders/db.ts";
 import { listRemainingOrderItems, listShipments } from "../shipments/db.ts";
+import { deliverOrderNotifications } from "../email/outbox.ts";
+import { shouldSendCustomerOrderEmail } from "../email/orderPolicy.ts";
+import { getEmailProvider } from "../email";
+import { getStoreSettings } from "../settings/db.ts";
 
 let db: D1Database;
 let statements: string[];
@@ -372,5 +379,244 @@ describe("syncOneClickDropOrder on a deleted Click & Drop order", () => {
     expect(outcome).toMatchObject({ status: "error", uncertain: true });
     expect(store.deadMarks()).toBe(0);
     expect(rows[0]!.click_drop_sync_dead_at).toBeNull();
+  });
+});
+
+describe("syncOneClickDropOrder remaining branches", () => {
+  it("skips an unpaid order without fetching or recording an attempt", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const outcome = await syncOneClickDropOrder(
+      db,
+      "key",
+      makeOrder({ status: "pending" }),
+    );
+    expect(outcome).toMatchObject({ status: "skipped" });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(recordedAttempt()).toBe(false);
+  });
+
+  it("maps a definite non-404 provider error to an error outcome with backoff", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("denied", { status: 401 })),
+    );
+    const outcome = await syncOneClickDropOrder(db, "key", makeOrder());
+    expect(outcome).toMatchObject({ status: "error" });
+    expect(outcome.status === "error" && outcome.uncertain).toBeFalsy();
+    expect(recordedAttempt()).toBe(true);
+  });
+
+  it("reports a fulfill race: fulfilled by someone else vs still unfulfilled error", async () => {
+    stubRemote({
+      orderIdentifier: 99,
+      trackingNumber: "TT1",
+      shippedOn: "2026-08-28T09:00:00Z",
+    });
+    vi.mocked(fulfillOrder).mockResolvedValueOnce(false);
+    vi.mocked(getOrder).mockResolvedValueOnce({
+      fulfillment_status: "fulfilled",
+    } as never);
+    expect(await syncOneClickDropOrder(db, "key", makeOrder())).toEqual({
+      status: "already_fulfilled",
+    });
+    expect(recordedAttempt()).toBe(false);
+
+    stubRemote({
+      orderIdentifier: 99,
+      trackingNumber: "TT1",
+      shippedOn: "2026-08-28T09:00:00Z",
+    });
+    vi.mocked(fulfillOrder).mockResolvedValueOnce(false);
+    vi.mocked(getOrder).mockResolvedValueOnce({
+      fulfillment_status: "unfulfilled",
+    } as never);
+    const outcome = await syncOneClickDropOrder(db, "key", makeOrder());
+    expect(outcome).toMatchObject({ status: "error" });
+    expect(recordedAttempt()).toBe(true);
+  });
+
+  it("delivers order notifications after fulfillment only when origin and email conditions hold", async () => {
+    stubRemote({
+      orderIdentifier: 99,
+      trackingNumber: "TT1",
+      shippedOn: "2026-08-28T09:00:00Z",
+    });
+    const settings = { storeName: "Shop" };
+    vi.mocked(getStoreSettings).mockResolvedValue(settings as never);
+    vi.mocked(getOrder).mockResolvedValueOnce({
+      id: 7,
+      fulfillment_status: "fulfilled",
+      email: "buyer@example.com",
+      payment_method: "stripe",
+    } as never);
+    vi.mocked(shouldSendCustomerOrderEmail).mockReturnValue(true);
+    vi.mocked(getEmailProvider).mockResolvedValue({ send: vi.fn() } as never);
+    vi.mocked(deliverOrderNotifications).mockResolvedValue(undefined);
+
+    const outcome = await syncOneClickDropOrder(db, "key", makeOrder(), {
+      origin: " https://shop.test ",
+    });
+    expect(outcome.status).toBe("fulfilled");
+    expect(deliverOrderNotifications).toHaveBeenCalledWith(
+      db,
+      7,
+      "https://shop.test",
+      settings,
+    );
+
+    // No origin / blank origin skips the delivery lookup entirely.
+    vi.mocked(deliverOrderNotifications).mockClear();
+    vi.mocked(getOrder).mockClear();
+    await syncOneClickDropOrder(db, "key", makeOrder(), { origin: "   " });
+    expect(getOrder).not.toHaveBeenCalled();
+    expect(deliverOrderNotifications).not.toHaveBeenCalled();
+
+    // Missing email or no email provider skips delivery.
+    vi.mocked(getOrder).mockResolvedValue({
+      id: 7,
+      fulfillment_status: "fulfilled",
+      email: null,
+      payment_method: "stripe",
+    } as never);
+    await syncOneClickDropOrder(db, "key", makeOrder(), {
+      origin: "https://shop.test",
+    });
+    expect(deliverOrderNotifications).not.toHaveBeenCalled();
+  });
+
+  it("swallows and logs notification delivery failures", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    stubRemote({
+      orderIdentifier: 99,
+      trackingNumber: "TT1",
+      shippedOn: "2026-08-28T09:00:00Z",
+    });
+    vi.mocked(getStoreSettings).mockResolvedValue({} as never);
+    vi.mocked(getOrder).mockResolvedValueOnce({
+      id: 7,
+      fulfillment_status: "fulfilled",
+      email: "buyer@example.com",
+      payment_method: "stripe",
+    } as never);
+    vi.mocked(shouldSendCustomerOrderEmail).mockReturnValue(true);
+    vi.mocked(getEmailProvider).mockResolvedValue({ send: vi.fn() } as never);
+    vi.mocked(deliverOrderNotifications).mockRejectedValueOnce(
+      new Error("email stack down"),
+    );
+
+    const outcome = await syncOneClickDropOrder(db, "key", makeOrder(), {
+      origin: "https://shop.test",
+    });
+    expect(outcome.status).toBe("fulfilled");
+    expect(err).toHaveBeenCalled();
+    err.mockRestore();
+  });
+});
+
+describe("syncPendingClickDropOrders", () => {
+  it("iterates awaiting orders and tallies fulfilled/pending/error/skipped outcomes", async () => {
+    const captured: Array<{ sql: string; args: unknown[] }> = [];
+    const orders = [
+      makeOrder({ id: 1, click_drop_order_id: 11 }),
+      makeOrder({ id: 2, click_drop_order_id: 12 }),
+      makeOrder({ id: 3, click_drop_order_id: 13 }),
+      makeOrder({
+        id: 4,
+        click_drop_order_id: 14,
+        fulfillment_status: "fulfilled",
+      }),
+      makeOrder({ id: 5, click_drop_order_id: 15, status: "pending" }),
+    ];
+    const storeDb = {
+      prepare(sql: string) {
+        return {
+          bind(...args: unknown[]) {
+            captured.push({ sql, args });
+            return {
+              run: async () => ({ success: true }),
+              all: async () => ({
+                results: sql.includes("click_drop_order_id IS NOT NULL")
+                  ? orders
+                  : [],
+              }),
+            };
+          },
+          async all() {
+            return {
+              results: sql.includes("click_drop_order_id IS NOT NULL")
+                ? orders
+                : [],
+            };
+          },
+        };
+      },
+    } as unknown as D1Database;
+
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith("/orders/11")) {
+        return new Response(JSON.stringify([{ orderIdentifier: 11 }]), {
+          status: 200,
+        });
+      }
+      if (url.endsWith("/orders/12")) {
+        return new Response(
+          JSON.stringify([
+            {
+              orderIdentifier: 12,
+              trackingNumber: "TT12",
+              shippedOn: "2026-08-28T09:00:00Z",
+            },
+          ]),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/orders/13")) {
+        return new Response(JSON.stringify({ message: "gateway exploded" }), {
+          status: 503,
+        });
+      }
+      return new Response("{}", { status: 500 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    vi.mocked(fulfillOrder).mockResolvedValue(true);
+
+    const result = await syncPendingClickDropOrders(storeDb, "key", {
+      limit: 2,
+      origin: null,
+    });
+
+    expect(result).toEqual({
+      checked: 5,
+      fulfilled: 1,
+      pending: 1,
+      errors: 1,
+    });
+    // Limit is bound onto the awaiting query.
+    expect(
+      captured.some(
+        (c) =>
+          c.sql.includes("click_drop_order_id IS NOT NULL") && c.args[0] === 2,
+      ),
+    ).toBe(true);
+    // Already-fulfilled and unpaid-skipped orders never hit the remote API.
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("handles an empty queue without errors", async () => {
+    const emptyDb = {
+      prepare: () => ({
+        bind: () => ({
+          all: async () => ({ results: [] }),
+          run: async () => ({ success: true }),
+        }),
+      }),
+    } as unknown as D1Database;
+    expect(await syncPendingClickDropOrders(emptyDb, "key")).toEqual({
+      checked: 0,
+      fulfilled: 0,
+      pending: 0,
+      errors: 0,
+    });
   });
 });

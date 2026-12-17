@@ -179,3 +179,18 @@
 - [x] `payments/lightning/pending.ts` 存储函数、`email/outboxStore.ts`、`email/outbox.ts` 的 `rememberStoreUrl`、`shipping/settings.ts` 的 guarded save 函数
 
 覆盖率提升：Statements 91.59%、Branches 82.80%、Functions 94.67%、Lines 93.15%（197 个测试文件 / 2147 个测试）。上述 SQL 模块的行覆盖率均为 100%，Functions 覆盖率 100%。剩余低于 75% 的只有非 SQL 辅助模块（`media/text.ts`、`storage/r2.ts`、`search/vector.ts`、`config.ts`、`shipping/clickDropSync.ts`、`payments/paypal.ts`、`payments/lightning/lnbits.ts`、`pages/sitemap.xml.ts`）。
+
+## 低覆盖模块补测与 webhook HTTP 集成（2026-12-17）
+
+- [x] 低覆盖纯逻辑模块：
+  - `features/payments/paypal.ts`：OAuth 缓存/刷新/错误、API 错误截断、capture 回退、webhook 各事件分支、refund、checkout 边界 —— 扩展 `paypal.test.ts`
+  - `features/payments/lightning/lnbits.ts`：缺失字段、网络/5xx 重试与耗尽、4xx 不重试、malformed 响应、404/非 2xx getIncoming、webhook 边界 —— 扩展 `lnbits.test.ts`
+  - `features/search/vector.ts`：`createVectorSearch` 阈值/排除/分页/失败，`relatedByVector` 缺失向量/查询/空结果 —— 扩展 `vector.test.ts`
+  - `features/media/text.ts`：`validateUpload`、`usageLinks`、`describeUsage` —— 扩展 `text.test.ts`
+  - `features/storage/r2.ts`：get 缺失/默认 contentType、delete —— 扩展 `r2.test.ts`
+  - `config.ts`：默认值、env 覆盖、deepMerge、formatPrice/storeIntl/formatDate —— 新增 `config.test.ts`
+  - `features/shipping/clickDropSync.ts`：未支付/明确错误/fulfill 竞态/通知投递与异常/批量 sweep 计数 —— 扩展 `clickDropSync.test.ts`
+  - `pages/sitemap.xml.ts`：lastmod 边界、去重、GET 路由响应/selective 过滤/home override/canonical origin —— 扩展 `sitemap.xml.test.ts`
+- [x] webhook 路由 HTTP 集成：`test/integration/d1-integration.sh` 在真实构建 Worker 上配置 vault 的 Stripe 密钥并测试 `/api/webhook` 与 `/api/webhook/stripe` 的缺签名/错误签名 400、未知/未配置 provider 404、签名合法 `checkout.session.completed` 的订单落库与重放幂等、`charge.refunded` 的退款同步与重放幂等。
+
+覆盖率：Statements 94.37%、Branches 85.48%、Functions 96.60%、Lines 95.65%（198 个测试文件 / 2221 个测试，`npm run test:d1` 通过）。
