@@ -18,5 +18,20 @@ export default defineConfig({
       name: "chromium",
       use: { ...devices["Desktop Chrome"] },
     },
+    {
+      name: "webkit",
+      use: { ...devices["Desktop Safari"] },
+    },
+    {
+      name: "firefox",
+      use: {
+        ...devices["Desktop Firefox"],
+        // Local/CI hosts can carry a system proxy that intercepts 127.0.0.1;
+        // headless Firefox otherwise fails with NS_ERROR_PROXY_CONNECTION_REFUSED.
+        launchOptions: {
+          firefoxUserPrefs: { "network.proxy.type": 0 },
+        },
+      },
+    },
   ],
 });

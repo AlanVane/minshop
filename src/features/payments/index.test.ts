@@ -28,10 +28,13 @@ vi.mock("../../config", () => ({ getConfig: () => config }));
 
 const settingsState = vi.hoisted(() => ({
   settings: null as StoreSettings | null,
+  rawSettings: {} as Record<string, string | null>,
   getStoreSettings: vi.fn(async () => settingsState.settings),
+  getSetting: vi.fn(async (_db: unknown, key: string) => settingsState.rawSettings[key] ?? null),
 }));
 vi.mock("../settings/db", () => ({
   getStoreSettings: settingsState.getStoreSettings,
+  getSetting: settingsState.getSetting,
 }));
 
 const factories = vi.hoisted(() => ({
@@ -127,6 +130,7 @@ beforeEach(() => {
   config.tax = { enabled: false };
   testEnv.DB = { db: true };
   settingsState.settings = baseSettings();
+  settingsState.rawSettings = {};
 });
 
 describe("isPaymentMethod", () => {
@@ -404,6 +408,10 @@ describe("getPaymentProvider", () => {
       chipBrandId: "brand",
       chipApiUrl: "https://chip.test",
     });
+    settingsState.rawSettings = {
+      sumup_api_url: "https://su.test",
+      paystack_api_url: "https://ps.test",
+    };
 
     expect(await getPaymentProvider("opennode")).toEqual({
       provider: "opennode",
@@ -423,7 +431,10 @@ describe("getPaymentProvider", () => {
     });
     expect(await getPaymentProvider("sumup")).toEqual({
       provider: "sumup",
-      args: [db(), { apiKey: "su_key", merchantCode: "M1" }],
+      args: [
+        db(),
+        { apiKey: "su_key", merchantCode: "M1", apiBase: "https://su.test" },
+      ],
     });
     expect(await getPaymentProvider("chip")).toEqual({
       provider: "chip",
@@ -439,7 +450,10 @@ describe("getPaymentProvider", () => {
     });
     expect(await getPaymentProvider("paystack")).toEqual({
       provider: "paystack",
-      args: [db(), { secretKey: "ps_secret", webhookSecret: "ps_wh" }],
+      args: [
+        db(),
+        { secretKey: "ps_secret", webhookSecret: "ps_wh", apiBase: "https://ps.test" },
+      ],
     });
     expect(await getPaymentProvider("stripe")).toEqual({
       provider: "stripe",
