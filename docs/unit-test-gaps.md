@@ -241,3 +241,14 @@
 - 会员访问：selective 模式隐藏会员商品，未登录重定向、错误/正确访问码登录、禁用访问码使会话失效。
 
 `npm run test:e2e`：10 个浏览器测试通过。
+
+## MCP Worker 行为测试（2026-12-17）
+
+新增 `test/integration/mcp-worker.mjs`（`npm run test:mcp`）：在隔离 D1 与假 storefront HTTP 服务上启动真实 MCP Worker，按 streamable-HTTP 协议验证：
+
+- 无 `MCP_TOKEN` 时买家用例仍可用，带 Authorization 头返回 503；有 token 时错误 bearer 返回 401，buyer/operator 的 `tools/list` 分别为 5 / 14 个工具，buyer 会话追加 token 不会升级。
+- buyer 工具通过公开 storefront 路由代理：`browse_products`、`get_product_details`（slug 编码）、`payment_methods`、`create_checkout`（JSON POST）、`check_order_status`（token 编码），以及 storefront 非 JSON 响应的 `{ error, body }` 回退和 500 字符截断。
+- operator 工具对真实 D1 的行为：`list_products` 分页与 admin/sold 字段、`get_product` 的 public ID/slug/数值 ID 拒绝、`list_orders`/`get_order` 的 DTO 投影与 legacy public ID/坏地址 JSON/退款列表、`order_stats`、`daily_totals`、`create_product` 自动 slug 碰撞、`update_product` 部分更新、`fulfill_order` 的 shipped 与 pickup 路径。
+- buyer 限流按 `cf-connecting-ip` 计数（30/60s），第 31 次返回 429 与 `retry-after: 60`/`no-store`，其他 IP 不受影响，带 token 的 operator 不被限流。
+
+`npm run test:mcp` 通过（exit 0）。
