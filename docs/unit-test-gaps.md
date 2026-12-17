@@ -228,3 +228,16 @@
 - 管理端门禁与认证：bootstrap 重定向与 API 401、`/admin/setup` 设置密码并自动签发会话、`/admin/logout` 清除会话、错误密码不签发 cookie、正确密码登录、无 cookie/伪造 cookie 401、同源表单 CSRF 403。
 - 订单路由动作：未知 action、`record_refund` 的记录/重放/零额/超余额校验与 `refund` 手记退款守卫、`void_refund` 撤销与重复拒绝、`sync_refund` 同步/无变化/超总额/超额冲突开启 review、`review_refund` 确认；`/api/admin/orders/:id/shipments` 创建包裹、`fulfill`/`unfulfill` 投影。
 - 后台 CRUD 路由：商品创建/乐观锁过期拒绝/更新/删除，分类创建/更新/删除，页面草稿创建/保存发布/删除。
+
+## 浏览器 E2E 扩展（2026-12-17）
+
+`test/e2e/store.spec.ts` 在原有 setup/搜索购物车/demo 结账/商品 CRUD 基础上新增浏览器流程：
+
+- 分类：storefront 分类页展示，后台分类创建、重命名、删除及 storefront 同步（含删除后 404）。
+- 页面与导航：创建草稿、Markdown 预览、发布、storefront 渲染，页脚导航新增/改标签/移除及页面删除。
+- 设置：内联 AJAX 保存店铺名称与公告栏，storefront 头部与公告链接即时更新，并清理恢复。
+- 媒体库：上传 PNG、尺寸解析、加入回收站、永久删除及空回收站提示。
+- 履约：订单创建包裹、填写承运商与追踪号、标记发货、取消发货并恢复待处理状态。
+- 会员访问：selective 模式隐藏会员商品，未登录重定向、错误/正确访问码登录、禁用访问码使会话失效。
+
+`npm run test:e2e`：10 个浏览器测试通过。
