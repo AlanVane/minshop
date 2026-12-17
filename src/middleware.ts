@@ -26,6 +26,7 @@ import { memberAwareCacheControl } from "./features/cache/public";
 import { addCacheTags, responseCacheTags } from "./features/cache/tags";
 import { normalizeSearchQuery } from "./features/search/query";
 import { isForbiddenFormOrigin } from "./features/auth/formOrigin";
+import { withSecurityHeaders } from "./features/http/securityHeaders";
 import {
   isMemberPublicPath,
   memberAccessMode,
@@ -383,32 +384,6 @@ async function route(
   }
 
   return response;
-}
-
-// Response hardening for a store on a real domain. Applied to EVERY response.
-const SECURITY_HEADERS: Record<string, string> = {
-  "x-content-type-options": "nosniff", // don't MIME-sniff responses
-  "x-frame-options": "DENY", // block framing (clickjacking) — nothing here is meant to be embedded
-  "strict-transport-security": "max-age=31536000; includeSubDomains", // force HTTPS for a year
-};
-
-/** Add the security headers, rebuilding when the response's headers are immutable
- *  (e.g. a Response.redirect to a payment provider, or a Cache API hit). */
-function withSecurityHeaders(res: Response): Response {
-  try {
-    for (const [k, v] of Object.entries(SECURITY_HEADERS))
-      res.headers.set(k, v);
-    return res;
-  } catch {
-    const rebuilt = new Response(res.body, {
-      status: res.status,
-      statusText: res.statusText,
-      headers: new Headers(res.headers),
-    });
-    for (const [k, v] of Object.entries(SECURITY_HEADERS))
-      rebuilt.headers.set(k, v);
-    return rebuilt;
-  }
 }
 
 export const onRequest = defineMiddleware(async (context, next) => {

@@ -43,7 +43,12 @@ const expiresAtMs = pending.expires_at ? Date.parse(pending.expires_at) : null;
     </div>
   ) : (
     <Fragment>
-      <div class="mx-auto max-w-md text-center">
+      <div
+        class="mx-auto max-w-md text-center"
+        data-lightning-pay
+        data-refresh-seconds={refreshSeconds}
+        data-expires-at-ms={expiresAtMs ?? undefined}
+      >
         <h1 class="mb-1 font-serif text-3xl tracking-tight sm:text-4xl">{t('checkout.pay.lightningTitle')}</h1>
         <p class="mb-1 text-3xl font-bold tabular-nums">{t('checkout.lightning.sats', { amount: sats, count: amountSat })}</p>
         <p class="mb-6 text-sm text-muted">{t('checkout.lightning.scanToPay', { amount: fiat })}</p>
@@ -91,30 +96,36 @@ const expiresAtMs = pending.expires_at ? Date.parse(pending.expires_at) : null;
         </p>
       </div>
 
-      <script is:inline define:vars={{ refreshSeconds, expiresAtMs }}>
-        // Near-zero-JS: poll by reloading while the invoice is still payable. The
-        // server settles + redirects on payment, or renders the expired view once
-        // it lapses. Stop scheduling reloads at expiry so an abandoned tab doesn't
-        // poll the node forever.
-        const now = Date.now();
-        if (!expiresAtMs || now < expiresAtMs) {
-          const delay = expiresAtMs
-            ? Math.min(refreshSeconds * 1000, expiresAtMs - now + 500)
-            : refreshSeconds * 1000;
-          setTimeout(() => location.reload(), Math.max(delay, 500));
-        }
-
-        document.querySelector('[data-copy]')?.addEventListener('click', async (e) => {
-          const btn = e.currentTarget;
-          try {
-            await navigator.clipboard.writeText(btn.dataset.invoice || '');
-            const prev = btn.textContent;
-            btn.textContent = btn.dataset.copied || prev;
-            setTimeout(() => (btn.textContent = prev), 1500);
-          } catch {
-            /* clipboard unavailable — the invoice is still selectable */
+      <script>
+        // @ts-nocheck -- plain-JS client script (annotations would ship to the browser)
+        const root = document.querySelector('[data-lightning-pay]');
+        if (root instanceof HTMLElement) {
+          // Near-zero-JS: poll by reloading while the invoice is still payable. The
+          // server settles + redirects on payment, or renders the expired view once
+          // it lapses. Stop scheduling reloads at expiry so an abandoned tab doesn't
+          // poll the node forever.
+          const refreshSeconds = Number(root.dataset.refreshSeconds || '4');
+          const expiresAtMs = Number(root.dataset.expiresAtMs || '0') || null;
+          const now = Date.now();
+          if (!expiresAtMs || now < expiresAtMs) {
+            const delay = expiresAtMs
+              ? Math.min(refreshSeconds * 1000, expiresAtMs - now + 500)
+              : refreshSeconds * 1000;
+            setTimeout(() => location.reload(), Math.max(delay, 500));
           }
-        });
+
+          document.querySelector('[data-copy]')?.addEventListener('click', async (e) => {
+            const btn = e.currentTarget;
+            try {
+              await navigator.clipboard.writeText(btn.dataset.invoice || '');
+              const prev = btn.textContent;
+              btn.textContent = btn.dataset.copied || prev;
+              setTimeout(() => (btn.textContent = prev), 1500);
+            } catch {
+              /* clipboard unavailable — the invoice is still selectable */
+            }
+          });
+        }
       </script>
     </Fragment>
   )

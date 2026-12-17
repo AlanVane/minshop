@@ -1,9 +1,13 @@
 import { defineConfig } from 'astro/config';
 import cloudflare from '@astrojs/cloudflare';
 import tailwindcss from '@tailwindcss/vite';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { resolveTheme } from './scripts/themes.mjs';
 import { themeCssPath, writeThemeArtifacts } from './scripts/theme-css.mjs';
+import { IMAGE_FADE_SCRIPT } from './src/features/http/imageFadeScript.ts';
+
+const imageFadeHash = `sha256-${createHash('sha256').update(IMAGE_FADE_SCRIPT).digest('base64')}`;
 
 // SSR on Cloudflare Workers. platformProxy lets `astro dev` read bindings
 // (D1, R2, vars) from wrangler.jsonc locally.
@@ -47,7 +51,28 @@ export default defineConfig({
   // Replaced by the equivalent middleware guard so the bearer-capability
   // /pay/otk_… form can support clients that omit Origin without weakening
   // cookie-authenticated Admin/account forms.
-  security: { checkOrigin: false },
+  //
+  // CSP hashes are rendered into the page as a <meta> policy because the
+  // storefront HTML is edge-cached; a nonce generated per origin request would
+  // not match the cached body on a later hit. Inline styles are used for
+  // animation delays, layout presets, and a few colour states, so style-src
+  // stays permissive while script-src keeps its generated hashes. Turnstile's
+  // external script is explicitly allowed.
+  security: {
+    checkOrigin: false,
+    csp: {
+      scriptDirective: {
+        resources: ["'self'", 'https://challenges.cloudflare.com'],
+        // The early Layout script is manual `is:inline` (not bundled by Astro),
+        // so its hash is supplied at build time. Astro's own bundled scripts
+        // are hashed automatically.
+        hashes: [imageFadeHash],
+      },
+      styleDirective: {
+        resources: ["'self'", "'unsafe-inline'"],
+      },
+    },
+  },
   adapter: cloudflare({
     // Keep Cloudflare Images opt-in. The adapter otherwise auto-provisions an
     // IMAGES binding even though minshop stores and serves originals from R2.

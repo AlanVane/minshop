@@ -24,8 +24,6 @@ const { t, th } = i18n;
 // Home and Catalog fall back to their storefront names, which are in the store's
 // language — the admin must promise what the storefront will actually render.
 const store = storeI18n();
-// Messages land inside single-quoted JS strings in inline confirm() handlers.
-const jsQuote = (s: string) => s.replace(/[\\']/g, '\\$&');
 
 const url = Astro.url;
 const error = url.searchParams.get('error');
@@ -440,11 +438,11 @@ const TRUNCATED: Record<(typeof OBJECT_TYPES)[number], MessageKey> = {
                       <form
                         method="POST"
                         action="/api/admin/navigation"
-                        onsubmit={`return confirm('${jsQuote(
+                        data-confirm={
                           item.text
                             ? t(loc.removeConfirm, { name: item.text })
-                            : t(loc.removeUnnamedConfirm),
-                        )}')`}
+                            : t(loc.removeUnnamedConfirm)
+                        }
                       >
                         <input type="hidden" name="_action" value="remove" />
                         <input type="hidden" name="id" value={item.publicId} />

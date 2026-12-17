@@ -13,8 +13,6 @@ interface Props {
 
 const { order, timeZone } = Astro.props;
 const { t, th, intl } = Astro.locals.i18n;
-// Messages land inside single-quoted JS strings in inline confirm() handlers.
-const jsQuote = (s: string) => s.replace(/[\\']/g, '\\$&');
 
 const history = await listRefunds(env.DB, order.id);
 const reversed = reversedRefundIds(history);
@@ -204,7 +202,7 @@ const refundNonce = crypto.randomUUID();
                 <form
                   method="POST"
                   action={`/api/admin/orders/${order.public_id}`}
-                  onsubmit={`return confirm('${jsQuote(t('adminOrders.refunds.voidConfirm'))}')`}
+                  data-confirm={t('adminOrders.refunds.voidConfirm')}
                 >
                   <input type="hidden" name="_action" value="void_refund" />
                   <input type="hidden" name="refund_id" value={r.public_id} />
@@ -231,7 +229,7 @@ const refundNonce = crypto.randomUUID();
           <form
             method="POST"
             action={`/api/admin/orders/${order.public_id}`}
-            onsubmit={`return confirm('${jsQuote(t('adminOrders.refunds.refundConfirm', { amount: remainingLabel }))}')`}
+            data-confirm={t('adminOrders.refunds.refundConfirm', { amount: remainingLabel })}
           >
             <input type="hidden" name="_action" value="refund" />
             {/* `remaining`, not the order total: the provider refunds only what

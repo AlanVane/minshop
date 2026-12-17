@@ -15,9 +15,6 @@ const counts = await productCounts(env.DB);
 // unavailable — which makes this the easiest broken link to create silently.
 const menuRefs = await menuReferencesFor(env.DB, 'category', rows.map((r) => r.id));
 const { t } = Astro.locals.i18n;
-// confirm() receives the message inside a single-quoted JS string in an
-// attribute, so a translation's apostrophe must not end that string.
-const jsString = (s: string) => s.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 ---
 
 <AdminLayout title={t('adminProducts.categories.title')} active="categories">
@@ -67,11 +64,11 @@ const jsString = (s: string) => s.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
                 <form
                   method="POST"
                   action={`/api/admin/categories/${c.public_id}`}
-                  onsubmit={`return confirm('${jsString(
+                  data-confirm={
                     menuRefs.has(c.id)
                       ? t('adminProducts.categories.confirmDeleteLinked')
-                      : t('adminProducts.categories.confirmDelete'),
-                  )}')`}
+                      : t('adminProducts.categories.confirmDelete')
+                  }
                 >
                   <input type="hidden" name="_action" value="delete" />
                   <button type="submit" class="text-red-600 hover:underline">

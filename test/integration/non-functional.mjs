@@ -26,6 +26,18 @@ const SECURITY_HEADERS = {
   'x-content-type-options': 'nosniff',
   'x-frame-options': 'DENY',
   'strict-transport-security': 'max-age=31536000; includeSubDomains',
+  'referrer-policy': 'strict-origin-when-cross-origin',
+  'permissions-policy': 'camera=(), microphone=(), geolocation=()',
+  'content-security-policy': [
+    "img-src 'self' data: blob: https:",
+    "font-src 'self' data:",
+    "connect-src 'self' https://challenges.cloudflare.com",
+    'frame-src https://challenges.cloudflare.com',
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self' https:",
+    "frame-ancestors 'none'",
+  ].join('; '),
 };
 const BUDGETS = {
   cssGzipBytes: 32 * 1024,
@@ -185,6 +197,18 @@ async function request(path, init = {}, { retries = 0 } = {}) {
 
 function assertHardened(result, label, cacheControl) {
   for (const [name, expected] of Object.entries(SECURITY_HEADERS)) {
+    if (name === 'content-security-policy') {
+      // HTML responses also carry Astro's page-specific policy with script and
+      // style hashes, appended as a second comma-separated policy.
+      const actual = result.headers.get(name) ?? '';
+      for (const directive of expected.split('; ')) {
+        assert.ok(
+          actual.includes(directive),
+          `${label}: CSP policy missing "${directive}", got ${actual}`,
+        );
+      }
+      continue;
+    }
     assert.equal(
       result.headers.get(name),
       expected,
@@ -335,6 +359,17 @@ try {
   assert.equal(legacyRedirect.status, 301);
   assert.equal(legacyRedirect.headers.get('location'), '/products/sample-tee');
   assertHardened(legacyRedirect, '301 redirect', PUBLIC_CACHE);
+
+  // HTML responses carry Astro's page-specific CSP policy with generated
+  // inline-script hashes, appended as a second policy to our static one.
+  const homePage = await request('/', {}, { retries: 3 });
+  const homeCsp = homePage.headers.get('content-security-policy') ?? '';
+  assert.match(
+    homeCsp,
+    /(?:^|, )script-src 'self' https:\/\/challenges\.cloudflare\.com 'sha(?:256|384|512)-/,
+    `home page CSP is missing a hashed script-src: ${homeCsp}`,
+  );
+  assert.match(homeCsp, /style-src 'self' 'unsafe-inline'/, 'home page CSP is missing style-src');
 
   // ── CSRF and request-size limits ─────────────────────────────────────────
   const crossOrigin = await request('/api/cart', {

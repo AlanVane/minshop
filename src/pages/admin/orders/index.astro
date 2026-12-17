@@ -118,7 +118,6 @@ const conflictOrders = new Map(
 );
 const listError = Astro.url.searchParams.get('error');
 const listNotice = Astro.url.searchParams.get('notice');
-const jsQuote = (value: string) => value.replace(/[\\']/g, '\\$&');
 // Refund-event failure codes are data; only the ones the UI knows get a label.
 const refundErrorLabel = (code: string) =>
   code === 'currency_mismatch'
@@ -270,7 +269,7 @@ const refundErrorLabel = (code: string) =>
                 <form
                   method="POST"
                   action="/api/admin/payments/review"
-                  onsubmit={`return confirm('${jsQuote(t('adminOrders.list.underpaidReleaseConfirm'))}')`}
+                  data-confirm={t('adminOrders.list.underpaidReleaseConfirm')}
                 >
                   <input type="hidden" name="payment_hash" value={payment.payment_hash} />
                   <input type="hidden" name="_action" value="release" />
