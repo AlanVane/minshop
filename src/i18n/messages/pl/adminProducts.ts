@@ -202,6 +202,7 @@ export const adminProducts = {
       '{count} pliku. Usunięcie pliku tutaj usuwa go wszędzie – nie jest możliwe, dopóki coś go używa.',
   },
   'adminProducts.media.upload': 'Prześlij',
+  'adminProducts.media.uploadLabel': 'Prześlij obrazy',
   'adminProducts.media.uploadHint': 'JPEG, PNG, WebP lub GIF. Maksymalnie 5 MB na plik.',
   'adminProducts.media.empty':
     'Brak plików. Prześlij plik powyżej albo dodaj obraz produktu – każdy przesłany plik trafia tutaj.',

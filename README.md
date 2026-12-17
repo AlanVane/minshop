@@ -107,14 +107,15 @@ Storefront is at `/`, admin at `/admin` — first visit lands on the **setup wiz
 ### Tests
 
 ```sh
-npm test          # vitest run (unit tests for pure logic)
+npm test                  # vitest run (unit tests for pure logic)
 npm run test:watch
-npm run test:d1   # fresh migrations + seed + built Worker against isolated D1
-npm run test:e2e  # Playwright browser E2E against an isolated built Worker
-npm run test:mcp  # MCP Worker behavior: tiers, buyer proxy, D1 tools, rate limits
+npm run test:d1           # fresh migrations + seed + built Worker against isolated D1
+npm run test:nonfunctional # security headers, cookies, limits, rate limits, budgets, latency
+npm run test:e2e          # Playwright browser E2E against an isolated built Worker
+npm run test:mcp          # MCP Worker behavior: tiers, buyer proxy, D1 tools, rate limits
 ```
 
-Covers the pure functions — `slugify`, the FTS search sanitizer + edit-distance, `parseProductForm`, image validation, cart counting, reservation target aggregation, the order-number scheme, the Access-JWT verifier, pagination clamping, and the whitelisted `orderByClause` sort builders (the SQL-injection boundary for sortable tables). `npm run test:d1` adds clean-room D1 gates for reservation concurrency/release/settlement/legacy compatibility, then boots the production Worker against an isolated database and runs a demo checkout through paid-order settlement and confirmation. `npm run test:e2e` drives the setup wizard, storefront search/cart/demo checkout, admin category/page/navigation/settings/media CRUD, order package fulfillment, and member access login in Chromium (run `npx playwright install chromium` once on a fresh machine). CI runs it in a separate job only when UI-related paths change. `npm run test:mcp` boots the standalone MCP Worker against isolated D1 and a fake storefront, covering both auth tiers, session tier immutability, buyer proxy calls, operator D1 tools, DTO projection, and the buyer rate limiter. `npm run verify` runs these suites with enforced coverage thresholds, full Astro diagnostics, the production build, the MCP typecheck/deployment dry run and behavior test, and a root dependency audit.
+Covers the pure functions — `slugify`, the FTS search sanitizer + edit-distance, `parseProductForm`, image validation, cart counting, reservation target aggregation, the order-number scheme, the Access-JWT verifier, pagination clamping, and the whitelisted `orderByClause` sort builders (the SQL-injection boundary for sortable tables). `npm run test:d1` adds clean-room D1 gates for reservation concurrency/release/settlement/legacy compatibility, then boots the production Worker against an isolated database and runs a demo checkout through paid-order settlement and confirmation. `npm run test:nonfunctional` checks the built Worker's security response headers, cookie flags, CSRF rejection, request-size limits, native rate limiting, bounded catalog input, error-page hygiene, client asset and HTML budgets, catalog latency, and concurrent reads. `npm run test:e2e` drives the setup wizard, storefront search/cart/demo checkout, admin category/page/navigation/settings/media CRUD, order package fulfillment, and member access login in Chromium (run `npx playwright install chromium` once on a fresh machine), plus baseline accessibility semantics and narrow-viewport overflow checks on storefront and admin pages. CI runs it in a separate job only when UI-related paths change. `npm run test:mcp` boots the standalone MCP Worker against isolated D1 and a fake storefront, covering both auth tiers, session tier immutability, buyer proxy calls, operator D1 tools, DTO projection, and the buyer rate limiter. `npm run verify` runs these suites with enforced coverage thresholds, full Astro diagnostics, the production build, the MCP typecheck/deployment dry run and behavior test, and a root dependency audit.
 
 ### Testing payments locally
 

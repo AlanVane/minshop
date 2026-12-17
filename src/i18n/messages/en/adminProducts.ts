@@ -223,6 +223,7 @@ export const adminProducts = {
       "{count} trashed files. Restore them, or delete them permanently once nothing uses them.",
   },
   "adminProducts.media.upload": "Upload",
+  "adminProducts.media.uploadLabel": "Upload images",
   "adminProducts.media.uploadHint": "JPEG, PNG, WebP, or GIF. Max 5 MB each.",
   "adminProducts.media.empty":
     "No files yet. Upload one above, or add a product image — every upload lands here.",
