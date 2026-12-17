@@ -579,3 +579,43 @@ describe("purchase, failure, uncertainty, and discard", () => {
     fake.close();
   });
 });
+
+describe("labelStore fallback results", () => {
+  function emptyResultDb() {
+    const stmt = {
+      bind: () => stmt,
+      all: async () => ({}),
+      first: async () => null,
+      run: async () => ({}),
+    };
+    return {
+      prepare: () => stmt,
+      batch: async () => [],
+    } as unknown as D1Database;
+  }
+
+  it("returns empty/false defaults when D1 results are missing", async () => {
+    const db = emptyResultDb();
+    expect(await listLabelAttemptsByShipment(db, 10)).toEqual([]);
+    expect(await listLabelAttempts(db, 1)).toEqual([]);
+    expect(await recordPurchasedForShipment(db, 10, 1, "tok", purchased)).toEqual({
+      recorded: false,
+      orderFulfilled: false,
+      shipmentShipped: false,
+    });
+    expect(await markLabelFailedForShipment(db, 10, "tok", "err")).toBe(false);
+    expect(await discardLabelAttemptForShipment(db, 10)).toBe(false);
+    expect(await recordRefundedAttemptForShipment(db, 10, "tok", purchased)).toBe(false);
+    expect(await forceDiscardLabelAttemptForShipment(db, 10)).toBe(false);
+
+    // Wrappers without a single shipment also fail safely.
+    expect(await recordPurchased(db, 1, "tok", purchased)).toMatchObject({
+      recorded: false,
+    });
+    expect(await markLabelFailed(db, 1, "tok", "err")).toBe(false);
+    expect(await discardLabelAttempt(db, 1)).toBe(false);
+    expect(await recordRefundedAttempt(db, 1, "tok", purchased)).toBe(false);
+    expect(await forceDiscardLabelAttempt(db, 1)).toBe(false);
+    expect(await recordQuote(db, 1, "q")).toBe(false);
+  });
+});

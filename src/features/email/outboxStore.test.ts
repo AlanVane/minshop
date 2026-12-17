@@ -354,3 +354,23 @@ describe("claim and completion fencing", () => {
     fake.close();
   });
 });
+
+describe("outboxStore fallback results", () => {
+  it("returns empty/false defaults when D1 rows or meta are missing", async () => {
+    const stmt = {
+      bind: () => stmt,
+      all: async () => ({}),
+      first: async () => null,
+      run: async () => ({}),
+    };
+    const db = {
+      prepare: () => stmt,
+      batch: async () => [],
+    } as unknown as import("@cloudflare/workers-types").D1Database;
+    expect(await listUndeliveredKinds(db, 1)).toEqual([]);
+    expect(await listFailedNotifications(db, 1)).toEqual([]);
+    expect(await listStaleNotificationOrders(db, 25, 60)).toEqual([]);
+    expect(await requeueDeadNotification(db, 1, "customer-receipt")).toBe(false);
+    expect(await claimNotification(db, 1, "customer-receipt")).toBeNull();
+  });
+});

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { D1Database } from "@cloudflare/workers-types";
 import { createFakeD1 } from "../../../test/helpers/fakeD1";
 import type { Order } from "../orders/db";
 import {
@@ -762,5 +763,282 @@ describe("refund lookups, reviews, and event queue", () => {
       .first<{ status: string }>();
     expect(unmatched?.status).toBe("unmatched");
     fake.close();
+  });
+});
+
+describe("refund ledger retry and fallback branches", () => {
+  it("retries a public-id collision inside the refund write batch", async () => {
+    const fake = seeded();
+    let calls = 0;
+    const conflictOnce = {
+      prepare: fake.db.prepare.bind(fake.db),
+      batch: async (statements: unknown[]) => {
+        calls += 1;
+        if (calls === 1) {
+          throw new Error("UNIQUE constraint failed: refunds.public_id");
+        }
+        return fake.db.batch(statements as never);
+      },
+    } as unknown as D1Database;
+    const ok = await recordExternalRefund(conflictOnce, {
+      orderId: 1,
+      amountCents: 300,
+      idempotencyKey: "retry-key",
+    });
+    expect(ok.ok).toBe(true);
+    expect(calls).toBe(2);
+
+    let failures = 0;
+    const alwaysConflict = {
+      prepare: fake.db.prepare.bind(fake.db),
+      batch: async () => {
+        failures += 1;
+        throw new Error("UNIQUE constraint failed: refunds.public_id");
+      },
+    } as unknown as D1Database;
+    await expect(
+      recordExternalRefund(alwaysConflict, {
+        orderId: 1,
+        amountCents: 100,
+        idempotencyKey: "exhaust-key",
+      }),
+    ).rejects.toThrow("UNIQUE constraint failed: refunds.public_id");
+    expect(failures).toBe(3);
+
+    const nonConflict = {
+      prepare: fake.db.prepare.bind(fake.db),
+      batch: async () => {
+        throw new Error("D1 down");
+      },
+    } as unknown as D1Database;
+    await expect(
+      recordExternalRefund(nonConflict, {
+        orderId: 1,
+        amountCents: 100,
+        idempotencyKey: "err-key",
+      }),
+    ).rejects.toThrow("D1 down");
+    fake.close();
+  });
+
+  it("dismisses failed events without an operator name", async () => {
+    const fake = seeded();
+    await fake.db
+      .prepare(
+        `INSERT INTO refund_sync_events
+           (provider_event_id, provider, provider_payment_id, cumulative_refunded_cents, status, last_error)
+         VALUES ('ev_no_name', 'stripe', 'pi_1', 100, 'failed', NULL)`,
+      )
+      .run();
+    await expect(dismissRefundEvent(fake.db, "ev_no_name", null)).resolves.toBe(true);
+    expect(
+      await fake.db
+        .prepare(
+          "SELECT status, last_error FROM refund_sync_events WHERE provider_event_id = 'ev_no_name'",
+        )
+        .first(),
+    ).toEqual({ status: "dismissed", last_error: "conflict — dismissed" });
+    fake.close();
+  });
+
+  it("returns empty/zero defaults when query results are missing", async () => {
+    const stmt = {
+      bind: () => stmt,
+      all: async () => ({}),
+      first: async () => null,
+    };
+    const db = { prepare: () => stmt } as unknown as D1Database;
+    expect(await listRefunds(db, 1)).toEqual([]);
+    await expect(countProviderRefundCorrections(db, 1)).resolves.toBe(0);
+    expect(await listUnmatchedRefundEvents(db)).toEqual([]);
+    await expect(countOpenRefundReviews(db)).resolves.toBe(0);
+  });
+
+  it("uses safe defaults when applied batches cannot read their ledger totals", async () => {
+    let targetRead = false;
+    const stmt = (sql: string) => {
+      const shape = {
+        bind: () => shape,
+        async first() {
+          if (sql.includes("provider_refunded_cents AS p, amount_total_cents AS t")) {
+            return { p: 100, t: 1000, status: "paid" };
+          }
+          if (sql.includes("provider_refunded_cents AS p, status")) {
+            return { p: 800, status: "paid" };
+          }
+          if (sql.includes("SELECT * FROM refunds WHERE id = ?")) {
+            return { id: 5, order_id: 1, kind: "manual_external", status: "succeeded", amount_cents: 100 };
+          }
+          if (sql.includes("SELECT refunded_cents, amount_total_cents, status")) {
+            return null; // orderTotals missing
+          }
+          if (sql.includes("SELECT * FROM refunds WHERE idempotency_key = ?")) {
+            targetRead = true;
+            return null;
+          }
+          return null;
+        },
+        async all() {
+          return { results: [] };
+        },
+        async run() {
+          return { meta: { changes: 1 } };
+        },
+      };
+      return shape;
+    };
+    const db = {
+      prepare: stmt,
+      async batch() {
+        return [
+          { results: [{ id: 1 }], meta: { changes: 1 } },
+          { results: [{ id: 1 }], meta: { changes: 1 } },
+          { results: [{ id: 1 }], meta: { changes: 1 } },
+          { results: [], meta: { changes: 1 } },
+        ];
+      },
+    } as unknown as D1Database;
+
+    const ext = await recordExternalRefund(db, {
+      orderId: 1,
+      amountCents: 100,
+      idempotencyKey: "fallback-ext",
+    });
+    expect(ext).toMatchObject({ ok: true, refundedCents: 0, fullyRefunded: true });
+
+    const synced = await syncProviderRefund(db, {
+      orderId: 1,
+      cumulativeRefundedCents: 400,
+      provider: "stripe",
+      idempotencyKey: "fallback-sync",
+    });
+    expect(synced).toEqual({
+      ok: true,
+      advanced: true,
+      deltaCents: 300,
+      refundedCents: 0,
+      fullyRefunded: true,
+      refund: null,
+    });
+
+    const corrected = await correctProviderRefund(db, {
+      orderId: 1,
+      cumulativeRefundedCents: 500,
+      provider: "stripe",
+      idempotencyKey: "fallback-correct",
+    });
+    expect(corrected).toMatchObject({
+      ok: true,
+      corrected: true,
+      correctionCents: -300,
+      refundedCents: 0,
+      fullyRefunded: true,
+    });
+
+    const voided = await voidRecordedRefund(db, {
+      refundId: 5,
+      idempotencyKey: "fallback-void",
+    });
+    expect(voided).toMatchObject({ ok: true, refundedCents: 0, fullyRefunded: true });
+    expect(targetRead).toBe(true);
+  });
+});
+
+describe("refund ledger null-total fallbacks", () => {
+  function refundDb(opts: {
+    current: { p: number; t?: number; status: string } | null;
+    batchResults?: unknown[];
+    totals?: { refunded_cents: number; amount_total_cents: number; status: string } | null;
+  }) {
+    const shapeFor = (sql: string) => {
+      const shape = {
+        bind: () => shape,
+        async first() {
+          if (sql.includes("provider_refunded_cents AS p")) return opts.current;
+          if (sql.includes("refunded_cents, amount_total_cents, status")) {
+            return opts.totals ?? null;
+          }
+          return null;
+        },
+        async all() {
+          return { results: [] };
+        },
+        async run() {
+          return { meta: { changes: 1 } };
+        },
+      };
+      return shape;
+    };
+    return {
+      prepare: shapeFor,
+      batch: async () => opts.batchResults ?? [],
+    } as unknown as D1Database;
+  }
+
+  it("returns zero totals when provider sync is a no-op or loses its guarded update", async () => {
+    const early = refundDb({
+      current: { p: 500, t: 1000, status: "paid" },
+      totals: null,
+    });
+    await expect(
+      syncProviderRefund(early, {
+        orderId: 1,
+        cumulativeRefundedCents: 500,
+        provider: "stripe",
+        idempotencyKey: "sync-early",
+      }),
+    ).resolves.toEqual({ ok: true, advanced: false, refundedCents: 0 });
+
+    const lost = refundDb({
+      current: { p: 100, t: 1000, status: "paid" },
+      batchResults: [
+        { results: [], meta: { changes: 0 } },
+        { results: [], meta: { changes: 0 } },
+        { results: [], meta: { changes: 0 } },
+      ],
+      totals: null,
+    });
+    await expect(
+      syncProviderRefund(lost, {
+        orderId: 1,
+        cumulativeRefundedCents: 400,
+        provider: "stripe",
+        idempotencyKey: "sync-lost",
+      }),
+    ).resolves.toEqual({ ok: true, advanced: false, refundedCents: 0 });
+  });
+
+  it("returns zero totals when correction is a no-op or loses its guarded update", async () => {
+    const early = refundDb({
+      current: { p: 500, status: "paid" },
+      totals: null,
+    });
+    await expect(
+      correctProviderRefund(early, {
+        orderId: 1,
+        cumulativeRefundedCents: 500,
+        provider: "stripe",
+        idempotencyKey: "correct-early",
+      }),
+    ).resolves.toEqual({ ok: true, corrected: false, refundedCents: 0 });
+
+    const lost = refundDb({
+      current: { p: 500, status: "paid" },
+      batchResults: [
+        { results: [], meta: { changes: 0 } },
+        { results: [], meta: { changes: 0 } },
+        { results: [], meta: { changes: 0 } },
+        { results: [], meta: { changes: 0 } },
+      ],
+      totals: null,
+    });
+    await expect(
+      correctProviderRefund(lost, {
+        orderId: 1,
+        cumulativeRefundedCents: 400,
+        provider: "stripe",
+        idempotencyKey: "correct-lost",
+      }),
+    ).resolves.toEqual({ ok: true, corrected: false, refundedCents: 0 });
   });
 });
