@@ -189,6 +189,7 @@ export const adminProducts = {
       '{count} file. Eliminare un file da qui lo rimuove ovunque; l’eliminazione viene rifiutata finché il file è ancora in uso.',
   },
   'adminProducts.media.upload': 'Carica',
+  'adminProducts.media.uploadLabel': 'Carica immagini',
   'adminProducts.media.uploadHint': 'JPEG, PNG, WebP o GIF. Max 5 MB ciascuno.',
   'adminProducts.media.empty':
     'Ancora nessun file. Caricane uno qui sopra o aggiungi un’immagine a un prodotto: ogni caricamento finisce qui.',

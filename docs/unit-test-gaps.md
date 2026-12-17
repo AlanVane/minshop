@@ -252,3 +252,21 @@
 - buyer 限流按 `cf-connecting-ip` 计数（30/60s），第 31 次返回 429 与 `retry-after: 60`/`no-store`，其他 IP 不受影响，带 token 的 operator 不被限流。
 
 `npm run test:mcp` 通过（exit 0）。
+
+## 非功能测试（2026-12-17）
+
+新增 `test/integration/non-functional.mjs`（`npm run test:nonfunctional`，已接入 `npm run verify`），在隔离 D1 与真实构建 Worker 上执行：
+
+- 安全：公共/私有/重定向/401/404/429 等响应均带 `x-content-type-options: nosniff`、`x-frame-options: DENY`、`strict-transport-security` 和显式 `cache-control`；跨站表单 POST 返回 403 且不写 cookie；`admin_session` 与 `cart` cookie 带 `HttpOnly`、`SameSite=Lax`、`Path=/` 和预期 `Max-Age`（`cart_n` 按设计保持脚本可读）；原生限流在 10 次/60 秒后对同一 IP 返回 429、`retry-after: 60`，其他 IP 不受影响。
+- 输入与错误边界：超 64 KiB 的 JSON 结账请求返回 413 且不创建 reservation；畸形 JSON 返回 400；目录 `limit=999999&offset=-50` 被钳制为 `limit=100`、`offset=0`；404 页面不泄漏 `SQLITE_ERROR`/`D1_ERROR`/异常名或堆栈。
+- 性能与稳定性：客户端 CSS 19.8 KiB gzip / 98.7 KiB raw，JS 2.4 KiB gzip / 5.5 KiB raw（预算 CSS 32 KiB gzip、JS 16 KiB gzip）；四个 storefront 页面 HTML ≤ 64 KiB；30 次顺序目录请求 p50 5.2 ms、p95 7.6 ms（预算 500 ms），20 个并发读全部 200。
+
+新增 `test/e2e/z-non-functional.spec.ts` 并修复测试发现的后台无障碍问题：
+
+- 无障碍语义审计覆盖 storefront 与 admin 的 `/`、商品详情、购物车、搜索、404、仪表盘、商品、订单、设置、媒体、页面、导航：`html lang`、viewport、标题、单一 `main`、单一可见非空 `h1`、标题层级不跳级、可见图片有 `alt`、表单控件有 label/aria、交互元素有可访问名称、无重复 `id`。
+- 窄屏兼容：375×812 视口下 storefront 与 admin 上述页面无水平溢出。
+- 修复发现的问题：`SecretField` 的标签由 `span` 改为与输入框关联的 `label`；媒体上传 file input 增加隐藏标签并新增 `adminProducts.media.uploadLabel` 四种语言文案；设置页测试邮件收件人输入框补 `label for`/`id`。
+
+结果：`npm run test:nonfunctional` 通过；`npm run test:e2e` 13 个测试通过；`npm run verify` 退出码 0（201 个测试文件 / 2441 个测试，覆盖率为 Statements 98.31%、Branches 97.00%、Functions 97.93%、Lines 98.65%，`astro check` 0 错误 / 0 警告 / 9 hints，D1 集成、非功能、MCP、scaffold、依赖审计均通过；日志 `/tmp/opencode/nf-verify.log`、`/tmp/opencode/nf-e2e2.log`）。
+
+残余观察（未在本轮扩大范围）：响应尚未设置 CSP、Referrer-Policy、Permissions-Policy；无障碍审计是结构/可访问名称基线，未做完整 WCAG 对比度扫描；延迟与并发数字来自本地 `wrangler dev`，不代表生产边缘网络；并发测试为 20 个只读请求，不是完整压测。

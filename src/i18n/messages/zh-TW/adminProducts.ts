@@ -157,6 +157,7 @@ export const adminProducts = {
   "adminProducts.media.title": "媒體庫",
   "adminProducts.media.summary": {"other":"共 {count} 個檔案。從這裡刪除會影響所有使用位置；如果仍被引用，系統會拒絕刪除。"},
   "adminProducts.media.upload": "上傳",
+  "adminProducts.media.uploadLabel": "上傳圖片",
   "adminProducts.media.uploadHint": "支援 JPEG、PNG、WebP、GIF，每個檔案最多 5 MB。",
   "adminProducts.media.empty": "目前沒有檔案。可以從上方上傳，或新增商品圖片；所有上傳內容都會出現在這裡。",
   "adminProducts.media.sizeBytes": "{size} B",

@@ -1476,8 +1476,9 @@ const sections = [
       data-msg-request-failed={t('adminSettings.email.testRequestFailed')}
       class="mb-10 flex flex-wrap items-center gap-2"
     >
-      <label class="text-xs uppercase tracking-widest text-gray-400">{t('adminSettings.email.testLabel')}</label>
+      <label for="email-test-to" class="text-xs uppercase tracking-widest text-gray-400">{t('adminSettings.email.testLabel')}</label>
       <input
+        id="email-test-to"
         type="email"
         name="test_to"
         required
