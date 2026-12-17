@@ -118,8 +118,8 @@ jobs:
             -e 's/__FILES_BUCKET__/minshop-check-files/g' \
             wrangler.template.jsonc > wrangler.jsonc
 
-      - name: Install Playwright Chromium
-        run: npx playwright install --with-deps chromium
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium webkit firefox
 
       - name: Run browser E2E
         run: npm run test:e2e

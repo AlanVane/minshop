@@ -80,7 +80,28 @@ export default defineConfig({
     platformProxy: { enabled: true },
   }),
   vite: {
-    plugins: [tailwindcss()],
+    plugins: [
+      // Test-only build override: lets the integration gate build a store with
+      // another build-time config (e.g. currency MYR for the CHIP webhook rail)
+      // without editing the checked-in store.config.ts.
+      ...(process.env.MINSHOP_STORE_CONFIG_OVERRIDE
+        ? [
+            {
+              name: 'minshop:store-config-override',
+              enforce: 'pre',
+              resolveId(source, importer) {
+                if (
+                  source === './store.config' &&
+                  importer?.endsWith('/src/config.ts')
+                ) {
+                  return process.env.MINSHOP_STORE_CONFIG_OVERRIDE;
+                }
+              },
+            },
+          ]
+        : []),
+      tailwindcss(),
+    ],
     resolve: {
       alias: {
         '#theme': theme.dir,

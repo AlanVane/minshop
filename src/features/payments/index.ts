@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import type { PaymentProvider } from './provider';
 import type { StoreSettings } from '../settings/db';
-import { getStoreSettings } from '../settings/db';
+import { getSetting, getStoreSettings } from '../settings/db';
 import { createStripeProvider } from './stripe';
 import { createLightningProvider } from './lightning-provider';
 import { getLightningBackend } from './lightning';
@@ -224,7 +224,12 @@ export async function getPaymentProvider(method?: PaymentMethod): Promise<Paymen
       const apiKey = await getSecret(env.DB, 'sumup_api_key');
       const merchantCode = settings.sumupMerchantCode;
       if (!apiKey || !merchantCode) throw new Error('SumUp is not fully configured.');
-      return createSumUpProvider(env.DB, { apiKey, merchantCode });
+      const apiBase = await getSetting(env.DB, 'sumup_api_url');
+      return createSumUpProvider(env.DB, {
+        apiKey,
+        merchantCode,
+        apiBase: apiBase ?? undefined,
+      });
     }
     case 'chip': {
       const apiKey = await getSecret(env.DB, 'chip_api_key');
@@ -244,9 +249,11 @@ export async function getPaymentProvider(method?: PaymentMethod): Promise<Paymen
       const secretKey = await getSecret(env.DB, 'paystack_secret_key');
       const webhookSecret = await getSecret(env.DB, 'paystack_webhook_secret');
       if (!secretKey) throw new Error('Paystack is not configured.');
+      const apiBase = await getSetting(env.DB, 'paystack_api_url');
       return createPaystackProvider(env.DB, {
         secretKey,
         webhookSecret: webhookSecret ?? undefined,
+        apiBase: apiBase ?? undefined,
       });
     }
     case 'stripe':

@@ -394,6 +394,17 @@ test("storefront and admin pages fit narrow mobile viewports", async ({
   }
 
   await signInAsAdmin(page);
+  await page.goto("/admin");
+  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+  const navList = page.locator("[data-admin-nav-list]");
+  await expect(navList).toBeHidden();
+  await page.locator("[data-admin-nav-summary]").click();
+  await expect(navList).toBeVisible();
+  const productsLink = navList.getByRole("link", { name: "Products" });
+  await expect(productsLink).toBeVisible();
+  await productsLink.click();
+  await expect(page).toHaveURL(/\/admin\/products$/);
+
   for (const path of [
     "/admin",
     "/admin/products",
@@ -455,4 +466,40 @@ test("checkout errors are announced", async ({ page }) => {
   await expect(alert).toBeVisible();
   await expect(alert).toContainText(/declin/i);
   await assertNoCspViolations(page, "demo decline error");
+});
+
+test("mobile cart and checkout flow is usable", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await installCspProbe(page);
+  await ensureStoreReady(page);
+
+  await page.goto("/products/merino-wool-beanie");
+  await page.getByRole("button", { name: "Add to cart" }).click();
+  const drawer = page.getByRole("dialog", { name: "Cart" });
+  await expect(drawer).toBeVisible();
+  const viewCart = drawer.getByRole("link", { name: "View full cart" });
+  await expect(viewCart).toBeVisible();
+  await viewCart.click();
+  await expect(page).toHaveURL(/\/cart$/);
+  await expect(page.getByRole("heading", { name: "Your cart" })).toBeVisible();
+
+  await page.getByRole("button", { name: /Demo checkout/ }).click();
+  await expect(page).toHaveURL(/\/pay\/otk_/);
+  const emailField = page.getByLabel("Email for the order confirmation");
+  await expect(emailField).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Pay / })).toBeVisible();
+
+  await emailField.fill("mobile@example.com");
+  await page.locator("#outcome").selectOption("decline");
+  await page.getByRole("button", { name: /^Pay / }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+
+  await page.locator("#email").fill("mobile@example.com");
+  await page.locator("#outcome").selectOption("approve");
+  await page.getByRole("button", { name: /^Pay / }).click();
+  await expect(page).toHaveURL(/\/order\/otk_/);
+  await expect(
+    page.getByRole("heading", { name: "Thank you! Your order is confirmed." }),
+  ).toBeVisible();
+  await assertNoCspViolations(page, "mobile checkout");
 });

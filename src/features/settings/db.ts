@@ -59,6 +59,8 @@ export type SettingKey =
   | 'opennode_api_url' // OpenNode API base override (testnet); absent = live default
   | 'paypal_api_url' // PayPal API base override (sandbox); absent = live default
   | 'sumup_merchant_code' // SumUp merchant code (API key is in the vault)
+  | 'sumup_api_url' // SumUp API base override (tests/staging); absent = live default
+  | 'paystack_api_url' // Paystack API base override (tests); absent = live default
   | 'chip_brand_id' // CHIP Brand ID (API key + webhook public key are in the vault)
   | 'chip_api_url' // CHIP API base override (tests/staging); absent = live
   | 'member_access_mode' // 'off' | 'store' | 'selective'; absent = off
