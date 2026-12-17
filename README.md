@@ -110,9 +110,10 @@ Storefront is at `/`, admin at `/admin` — first visit lands on the **setup wiz
 npm test          # vitest run (unit tests for pure logic)
 npm run test:watch
 npm run test:d1   # fresh migrations + seed + built Worker against isolated D1
+npm run test:e2e  # Playwright browser E2E against an isolated built Worker
 ```
 
-Covers the pure functions — `slugify`, the FTS search sanitizer + edit-distance, `parseProductForm`, image validation, cart counting, reservation target aggregation, the order-number scheme, the Access-JWT verifier, pagination clamping, and the whitelisted `orderByClause` sort builders (the SQL-injection boundary for sortable tables). `npm run test:d1` adds clean-room D1 gates for reservation concurrency/release/settlement/legacy compatibility, then boots the production Worker against an isolated database and runs a demo checkout through paid-order settlement and confirmation. `npm run verify` runs both suites, full Astro diagnostics, the production build, and the MCP typecheck/deployment dry run.
+Covers the pure functions — `slugify`, the FTS search sanitizer + edit-distance, `parseProductForm`, image validation, cart counting, reservation target aggregation, the order-number scheme, the Access-JWT verifier, pagination clamping, and the whitelisted `orderByClause` sort builders (the SQL-injection boundary for sortable tables). `npm run test:d1` adds clean-room D1 gates for reservation concurrency/release/settlement/legacy compatibility, then boots the production Worker against an isolated database and runs a demo checkout through paid-order settlement and confirmation. `npm run test:e2e` drives the setup wizard, storefront search/cart/demo checkout, and admin login/order/product CRUD in Chromium (run `npx playwright install chromium` once on a fresh machine). CI runs it in a separate job only when UI-related paths change. `npm run verify` runs both suites, full Astro diagnostics, the production build, and the MCP typecheck/deployment dry run.
 
 ### Testing payments locally
 

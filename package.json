@@ -39,7 +39,8 @@
     "mcp:check": "bash scripts/check-mcp.sh",
     "scaffold:check": "npm test --prefix create-minshop && npm pack ./create-minshop --dry-run",
     "theme:sync": "node scripts/theme-sync.mjs",
-    "db:seed:storefront-states": "bash scripts/seed-storefront-states.sh"
+    "db:seed:storefront-states": "bash scripts/seed-storefront-states.sh",
+    "test:e2e": "astro build && bash test/e2e/run.sh"
   },
   "dependencies": {
     "@astrojs/cloudflare": "^14.4.2",
@@ -51,6 +52,7 @@
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
     "@cloudflare/workers-types": "^5.20260801.1",
+    "@playwright/test": "1.65.2",
     "@tailwindcss/vite": "^4.3.3",
     "@types/markdown-it": "^14.2.0",
     "@vitest/coverage-v8": "^5.1.0",
