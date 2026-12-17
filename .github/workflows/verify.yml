@@ -224,3 +224,11 @@ jobs:
 
       - name: Verify the theme builds and honours the contract
         run: npm run verify:theme
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Audit theme storefront accessibility
+        env:
+          E2E_BROWSERS: chromium
+        run: bash test/e2e/run.sh test/e2e/theme-a11y.spec.ts
