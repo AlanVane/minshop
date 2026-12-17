@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { D1Database } from "@cloudflare/workers-types";
 import { createFakeD1 } from "../../../test/helpers/fakeD1";
 import {
   clearClickDropSyncDead,
@@ -79,13 +80,16 @@ describe("clickDropSyncStore", () => {
       expect(after?.click_drop_sync_attempts).toBe(before + 1);
       // Compare scheduled time to now in SQLite.
       const diff = await fake.db
-        .prepare(
-          "SELECT (julianday(?) - julianday('now')) * 24 * 60 AS m",
-        )
+        .prepare("SELECT (julianday(?) - julianday('now')) * 24 * 60 AS m")
         .bind(after?.click_drop_next_sync_at)
         .first<{ m: number }>();
-      windows.push({ attempts: before + 1, minutes: Math.round(diff?.m ?? -1) });
-      expect(Math.abs(Math.round(diff?.m ?? 0) - expected)).toBeLessThanOrEqual(1);
+      windows.push({
+        attempts: before + 1,
+        minutes: Math.round(diff?.m ?? -1),
+      });
+      expect(Math.abs(Math.round(diff?.m ?? 0) - expected)).toBeLessThanOrEqual(
+        1,
+      );
     }
     expect(windows.map((w) => w.minutes)).toEqual([5, 10, 20, 40, 60]);
     fake.close();
@@ -118,6 +122,19 @@ describe("clickDropSyncStore", () => {
       click_drop_synced_at: null,
     });
     fake.close();
+  });
+
+  it("returns an empty list when D1 omits results", async () => {
+    const stmt = {
+      bind() {
+        return stmt;
+      },
+      async all() {
+        return {};
+      },
+    };
+    const db = { prepare: () => stmt } as unknown as D1Database;
+    expect(await listOrdersAwaitingClickDropSync(db)).toEqual([]);
   });
 
   it("markClickDropSyncDead is guarded/idempotent and clearClickDropSyncDead revives with fresh backoff", async () => {

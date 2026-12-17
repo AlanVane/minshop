@@ -207,3 +207,16 @@
 - [x] `shipments/db.ts`、`orders/guestAccess.ts`、`email/outboxStore.ts`：空批次/缺失 meta/查询结果回退，guest reissue 冲突重试与非冲突透传
 
 覆盖率：Statements 95.22%、Branches 88.50%、Functions 96.74%、Lines 96.49%（200 个测试文件 / 2276 个测试）。剩余 3 处为防御性不可达分支（表单 trim 后 `toGrams` 不会返回 blank；settled item 生成循环后必有 publicId）。
+
+## 分支覆盖薄弱模块补测（2026-12-17）
+
+按 `coverage-final.json` 逐文件统计分支覆盖率，对原低于 80% 的 TS 模块补齐失败重试、空结果回退、异常响应、可选字段和表单边界分支：
+
+- [x] 纯逻辑与表单：`money.ts`、`categories/form.ts`、`products/digitalFile.ts`、`products/form.ts`、`products/image.ts`、`products/imageOptimize.ts`、`pages/markdown.ts`、`orders/fulfillmentLabels.ts`、`shipping/customs.ts`、`shipping/sellability.ts`、`http/requestBody.ts`、`catalog/query.ts`
+- [x] 存储与 D1 回退：`pages/db.ts`、`categories/db.ts`、`products/db.ts`、`products/variants.ts`、`customers/db.ts`、`media/db.ts`、`media/usage.ts`、`media/dimensions.ts`、`shipments/read.ts`、`shipping/clickDropSyncStore.ts`、`seed/demo.ts`、`cache/tags.ts`、`shipping/effective.ts`
+- [x] 鉴权与邮件：`auth/access.ts`、`auth/customer.ts`、`cache/purge.ts`、`email/outbox.ts`
+- [x] 支付与 webhook：`payments/lightning/phoenixd.ts`、`payments/lightning/pending.ts`、`payments/lightning-provider.ts`、`payments/opennode.ts`、`payments/paystack.ts`、`payments/chip.ts`、`payments/stripe.ts`、`payments/sumup.ts`、`payments/demo.ts`、`payments/paypal.ts`、`payments/opennodeSweep.ts`、`payments/paystackSweep.ts`、`payments/stripeSweep.ts`、`payments/sumupSweep.ts`、`payments/lightningSweep.ts`、`payments/paypalSweep.ts`、`orders/recordWebhook.ts`
+- [x] 物流适配器：`shipping/tge.ts`、`shipping/clickDrop.ts`、`shipping/shippo.ts`
+- [x] 展示加载与组件分支：新增 `storefront/productDetail.test.ts`，补充 `checkout/DemoCheckout.test.ts`
+
+覆盖率：Statements 98.31%、Branches 97.00%、Functions 97.93%、Lines 98.65%（201 个测试文件 / 2441 个测试）。剩余低分支项主要是防御性不可达分支、Astro 模板条件渲染分支和少量未改动的 DB/界面辅助函数。

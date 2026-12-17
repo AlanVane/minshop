@@ -10,6 +10,7 @@ import {
   assertExpectedChipPurchase,
   classifyChipEvent,
   createChipProvider,
+  retrieveChipPurchase,
   settleChipPurchase,
   verifyChipSignature,
 } from "./chip";
@@ -211,6 +212,26 @@ describe("assertExpectedChipPurchase", () => {
       assertExpectedChipPurchase(expected, { status: "paid" }),
     ).toThrow(/missing total\/currency/);
   });
+
+  it("reports a missing status as unknown", () => {
+    expect(() => assertExpectedChipPurchase(expected, {})).toThrow(
+      "CHIP purchase is unknown.",
+    );
+  });
+});
+
+describe("retrieveChipPurchase", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("returns undefined for a 204 response without parsing JSON", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(null, { status: 204 })),
+    );
+    await expect(
+      retrieveChipPurchase({ apiKey: "chip-key", brandId: "brand-1" }, "p-1"),
+    ).resolves.toBeUndefined();
+  });
 });
 
 describe("createCheckout", () => {
@@ -256,7 +277,10 @@ describe("createCheckout", () => {
     const result = await provider("pem").createCheckout(params as never);
     expect(result.url).toBe("https://gate.chip-in.asia/p/p-1/");
 
-    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
     expect(url).toBe("https://gate.chip-in.asia/api/v1/purchases/");
     const body = JSON.parse(String(init.body));
     expect(body.brand_id).toBe("brand-1");
@@ -323,6 +347,60 @@ describe("createCheckout", () => {
       } as never),
     ).rejects.toThrow(/MYR/);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects mixed currencies and missing checkout ids", async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ id: "p-1" }), {
+          status: 201,
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(
+      provider("pem").createCheckout({
+        ...params,
+        lineItems: [
+          { name: "Tee", amountCents: 2000, currency: "MYR", quantity: 1 },
+          { name: "Cap", amountCents: 1000, currency: "USD", quantity: 1 },
+        ],
+      } as never),
+    ).rejects.toThrow(/single currency/);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await expect(
+      provider("pem").createCheckout(params as never),
+    ).rejects.toThrow(/no checkout URL/);
+  });
+
+  it("generates ids and defaults optional fields when metadata is absent", async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            id: "p-1",
+            checkout_url: "https://gate.test/p/p-1/",
+          }),
+          { status: 201 },
+        ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await provider("pem").createCheckout({
+      lineItems: [
+        { name: "Tee", amountCents: 2000, currency: "MYR", quantity: 1 },
+      ],
+      customerEmail: "buyer@example.com",
+      successUrl: "https://shop.test/order/token",
+      cancelUrl: "https://shop.test/cart",
+    } as never);
+    expect(createPendingPayment).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        itemsJson: null,
+        reservationId: null,
+        shippingCents: 0,
+      }),
+    );
   });
 });
 
@@ -410,6 +488,116 @@ describe("verifyWebhook", () => {
     );
     expect(result.releaseReservationId).toBeUndefined();
     expect(result.order).toBeUndefined();
+  });
+
+  it("validates the signature header, public key, JSON body, and purchase id", async () => {
+    const { pair, pem } = await makeKeypair();
+    await expect(
+      provider(pem).verifyWebhook("{}", new Headers()),
+    ).rejects.toThrow(/missing X-Signature/);
+    const payload = JSON.stringify({
+      event_type: "purchase.paid",
+      id: "p-1",
+      status: "paid",
+    });
+    const signature = await sign(pair, payload);
+    await expect(
+      provider("").verifyWebhook(
+        payload,
+        new Headers({ "x-signature": signature }),
+      ),
+    ).rejects.toThrow(/public key/);
+    const notJson = "not json";
+    await expect(
+      provider(pem).verifyWebhook(
+        notJson,
+        new Headers({ "x-signature": await sign(pair, notJson) }),
+      ),
+    ).rejects.toThrow(/not JSON/);
+    const noId = JSON.stringify({
+      event_type: "purchase.paid",
+      status: "paid",
+    });
+    await expect(
+      provider(pem).verifyWebhook(
+        noId,
+        new Headers({ "x-signature": await sign(pair, noId) }),
+      ),
+    ).rejects.toThrow(/missing the purchase id/);
+  });
+
+  it("rejects a purchase.paid event whose payload status is not paid", async () => {
+    const { pair, pem } = await makeKeypair();
+    for (const [status, message] of [
+      [undefined, "missing"],
+      ["error", "error"],
+    ] as const) {
+      const payload = JSON.stringify({
+        event_type: "purchase.paid",
+        id: "p-1",
+        status,
+      });
+      await expect(
+        provider(pem).verifyWebhook(
+          payload,
+          new Headers({ "x-signature": await sign(pair, payload) }),
+        ),
+      ).rejects.toThrow(`CHIP purchase.paid carried status ${message}.`);
+    }
+  });
+
+  it("accepts a data wrapper, falls back to data.event_type, and handles unknown ids/events", async () => {
+    const { pair, pem } = await makeKeypair();
+    vi.mocked(getPendingByHash).mockResolvedValue(PENDING as never);
+    const wrapped = JSON.stringify({
+      event_type: "purchase.paid",
+      data: {
+        id: "p-1",
+        status: "paid",
+        purchase: { currency: "MYR", total: 2500 },
+      },
+    });
+    expect(
+      await provider(pem).verifyWebhook(
+        wrapped,
+        new Headers({ "x-signature": await sign(pair, wrapped) }),
+      ),
+    ).toMatchObject({ type: "chip.paid", settlePendingPaymentId: "p-1" });
+
+    vi.mocked(getPendingByHash).mockResolvedValue(null);
+    const paidNoPending = JSON.stringify({
+      event_type: "purchase.paid",
+      id: "p-1",
+      status: "paid",
+      purchase: { currency: "MYR", total: 2500 },
+    });
+    expect(
+      await provider(pem).verifyWebhook(
+        paidNoPending,
+        new Headers({ "x-signature": await sign(pair, paidNoPending) }),
+      ),
+    ).toEqual({ type: "chip.paid.unknown" });
+
+    const dataEvent = JSON.stringify({
+      data: { event_type: "purchase.expired", id: "p-1", status: "expired" },
+    });
+    expect(
+      await provider(pem).verifyWebhook(
+        dataEvent,
+        new Headers({ "x-signature": await sign(pair, dataEvent) }),
+      ),
+    ).toEqual({
+      type: "chip.purchase.expired",
+      releaseReservationId: undefined,
+    });
+
+    const noEvent = JSON.stringify({ id: "p-1" });
+    expect(
+      await provider(pem).verifyWebhook(
+        noEvent,
+        new Headers({ "x-signature": await sign(pair, noEvent) }),
+      ),
+    ).toEqual({ type: "chip.unknown" });
   });
 });
 
@@ -563,5 +751,143 @@ describe("settleChipPurchase", () => {
     expect(result.type).toBe("chip.created");
     expect(result.releaseReservationId).toBeUndefined();
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns unknown for a missing pending row and replays a settled one", async () => {
+    vi.mocked(getPendingByHash).mockResolvedValue(null);
+    expect(
+      await settleChipPurchase(
+        {} as D1Database,
+        { apiKey: "k", brandId: "b" },
+        "p-1",
+      ),
+    ).toEqual({ type: "chip.unknown" });
+
+    vi.mocked(getPendingByHash).mockResolvedValue({
+      ...PENDING,
+      status: "settled",
+    } as never);
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const replay = await settleChipPurchase(
+      {} as D1Database,
+      { apiKey: "k", brandId: "b" },
+      "p-1",
+    );
+    expect(replay).toMatchObject({
+      type: "chip.paid",
+      settlePendingPaymentId: "p-1",
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("settles a paid purchase and releases expired purchases directly", async () => {
+    vi.mocked(getPendingByHash).mockResolvedValue(PENDING as never);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              id: "p-1",
+              status: "paid",
+              purchase: { currency: "MYR", total: 2500 },
+            }),
+            { status: 200 },
+          ),
+      ),
+    );
+    expect(
+      await settleChipPurchase(
+        {} as D1Database,
+        { apiKey: "k", brandId: "b" },
+        "p-1",
+      ),
+    ).toMatchObject({ type: "chip.paid", settlePendingPaymentId: "p-1" });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ id: "p-1", status: "expired" }), {
+            status: 200,
+          }),
+      ),
+    );
+    expect(
+      await settleChipPurchase(
+        {} as D1Database,
+        { apiKey: "k", brandId: "b" },
+        "p-1",
+      ),
+    ).toEqual({ type: "chip.expired", releaseReservationId: "ord_test" });
+  });
+
+  it("reports unknown statuses and throws the original cancel error when no payment landed", async () => {
+    vi.mocked(getPendingByHash).mockResolvedValue(PENDING as never);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ id: "p-1" }), { status: 200 }),
+      ),
+    );
+    expect(
+      await settleChipPurchase(
+        {} as D1Database,
+        { apiKey: "k", brandId: "b" },
+        "p-1",
+      ),
+    ).toEqual({ type: "chip.unknown" });
+
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ id: "p-1", status: "created" }), {
+            status: 200,
+          }),
+        )
+        .mockResolvedValueOnce(new Response("conflict", { status: 409 }))
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ id: "p-1", status: "created" }), {
+            status: 200,
+          }),
+        ),
+    );
+    await expect(
+      settleChipPurchase(
+        {} as D1Database,
+        { apiKey: "k", brandId: "b" },
+        "p-1",
+        { cancelUnpaid: true },
+      ),
+    ).rejects.toThrow("failed (409)");
+
+    // With no status at all, the cancel-success path reports chip.unknown.cancelled.
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ id: "p-1" }), { status: 200 }),
+        )
+        .mockResolvedValueOnce(new Response("{}", { status: 200 }))
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ id: "p-1" }), { status: 200 }),
+        ),
+    );
+    expect(
+      await settleChipPurchase(
+        {} as D1Database,
+        { apiKey: "k", brandId: "b" },
+        "p-1",
+        { cancelUnpaid: true },
+      ),
+    ).toEqual({
+      type: "chip.unknown.cancelled",
+      releaseReservationId: "ord_test",
+    });
   });
 });

@@ -29,10 +29,9 @@ describe("parseProductForm", () => {
   });
 
   it("scales by the supplied store currency", () => {
-    const r = parseProductForm(
-      form({ name: "X", price: "1000", stock: "1" }),
-      { currency: "jpy" },
-    );
+    const r = parseProductForm(form({ name: "X", price: "1000", stock: "1" }), {
+      currency: "jpy",
+    });
     if ("data" in r) expect(r.data.price_cents).toBe(1000);
   });
 
@@ -176,6 +175,46 @@ describe("parseProductForm", () => {
           form({ name: "X", price: "5", stock: "1", hs_code: "123" }),
         ),
     ).toBe(true);
+  });
+
+  it("defaults missing name/stock/currency and parses members_only and invalid origins", () => {
+    expect("error" in parseProductForm(new FormData())).toBe(true);
+    const r = parseProductForm(
+      form({
+        name: "X",
+        price: "5",
+        members_only: "1",
+      }),
+      { currency: "   " },
+    );
+    expect(r).toMatchObject({
+      data: { stock: 0, price_cents: 500, members_only: 1 },
+    });
+    expect(
+      "error" in
+        parseProductForm(
+          form({
+            name: "X",
+            price: "5",
+            stock: "1",
+            country_of_origin: "GBR",
+          }),
+        ),
+    ).toBe(true);
+  });
+
+  it("maps every weight validation reason to a form error", () => {
+    for (const [weight, options] of [
+      ["-1", {}],
+      ["0.5", {}],
+      ["2000", { unit: "kg" }],
+    ] as const) {
+      const r = parseProductForm(
+        form({ name: "X", price: "5", stock: "1", weight }),
+        options,
+      );
+      expect("error" in r).toBe(true);
+    }
   });
 });
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { D1Database } from "@cloudflare/workers-types";
 import { createFakeD1 } from "../../../test/helpers/fakeD1";
 import {
   addProductImage,
@@ -308,6 +309,45 @@ describe("product image gallery", () => {
     await syncPrimaryImage(fake.db, 3); // no images
     expect((await getProduct(fake.db, 3))?.image_key).toBeNull();
     fake.close();
+  });
+});
+
+describe("product fallback branches", () => {
+  const emptyDb = () => {
+    const stmt = {
+      bind() {
+        return stmt;
+      },
+      async all() {
+        return {};
+      },
+      async first() {
+        return null;
+      },
+      async run() {
+        return {};
+      },
+    };
+    return { prepare: () => stmt } as unknown as D1Database;
+  };
+
+  it("returns empty results and zero counts when D1 omits them", async () => {
+    const db = emptyDb();
+    expect(await listProducts(db, 10)).toEqual([]);
+    expect(await countProducts(db)).toBe(0);
+    expect(await listAllProducts(db, 10, 0)).toEqual([]);
+    expect(await countAllProducts(db)).toBe(0);
+    expect(await listProductsAfterId(db, 0, 10)).toEqual([]);
+    expect(await getProductsByIds(db, [1])).toEqual([]);
+    expect(await getProductsByPublicIds(db, ["prod_0123456789"])).toEqual([]);
+    expect(await lowStockProducts(db, 5)).toEqual([]);
+    expect(await listProductImages(db, 1)).toEqual([]);
+    await expect(
+      addProductImage(db, 1, "media/new.png"),
+    ).resolves.toBeUndefined();
+    await expect(updateProduct(db, 1, { name: "Updated" })).resolves.toBe(
+      false,
+    );
   });
 });
 

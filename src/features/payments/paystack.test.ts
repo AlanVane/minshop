@@ -199,6 +199,51 @@ describe("Paystack webhook signatures", () => {
       ),
     ).toBe(false);
   });
+
+  it("rejects malformed signature hex and accepts a modern v1 without a key prefix", async () => {
+    const payload = JSON.stringify({ event: "charge.success" });
+    expect(
+      await verifyPaystackWebhookSignature(
+        payload,
+        new Headers({ "x-paystack-signature": "not-hex" }),
+        secretKey,
+      ),
+    ).toBe(false);
+
+    const timestamp = Math.floor(Date.now() / 1000);
+    const signature = await hmacHex(webhookSecret, `${timestamp}.${payload}`);
+    expect(
+      await verifyPaystackWebhookSignature(
+        payload,
+        new Headers({ "paystack-signature": `t=${timestamp},v1=${signature}` }),
+        secretKey,
+        webhookSecret,
+      ),
+    ).toBe(true);
+  });
+
+  it("requires exactly one timestamp in the modern header", async () => {
+    const payload = JSON.stringify({ event: "charge.success" });
+    const timestamp = Math.floor(Date.now() / 1000);
+    expect(
+      await verifyPaystackWebhookSignature(
+        payload,
+        new Headers({ "paystack-signature": `v1=abc` }),
+        secretKey,
+        webhookSecret,
+      ),
+    ).toBe(false);
+    expect(
+      await verifyPaystackWebhookSignature(
+        payload,
+        new Headers({
+          "paystack-signature": `t=${timestamp},t=${timestamp},v1=abc`,
+        }),
+        secretKey,
+        webhookSecret,
+      ),
+    ).toBe(false);
+  });
 });
 
 describe("assertExpectedPaystackTransaction", () => {
@@ -239,6 +284,15 @@ describe("assertExpectedPaystackTransaction", () => {
         reference: "other",
       }),
     ).toThrow(/reference/);
+  });
+
+  it("reports a missing status as unknown rather than undefined", () => {
+    expect(() =>
+      assertExpectedPaystackTransaction(expected, {
+        ...good,
+        status: undefined,
+      }),
+    ).toThrow("Paystack transaction is unknown.");
   });
 });
 
@@ -350,6 +404,139 @@ describe("createCheckout", () => {
       reference,
     );
   });
+
+  it("defaults optional fields and accepts a relative Paystack checkout URL", async () => {
+    const fetchMock = vi.fn(async () =>
+      response({ authorization_url: "checkout.paystack.com/abc" }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await provider().createCheckout({
+      lineItems: [
+        { name: "Tee", amountCents: 5000, currency: "NGN", quantity: 1 },
+      ],
+      customerEmail: "buyer@example.com",
+      successUrl: "https://shop.test/order/token",
+      cancelUrl: "https://shop.test/cart",
+    } as never);
+    expect(result.url).toBe("https://checkout.paystack.com/abc");
+    expect(createPendingPayment).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        shippingCents: 0,
+        itemsJson: null,
+        shippingLabel: null,
+        shippingWeightGrams: null,
+        deliveryMethod: null,
+        shipAddressJson: null,
+        reservationId: null,
+      }),
+    );
+    const body = JSON.parse(
+      String(
+        (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body,
+      ),
+    );
+    expect(body.metadata.reservation_id).toBe(body.metadata.public_id);
+  });
+
+  it("uses the shipping email when customerEmail is absent and rejects a missing email", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        response({
+          authorization_url: "https://checkout.paystack.com/abc",
+          reference: "ord-test",
+        }),
+      ),
+    );
+    await provider().createCheckout({
+      ...checkout,
+      customerEmail: undefined,
+    } as never);
+    expect(createPendingPayment).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ email: "buyer@example.com" }),
+    );
+    await expect(
+      provider().createCheckout({
+        ...checkout,
+        customerEmail: undefined,
+        selectedShipping: undefined,
+      } as never),
+    ).rejects.toThrow(/email/);
+  });
+
+  it("rejects mixed currencies, missing URLs, mismatched references, and unexpected hosts", async () => {
+    vi.stubGlobal("fetch", vi.fn());
+    await expect(
+      provider().createCheckout({
+        ...checkout,
+        lineItems: [
+          { name: "Tee", amountCents: 3000, currency: "NGN", quantity: 1 },
+          { name: "Cap", amountCents: 1000, currency: "USD", quantity: 1 },
+        ],
+      } as never),
+    ).rejects.toThrow("single currency");
+
+    const caseFor = async (data: unknown, error: RegExp) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => response(data)),
+      );
+      await expect(
+        provider().createCheckout(checkout as never),
+      ).rejects.toThrow(error);
+    };
+    await caseFor({ reference }, /no checkout URL/);
+    await caseFor(
+      {
+        authorization_url: "https://checkout.paystack.com/x",
+        reference: "other",
+      },
+      /different transaction reference/,
+    );
+    await caseFor(
+      { authorization_url: "https://evil.example/x" },
+      /unexpected checkout URL/,
+    );
+  });
+
+  it("surfaces Paystack API rejections with the message or unknown error", async () => {
+    vi.mocked(getPendingByHash).mockResolvedValue(pending as never);
+    const payload = JSON.stringify({
+      event: "charge.success",
+      data: { reference },
+    });
+    const signature = await hmacHex(secretKey, payload);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ status: false, message: "bad key" }), {
+            status: 200,
+          }),
+      ),
+    );
+    await expect(
+      provider().verifyWebhook(
+        payload,
+        new Headers({ "x-paystack-signature": signature }),
+      ),
+    ).rejects.toThrow("Paystack rejected the request: bad key");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ status: true, data: null }), {
+            status: 200,
+          }),
+      ),
+    );
+    await expect(
+      settlePaystackTransaction({} as D1Database, { secretKey }, reference),
+    ).rejects.toThrow("Paystack rejected the request: unknown error");
+  });
 });
 
 describe("verifyWebhook", () => {
@@ -431,6 +618,89 @@ describe("verifyWebhook", () => {
       ),
     ).rejects.toThrow(/amount/);
   });
+
+  it("ignores events without a name and references that are missing or blank", async () => {
+    const noName = JSON.stringify({ data: {} });
+    expect(
+      await provider().verifyWebhook(
+        noName,
+        new Headers({
+          "x-paystack-signature": await hmacHex(secretKey, noName),
+        }),
+      ),
+    ).toEqual({ type: "paystack.ignored" });
+
+    for (const body of [
+      JSON.stringify({ event: "charge.success", data: {} }),
+      JSON.stringify({ event: "charge.success", data: { reference: "   " } }),
+    ]) {
+      expect(
+        await provider().verifyWebhook(
+          body,
+          new Headers({
+            "x-paystack-signature": await hmacHex(secretKey, body),
+          }),
+        ),
+      ).toEqual({ type: "paystack.unknown" });
+    }
+  });
+
+  it("keeps an existing order email and falls back to the pending hash when the transaction has no id", async () => {
+    vi.mocked(getPendingByHash).mockResolvedValue(pending as never);
+    vi.mocked(pendingToPaidOrder).mockReturnValue({
+      providerSessionId: reference,
+      publicId: "ord_test",
+      email: "existing@example.com",
+      amountTotalCents: 6500,
+      currency: "NGN",
+    } as never);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        response({
+          status: "success",
+          reference,
+          amount: 6500,
+          currency: "NGN",
+          id: undefined,
+        }),
+      ),
+    );
+    const result = await provider().verifyWebhook(
+      payload,
+      new Headers({
+        "x-paystack-signature": await hmacHex(secretKey, payload),
+      }),
+    );
+    expect(result.order?.email).toBe("existing@example.com");
+    expect(result.order?.providerPaymentId).toBe(reference);
+
+    vi.mocked(pendingToPaidOrder).mockReturnValue({
+      providerSessionId: reference,
+      publicId: "ord_test",
+      email: null,
+      amountTotalCents: 6500,
+      currency: "NGN",
+    } as never);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        response({
+          status: "success",
+          reference,
+          amount: 6500,
+          currency: "NGN",
+        }),
+      ),
+    );
+    const anonymous = await provider().verifyWebhook(
+      payload,
+      new Headers({
+        "x-paystack-signature": await hmacHex(secretKey, payload),
+      }),
+    );
+    expect(anonymous.order?.email).toBeNull();
+  });
 });
 
 describe("settlePaystackTransaction", () => {
@@ -461,6 +731,58 @@ describe("settlePaystackTransaction", () => {
     );
     expect(result.releaseReservationId).toBeUndefined();
     expect(result.order).toBeUndefined();
+  });
+
+  it("returns unknown for a missing or non-Paystack pending row", async () => {
+    expect(
+      await settlePaystackTransaction(
+        {} as D1Database,
+        { secretKey },
+        reference,
+      ),
+    ).toEqual({ type: "paystack.unknown" });
+    vi.mocked(getPendingByHash).mockResolvedValue({
+      ...pending,
+      backend: "stripe",
+    } as never);
+    expect(
+      await settlePaystackTransaction(
+        {} as D1Database,
+        { secretKey },
+        reference,
+      ),
+    ).toEqual({ type: "paystack.unknown" });
+  });
+
+  it("returns the recorded order for an already-settled replay without fetching", async () => {
+    vi.mocked(getPendingByHash).mockResolvedValue({
+      ...pending,
+      status: "settled",
+    } as never);
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await settlePaystackTransaction(
+      {} as D1Database,
+      { secretKey },
+      reference,
+    );
+    expect(result.type).toBe("paystack.paid");
+    expect(result.settlePendingPaymentId).toBe(reference);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("reports transactions with no status as unknown", async () => {
+    vi.mocked(getPendingByHash).mockResolvedValue(pending as never);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => response({ reference })),
+    );
+    const result = await settlePaystackTransaction(
+      {} as D1Database,
+      { secretKey },
+      reference,
+    );
+    expect(result).toEqual({ type: "paystack.unknown" });
   });
 });
 

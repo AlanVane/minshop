@@ -130,6 +130,26 @@ describe("mintLightningOrder", () => {
     );
     expect(result.payUrl).toBe("https://shop.test/pay/tok");
   });
+
+  it("serializes a shipping address when supplied", async () => {
+    await mintLightningOrder(
+      null as never,
+      backend(),
+      mintInput({
+        shippingAddress: {
+          name: "A B",
+          line1: "1 High St",
+          line2: null,
+          city: "London",
+          state: null,
+          postal: "N1",
+          country: "GB",
+        },
+      }),
+    );
+    const row = pending.created[0]![1] as Record<string, unknown>;
+    expect(row.shipAddressJson).toContain("1 High St");
+  });
 });
 
 describe("createLightningProvider.createCheckout", () => {
@@ -152,6 +172,21 @@ describe("createLightningProvider.createCheckout", () => {
     expect(result.lightning?.amountSat).toBe(50000); // 2500 cents = £25 → £25/50k BTC = 50000 sats
     expect(result.lightning?.invoice).toBe("lnbc1...");
     expect(result.lightning?.paymentHash).toBe("hash1");
+  });
+
+  it("defaults currency, public id, and reservation when absent", async () => {
+    const result = await createLightningProvider(
+      null as never,
+      backend(),
+    ).createCheckout({
+      successUrl: "https://shop.test/thanks",
+      cancelUrl: "https://shop.test/cart",
+      lineItems: [],
+    });
+    expect(result.url).toMatch(/^https:\/\/shop\.test\/pay\/[0-9a-f-]{36}$/);
+    const row = pending.created[0]![1] as Record<string, unknown>;
+    expect(row.currency).toBe("GBP");
+    expect(row.reservationId).toBeNull();
   });
 });
 

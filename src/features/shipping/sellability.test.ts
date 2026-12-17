@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { D1Database } from "@cloudflare/workers-types";
 import { createFakeD1 } from "../../../test/helpers/fakeD1";
 import {
   countProductsMissingWeight,
@@ -47,6 +48,27 @@ describe("countProductsMissingWeight", () => {
     });
     await expect(countProductsMissingWeight(fake.db)).resolves.toBe(0);
     fake.close();
+  });
+
+  it("falls back when D1 returns no row or results", async () => {
+    const stmt = {
+      bind() {
+        return stmt;
+      },
+      async first() {
+        return null;
+      },
+      async all() {
+        return {};
+      },
+    };
+    const db = {
+      prepare() {
+        return stmt;
+      },
+    } as unknown as D1Database;
+    await expect(countProductsMissingWeight(db)).resolves.toBe(0);
+    await expect(sampleProductsMissingWeight(db)).resolves.toEqual([]);
   });
 });
 

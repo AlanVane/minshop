@@ -3,6 +3,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 import {
   assertExpectedSumUpCheckout,
   createSumUpProvider,
+  retrieveSumUpCheckout,
   settleSumUpCheckout,
   sumupAmountValue,
 } from "./sumup";
@@ -93,6 +94,15 @@ describe("assertExpectedSumUpCheckout", () => {
         currency: "GBP",
       }),
     ).not.toThrow();
+  });
+
+  it("reports a missing status and missing amount/currency explicitly", () => {
+    expect(() => assertExpectedSumUpCheckout(expected, {})).toThrow(
+      "SumUp checkout is unknown.",
+    );
+    expect(() =>
+      assertExpectedSumUpCheckout(expected, { status: "PAID" }),
+    ).toThrow("missing amount/currency");
   });
 
   it("rejects non-PAID status", () => {
@@ -243,7 +253,8 @@ describe("createSumUpProvider.createCheckout", () => {
     expect(row[10]).toBe("Standard");
     expect(row[11]).toBe(350);
     expect(row[12]).toBe("shipping");
-    expect(row[13]).toBe(JSON.stringify({
+    expect(row[13]).toBe(
+      JSON.stringify({
         name: "A B",
         line1: "1 High St",
         line2: null,
@@ -251,7 +262,8 @@ describe("createSumUpProvider.createCheckout", () => {
         state: null,
         postal: "N1",
         country: "GB",
-      }));
+      }),
+    );
     expect(row[14]).toEqual(expect.any(String));
     expect(row[15]).toBe("res_9");
   });
@@ -303,6 +315,39 @@ describe("createSumUpProvider.createCheckout", () => {
       }),
     ).rejects.toThrow("SumUp /v0.1/checkouts failed (403): merchant disabled");
   });
+
+  it("defaults currency and optional fields for a minimal checkout", async () => {
+    stubFetch(
+      jsonResponse({
+        id: "chk_1",
+        hosted_checkout_url: "https://pay.sumup.test/chk_1",
+      }),
+    );
+    const captured = captureDb();
+    const provider = createSumUpProvider(captured.db, config);
+    await provider.createCheckout({
+      lineItems: [],
+      successUrl: "https://shop.test/ok",
+      cancelUrl: "https://shop.test/cancel",
+    });
+    const row = captured.binds[0]!;
+    expect(row[6]).toBe("EUR");
+    expect(row[7]).toBeNull();
+    expect(row[8]).toBeNull();
+    expect(row[9]).toBe(0);
+    expect(row[10]).toBeNull();
+    expect(row[11]).toBeNull();
+    expect(row[12]).toBeNull();
+    expect(row[13]).toBeNull();
+    expect(row[15]).toBeNull();
+  });
+
+  it("handles a 204 response without JSON", async () => {
+    stubFetch(new Response(null, { status: 204 }));
+    await expect(
+      retrieveSumUpCheckout(config, "chk_1"),
+    ).resolves.toBeUndefined();
+  });
 });
 
 describe("settleSumUpCheckout", () => {
@@ -325,6 +370,21 @@ describe("settleSumUpCheckout", () => {
     expect(result.settlePendingPaymentId).toBe("chk_9");
     expect(result.order?.publicId).toBe("pub_9");
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("reports pending and unknown-status checkouts without releasing", async () => {
+    pendingState.byHash = {
+      payment_hash: "chk_1",
+      public_id: "ord_1",
+      backend: "sumup",
+      status: "pending",
+      amount_total_cents: 2500,
+      currency: "GBP",
+    };
+    stubFetch(jsonResponse({ id: "chk_1" }));
+    const result = await settleSumUpCheckout(db, config, "chk_1");
+    expect(result.type).toBe("sumup.pending");
+    expect(result.releaseReservationId).toBeUndefined();
   });
 
   it("fails closed on a non-PAID status and releases failed/expired holds", async () => {

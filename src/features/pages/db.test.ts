@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { D1Database } from "@cloudflare/workers-types";
 import { createFakeD1 } from "../../../test/helpers/fakeD1";
 import {
   createDraft,
@@ -95,6 +96,46 @@ describe("pages/db reads", () => {
       { id: 1, public_id: "page_aaaaaaaaaa", title: "Zebra" },
     ]);
     fake.close();
+  });
+});
+
+describe("pages/db fallbacks", () => {
+  const emptyResultsDb = () =>
+    ({
+      prepare() {
+        const stmt = {
+          bind() {
+            return stmt;
+          },
+          async all() {
+            return {};
+          },
+          async first() {
+            return null;
+          },
+          async run() {
+            return {};
+          },
+        };
+        return stmt;
+      },
+      async batch() {
+        return [];
+      },
+    }) as unknown as D1Database;
+
+  it("returns empty lists when D1 omits the results field", async () => {
+    const db = emptyResultsDb();
+    expect(await listPages(db)).toEqual([]);
+    expect(await listPublishedPageLinks(db)).toEqual([]);
+    expect(await listPublishedPages(db)).toEqual([]);
+    expect(await listPublishedPageOptions(db)).toEqual([]);
+  });
+
+  it("createDraft throws when the insert returns no row", async () => {
+    await expect(
+      createDraft(emptyResultsDb(), "Title", "title"),
+    ).rejects.toThrow("page insert returned no row");
   });
 });
 

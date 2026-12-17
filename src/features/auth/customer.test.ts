@@ -206,6 +206,35 @@ describe("missing secret and bad tokens", () => {
     expect(err).toHaveBeenCalled();
     err.mockRestore();
   });
+
+  it("requestLogin ignores blank emails and missing email providers", async () => {
+    await requestLogin("   ", "https://shop.test");
+    expect(sendEmail).not.toHaveBeenCalled();
+    expect(nonces.size).toBe(0);
+
+    vi.mocked(getEmailProvider).mockResolvedValue(null as never);
+    await requestLogin("buyer@example.com", "https://shop.test");
+    expect(sendEmail).not.toHaveBeenCalled();
+    expect(nonces.size).toBe(1);
+  });
+
+  it("requestLogin falls back to the configured store name when the setting is empty", async () => {
+    vi.mocked(getSetting).mockResolvedValue(null as never);
+    await requestLogin("buyer@example.com", "https://shop.test");
+    expect(loginLinkEmail).toHaveBeenCalledWith(
+      "buyer@example.com",
+      expect.stringContaining("/account/verify?token="),
+      expect.stringMatching(/.+/),
+    );
+  });
+
+  it("does not issue or read sessions without AUTH_SECRET", async () => {
+    testEnv.AUTH_SECRET = undefined;
+    const cookies = fakeCookies();
+    await setCustomerSession(cookies, "buyer@example.com", false);
+    expect(cookies.get("customer_session")).toBeUndefined();
+    expect(await getCustomerEmail(cookies)).toBeNull();
+  });
 });
 
 describe("clearCustomerSession / getCustomerEmail", () => {

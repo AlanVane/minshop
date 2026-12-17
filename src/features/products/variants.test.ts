@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { D1Database } from "@cloudflare/workers-types";
 import { createFakeD1 } from "../../../test/helpers/fakeD1";
 import type { I18n } from "../../i18n/core";
 import {
@@ -384,5 +385,89 @@ describe("validateVariantWeights", () => {
     form.append("v_weight", "bad");
     expect(validateVariantWeights(form, "kg")).toMatch(/number/i);
     expect(validateVariantWeights(new FormData(), "kg")).toBeNull();
+  });
+});
+
+describe("variant/extras fallback branches", () => {
+  function form(entries: Record<string, string | string[]>): FormData {
+    const f = new FormData();
+    for (const [key, value] of Object.entries(entries)) {
+      for (const v of Array.isArray(value) ? value : [value]) f.append(key, v);
+    }
+    return f;
+  }
+
+  const emptyDb = () => {
+    const stmt = {
+      bind() {
+        return stmt;
+      },
+      async all() {
+        return {};
+      },
+      async first() {
+        return null;
+      },
+      async run() {
+        return {};
+      },
+    };
+    return { prepare: () => stmt } as unknown as D1Database;
+  };
+
+  it("returns empty reads when D1 omits results and defaults positions to zero", async () => {
+    const db = emptyDb();
+    expect(await listVariants(db, 1)).toEqual([]);
+    expect(await listExtras(db, 1)).toEqual([]);
+    expect(await getActiveVariantsByIds(db, [1])).toEqual([]);
+    expect(await getActiveVariantsByPublicIds(db, ["var_0123456789"])).toEqual(
+      [],
+    );
+    expect(await getActiveExtrasByIds(db, [1])).toEqual([]);
+    expect(await getActiveExtrasByPublicIds(db, ["xtra_0123456789"])).toEqual(
+      [],
+    );
+    expect(await getExtrasByPublicIds(db, 1, ["xtra_0123456789"])).toEqual([]);
+    expect(await getExtrasByIds(db, 1, [1])).toEqual([]);
+
+    await expect(
+      createVariant(db, 1, {
+        label: "Default pos",
+        price_cents: 100,
+        stock: 1,
+        sku: null,
+      }),
+    ).resolves.toBeUndefined();
+    await expect(
+      createExtra(db, 1, { label: "Extra", price_delta_cents: 50 }),
+    ).resolves.toBeUndefined();
+  });
+
+  it("ignores foreign or missing removals and blank rows", async () => {
+    const fake = seeded();
+    await applyVariantForm(
+      fake.db,
+      1,
+      form({
+        v_remove: ["3", "999"],
+        e_remove: ["3", "999"],
+        v_id: ["1", "0", "0"],
+        v_label: ["   ", "", "Minimal"],
+        e_id: ["1", "0", "0"],
+        e_label: ["   ", "", "Minimal extra"],
+      }),
+      "GBP",
+      "g",
+    );
+    expect((await getVariant(fake.db, 1))?.label).toBe("Small");
+    expect((await getExtra(fake.db, 1))?.label).toBe("Gift");
+    expect(
+      (await listVariants(fake.db, 1)).some((v) => v.label === "Minimal"),
+    ).toBe(true);
+    expect(await listExtras(fake.db, 1)).toMatchObject([
+      { id: 1, label: "Gift" },
+      { label: "Minimal extra", price_delta_cents: 0 },
+    ]);
+    fake.close();
   });
 });

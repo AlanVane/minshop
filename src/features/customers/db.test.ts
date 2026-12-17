@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { D1Database } from "@cloudflare/workers-types";
 import { createFakeD1 } from "../../../test/helpers/fakeD1";
 import {
   countCustomers,
@@ -86,5 +87,34 @@ describe("customers/db", () => {
     ).toEqual([1]);
     expect(await getCustomerOrders(fake.db, "unknown@example.com")).toEqual([]);
     fake.close();
+  });
+
+  it("treats a blank email as an empty string instead of querying null", async () => {
+    const fake = createFakeD1();
+    expect(await getCustomerSummary(fake.db, "   ")).toBeNull();
+    expect(await getCustomerOrders(fake.db, "   ")).toEqual([]);
+    fake.close();
+  });
+
+  it("returns safe defaults when D1 omits row or results", async () => {
+    const stmt = {
+      bind() {
+        return stmt;
+      },
+      async all() {
+        return {};
+      },
+      async first() {
+        return null;
+      },
+    };
+    const db = {
+      prepare() {
+        return stmt;
+      },
+    } as unknown as D1Database;
+    expect(await listCustomers(db)).toEqual([]);
+    expect(await countCustomers(db)).toBe(0);
+    expect(await getCustomerOrders(db, "buyer@example.com")).toEqual([]);
   });
 });

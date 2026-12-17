@@ -64,7 +64,7 @@ describe("optimizeUpload", () => {
       input: vi.fn().mockReturnThis(),
       transform: vi.fn().mockReturnThis(),
       output: vi.fn().mockResolvedValue({
-        response: async () => new Blob([]),
+        response: () => new Blob([]),
       }),
     };
 

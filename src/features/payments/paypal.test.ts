@@ -1008,6 +1008,88 @@ describe("PayPal webhook edge cases", () => {
   });
 });
 
+describe("PayPal remaining branches", () => {
+  it("uses the default API base, token-expiry fallback, and checkout defaults", async () => {
+    const { db, calls } = fakeDb();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(json({ access_token: "tok" }))
+      .mockResolvedValueOnce(
+        json({
+          id: "ORDER-D",
+          links: [{ rel: "approve", href: "https://paypal/approve" }],
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    const provider = createPayPalProvider(db, {
+      clientId: "test-default-base",
+      clientSecret: "s",
+      webhookId: "w",
+    });
+    const result = await provider.createCheckout({
+      lineItems: [],
+      successUrl: "https://shop.example/order/x",
+      cancelUrl: "https://shop.example/cart",
+    });
+    expect(result.url).toBe("https://paypal/approve");
+    expect(String(fetchMock.mock.calls[0]![0])).toBe(
+      "https://api-m.paypal.com/v1/oauth2/token",
+    );
+    const insert = calls.find((call) =>
+      call.sql.includes("INSERT INTO pending_payments"),
+    );
+    expect(insert!.args[6]).toBe("USD");
+    expect(insert!.args[7]).toBeNull();
+    expect(insert!.args[8]).toBeNull();
+    expect(insert!.args[9]).toBe(0);
+    expect(insert!.args[10]).toBeNull();
+    expect(insert!.args[11]).toBeNull();
+    expect(insert!.args[12]).toBeNull();
+    expect(insert!.args[13]).toBeNull();
+    expect(insert!.args[15]).toBeNull();
+  });
+
+  it("rethrows non-Error capture failures and rejects COMPLETED orders without a capture", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(oauthResponse())
+        .mockRejectedValueOnce("boom"),
+    );
+    await expect(
+      capturePayPalOrder(
+        fakeDb(pending()).db,
+        cfg({
+          clientId: "test-non-error",
+          apiBase: "https://paypal-nonerror.example",
+        }),
+        "ORDER-1",
+      ),
+    ).rejects.toBe("boom");
+
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(oauthResponse())
+        .mockResolvedValueOnce(
+          json({ status: "COMPLETED", purchase_units: [] }),
+        ),
+    );
+    await expect(
+      settlePayPalOrder(
+        fakeDb(pending()).db,
+        cfg({
+          clientId: "test-completed-missing",
+          apiBase: "https://paypal-completed.example",
+        }),
+        "ORDER-1",
+      ),
+    ).rejects.toThrow(/no capture/);
+  });
+});
+
 describe("PayPal helper edge cases", () => {
   it("paypalOrderIdFromEvent returns undefined without a resource", () => {
     expect(paypalOrderIdFromEvent({})).toBeUndefined();
