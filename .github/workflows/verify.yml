@@ -124,6 +124,34 @@ jobs:
       - name: Run browser E2E
         run: npm run test:e2e
 
+  gate:
+    name: CI gate
+    if: always()
+    needs: [changes, verify, e2e, discover, themes]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to succeed or be skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          node -e '
+            const needs = JSON.parse(process.env.NEEDS);
+            const bad = Object.entries(needs)
+              .filter(([, v]) => v.result !== "success" && v.result !== "skipped")
+              .map(([k, v]) => `${k}=${v.result}`);
+            if (bad.length) {
+              console.error("CI gate failed: " + bad.join(", "));
+              process.exit(1);
+            }
+            console.log(
+              "CI gate passed: " +
+                Object.entries(needs)
+                  .map(([k, v]) => `${k}=${v.result}`)
+                  .join(", "),
+            );
+          '
+
   # Which themes exist is a property of the TREE, not of this file: a generated
   # store carries its merchant-owned theme plus whatever shipped themes it kept,
   # and a hardcoded list here would silently stop covering them. Discovery
