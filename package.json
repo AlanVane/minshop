@@ -21,7 +21,7 @@
     "test:storefront-equivalence": "astro build && bash test/integration/storefront-baselines.sh",
     "test:storefront-contract": "vitest run test/storefront",
     "theme:check": "node scripts/check-themes.mjs",
-    "verify": "npm run theme:sync && vitest run --coverage && astro check && npm run theme:check && astro build && node scripts/check-built-css.mjs && npm run test:integration && node --experimental-strip-types scripts/check-stripe-countries.mjs && npm run mcp:check && npm run scaffold:check && npm run audit:deps",
+    "verify": "npm run theme:sync && vitest run --coverage && astro check && npm run theme:check && astro build && node scripts/check-built-css.mjs && npm run test:integration && node --experimental-strip-types scripts/check-stripe-countries.mjs && npm run mcp:check && npm run test:mcp && npm run scaffold:check && npm run audit:deps",
     "verify:theme": "node scripts/verify-theme.mjs",
     "db:migrate": "wrangler d1 migrations apply DB --local",
     "db:migrate:remote": "node scripts/migrate-remote.mjs",
@@ -41,6 +41,7 @@
     "theme:sync": "node scripts/theme-sync.mjs",
     "db:seed:storefront-states": "bash scripts/seed-storefront-states.sh",
     "test:e2e": "astro build && bash test/e2e/run.sh",
+    "test:mcp": "node --experimental-strip-types test/integration/mcp-worker.mjs",
     "audit:deps": "npm audit --audit-level=high --registry=https://registry.npmjs.org"
   },
   "dependencies": {
