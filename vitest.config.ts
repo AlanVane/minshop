@@ -31,6 +31,15 @@ export default getViteConfig(
     test: {
       environment: 'node',
       include: ['src/**/*.test.ts', 'test/storefront/**/*.test.{ts,mjs}', 'test/scripts/**/*.test.mjs'],
+      coverage: {
+        provider: 'v8',
+        thresholds: {
+          statements: 95,
+          branches: 88,
+          functions: 96,
+          lines: 96,
+        },
+      },
       alias: {
         '#theme': theme.dir,
         // Mirrors astro.config.mjs: if a test ever renders something that
