@@ -114,4 +114,15 @@ describe("demo provider", () => {
       createDemoProvider(null as never).verifyWebhook("p", new Headers()),
     ).rejects.toThrow();
   });
+
+  it("generates ids and defaults currency and reservation when metadata is absent", async () => {
+    await createDemoProvider(null as never).createCheckout(
+      params({ metadata: undefined, lineItems: [] }),
+    );
+    const row = created[0]![1] as Record<string, unknown>;
+    expect(row.publicId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(row.currency).toBe("usd");
+    expect(row.reservationId).toBeNull();
+    expect(row.amountTotalCents).toBe(0);
+  });
 });

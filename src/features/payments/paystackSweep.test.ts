@@ -110,4 +110,31 @@ describe("sweepExpiredPaystackTransactions", () => {
     expect(await sweepExpiredPaystackTransactions(db, null)).toBe(0);
     expect(settlePaystackTransaction).not.toHaveBeenCalled();
   });
+
+  it("handles ISO and invalid timestamps and empty result sets", async () => {
+    vi.mocked(settlePaystackTransaction).mockResolvedValue({
+      type: "paystack.pending",
+    } as never);
+    const { db } = fakeDb([
+      {
+        payment_hash: "iso",
+        public_id: "ord_iso",
+        created_at: new Date().toISOString(),
+      },
+      {
+        payment_hash: "bad",
+        public_id: "ord_bad",
+        created_at: "not-a-timestamp",
+      },
+    ]);
+    await expect(
+      sweepExpiredPaystackTransactions(db, "https://shop.test", 10),
+    ).resolves.toBe(0);
+    expect(touchPendingExpiry).toHaveBeenCalledTimes(2);
+
+    const { db: emptyDb } = fakeDb(undefined as never);
+    await expect(
+      sweepExpiredPaystackTransactions(emptyDb, "https://shop.test", 10),
+    ).resolves.toBe(0);
+  });
 });

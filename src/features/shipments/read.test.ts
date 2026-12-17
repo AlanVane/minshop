@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { D1Database } from "@cloudflare/workers-types";
 import { createFakeD1 } from "../../../test/helpers/fakeD1";
 import {
   listShipmentItems,
@@ -79,5 +80,25 @@ describe("shipments/read", () => {
       [3, 11, 1],
     ]);
     expect(await listShipmentItemsForOrder(db, 999)).toEqual([]);
+  });
+
+  it("returns empty lists when D1 omits the results field", async () => {
+    const stmt = {
+      bind() {
+        return stmt;
+      },
+      async all() {
+        return {};
+      },
+    };
+    const db = {
+      prepare() {
+        return stmt;
+      },
+    } as unknown as D1Database;
+    expect(await listShipments(db, 1)).toEqual([]);
+    expect(await listShippedShipments(db, 1)).toEqual([]);
+    expect(await listShipmentItems(db, 1)).toEqual([]);
+    expect(await listShipmentItemsForOrder(db, 1)).toEqual([]);
   });
 });

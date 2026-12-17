@@ -129,6 +129,24 @@ describe("mediaUsageForIds", () => {
     expect(queries.map((q) => q.sql)).toHaveLength(3); // batch only, no logo lookup
   });
 
+  it("treats missing batch results as empty usage", async () => {
+    const stmt = {
+      bind() {
+        return stmt;
+      },
+    };
+    const db = {
+      prepare() {
+        return stmt;
+      },
+      async batch() {
+        return [{}, {}, {}];
+      },
+    } as unknown as D1Database;
+    const usage = await mediaUsageForIds(db, [1]);
+    expect(usage.get(1)).toEqual({ products: [], pages: [], logo: false });
+  });
+
   it("mediaUsage delegates to the single-id lookup", async () => {
     const { db } = fakeDb({
       products: [

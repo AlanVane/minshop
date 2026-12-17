@@ -30,6 +30,15 @@ it("shows the runtime store name and falls back to the configured name", async (
   ).toContain(getConfig().storeName);
 });
 
+it("shows shipping when charged and tolerates a malformed item snapshot", async () => {
+  const container = await AstroContainer.create();
+  const html = await container.renderToString(DemoCheckout, {
+    props: { pending: { ...pending, shipping_cents: 500, items: "not-json" } },
+    locals: { i18n } as App.Locals,
+  });
+  expect(html).toContain(i18n.t("checkout.demo.shipping"));
+});
+
 it("keeps the submitted email visible after a declined demo payment", async () => {
   const container = await AstroContainer.create();
   const html = await container.renderToString(DemoCheckout, {

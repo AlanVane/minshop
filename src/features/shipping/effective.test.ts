@@ -146,4 +146,30 @@ describe("shippingFor", () => {
     expect(result.config.enabled).toBe(false);
     expect(result.issue).toBeNull();
   });
+
+  it("memoizes build-time validation and logs each invalid reason once", () => {
+    const invalidConfig: ShippingConfig = {
+      enabled: true,
+      zones: [
+        {
+          countries: ["GB"],
+          rates: [{ label: "Bad", amountCents: -1 }],
+          freeOverCents: null,
+        },
+      ],
+    };
+    vi.mocked(getConfig).mockReturnValue({ shipping: invalidConfig } as any);
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(shippingFor(undefined).issue).not.toBeNull();
+      expect(shippingFor(undefined).issue).not.toBeNull();
+      expect(
+        log.mock.calls.filter((c) =>
+          String(c[0]).includes("shipping_config_invalid"),
+        ),
+      ).toHaveLength(1);
+    } finally {
+      log.mockRestore();
+    }
+  });
 });

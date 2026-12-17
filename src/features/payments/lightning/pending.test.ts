@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { D1Database } from "@cloudflare/workers-types";
 import { createFakeD1 } from "../../../../test/helpers/fakeD1";
 import {
   createPendingPayment,
@@ -115,6 +116,12 @@ describe("pendingToPaidOrder", () => {
       line1: "1 High St",
       country: "GB",
     });
+  });
+
+  it("omits items and the snapshot issue when the row has no snapshot", () => {
+    const order = pendingToPaidOrder(row({ items: null }));
+    expect(order.items).toEqual([]);
+    expect(order.snapshotIssue).toBeNull();
   });
 
   it("maps delivery_method: pickup, shipping, and legacy null", () => {
@@ -294,5 +301,22 @@ describe("pending payment storage", () => {
       markPendingReviewed(fake.db, "missing", "expired"),
     ).resolves.toBe(false);
     fake.close();
+  });
+
+  it("returns empty review lists and false when D1 omits results/meta", async () => {
+    const stmt = {
+      bind() {
+        return stmt;
+      },
+      async all() {
+        return {};
+      },
+      async run() {
+        return {};
+      },
+    };
+    const db = { prepare: () => stmt } as unknown as D1Database;
+    expect(await listReviewPendingPayments(db)).toEqual([]);
+    expect(await markPendingReviewed(db, "hash", "refunded")).toBe(false);
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { D1Database } from "@cloudflare/workers-types";
-import { seedDemoCatalog } from "./demo";
+import { catalogIsEmpty, seedDemoCatalog } from "./demo";
 
 interface FakeStatement {
   sql: string;
@@ -28,6 +28,28 @@ function fakeDb(onBatch: (statements: FakeStatement[]) => Promise<unknown>) {
   } as unknown as D1Database;
   return { db, batches };
 }
+
+describe("catalogIsEmpty", () => {
+  const dbReturning = (row: { n: number } | null) =>
+    ({
+      prepare() {
+        return {
+          async first() {
+            return row;
+          },
+        };
+      },
+    }) as unknown as D1Database;
+
+  it("is true when the product count is zero or the row is missing", async () => {
+    await expect(catalogIsEmpty(dbReturning({ n: 0 }))).resolves.toBe(true);
+    await expect(catalogIsEmpty(dbReturning(null))).resolves.toBe(true);
+  });
+
+  it("is false as soon as a product exists", async () => {
+    await expect(catalogIsEmpty(dbReturning({ n: 1 }))).resolves.toBe(false);
+  });
+});
 
 describe("seedDemoCatalog", () => {
   it("stamps the store currency in the same batch as the seed inserts", async () => {

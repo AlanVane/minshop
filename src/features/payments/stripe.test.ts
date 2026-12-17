@@ -35,6 +35,7 @@ vi.mock("stripe", () => {
 });
 
 import {
+  buildStripePaidResult,
   inspectStripeSession,
   createStripeProvider,
   recordStripePending,
@@ -113,6 +114,58 @@ describe("recordStripePending", () => {
     expect(row[9]).toBe(0);
     expect(row[14]).toBe(new Date((1_800_000_000 + 300) * 1000).toISOString());
     expect(row[15]).toBe("res_1");
+  });
+
+  it("derives total, currency, email, and ids when session fields are absent", async () => {
+    const { db, binds } = captureDb();
+    const session = {
+      id: "cs_min",
+      expires_at: 1_800_000_000,
+    } as unknown as Stripe.Checkout.Session;
+    await recordStripePending(db, session, {
+      lineItems: [
+        { name: "Tea", amountCents: 300, currency: "eur", quantity: 2 },
+      ],
+      successUrl: "https://shop.test/ok",
+      cancelUrl: "https://shop.test/cancel",
+    });
+    const first = binds[0]!;
+    expect(first[0]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(first[5]).toBe(600);
+    expect(first[6]).toBe("eur");
+    expect(first[7]).toBeNull();
+    expect(first[8]).toBeNull();
+    expect(first[15]).toBeNull();
+
+    await recordStripePending(db, session, {
+      lineItems: [
+        { name: "Tea", amountCents: 300, currency: "eur", quantity: 1 },
+      ],
+      successUrl: "https://shop.test/ok",
+      cancelUrl: "https://shop.test/cancel",
+      selectedShipping: {
+        amountCents: 75,
+        label: "Post",
+        address: {},
+      } as never,
+      metadata: { public_id: "ord_x", reservation_id: null as never },
+    });
+    expect(binds[1]![5]).toBe(375);
+  });
+
+  it("falls back to usd when neither the session nor any line has a currency", async () => {
+    const { db, binds } = captureDb();
+    const session = {
+      id: "cs_empty",
+      expires_at: 1_800_000_000,
+    } as unknown as Stripe.Checkout.Session;
+    await recordStripePending(db, session, {
+      lineItems: [],
+      successUrl: "https://shop.test/ok",
+      cancelUrl: "https://shop.test/cancel",
+    });
+    expect(binds[0]![5]).toBe(0);
+    expect(binds[0]![6]).toBe("usd");
   });
 });
 
@@ -255,6 +308,54 @@ describe("inspectStripeSession", () => {
       await inspectStripeSession(client, "cs_async_processing", pending),
     ).toBeNull();
   });
+
+  it("keeps a complete async session with no expanded PaymentIntent", async () => {
+    const session = {
+      id: "cs_no_intent",
+      payment_status: "unpaid",
+      status: "complete",
+      payment_intent: null,
+    } as unknown as Stripe.Checkout.Session;
+    const { client } = fakeClient(session);
+    expect(
+      await inspectStripeSession(client, "cs_no_intent", pending),
+    ).toBeNull();
+
+    const stringIntent = {
+      ...session,
+      payment_intent: "pi_string",
+    } as unknown as Stripe.Checkout.Session;
+    const stringClient = fakeClient(stringIntent);
+    expect(
+      await inspectStripeSession(stringClient.client, "cs_no_intent", pending),
+    ).toBeNull();
+  });
+
+  it("releases a canceled async session using the public id when there is no reservation id", async () => {
+    const session = {
+      id: "cs_canceled",
+      payment_status: "unpaid",
+      status: "complete",
+      amount_total: 1000,
+      currency: "usd",
+      payment_intent: {
+        id: "pi_canceled",
+        status: "canceled",
+        amount: 1000,
+        currency: "usd",
+      },
+    } as unknown as Stripe.Checkout.Session;
+    const { client } = fakeClient(session);
+    expect(
+      await inspectStripeSession(client, "cs_canceled", {
+        reservation_id: null,
+        public_id: "ord_fallback",
+      }),
+    ).toEqual({
+      type: "checkout.session.async_payment_failed",
+      releaseReservationId: "ord_fallback",
+    });
+  });
 });
 
 describe("stripeRefundSync", () => {
@@ -308,6 +409,25 @@ describe("stripeRefundSync", () => {
       ),
     ).toBeNull();
   });
+
+  it("defaults missing refunded amount and currency", () => {
+    expect(
+      stripeRefundSync(
+        "ev_sparse",
+        {
+          id: "ch_sparse",
+          payment_intent: "pi_sparse",
+        } as unknown as Stripe.Charge,
+        false,
+      ),
+    ).toEqual({
+      eventId: "ev_sparse",
+      providerPaymentId: "pi_sparse",
+      providerChargeId: "ch_sparse",
+      cumulativeRefundedCents: 0,
+      currency: null,
+    });
+  });
 });
 
 describe("isStripeRefundStateEvent", () => {
@@ -353,6 +473,170 @@ describe("stripeRefundResult", () => {
     expect(stripeRefundResult({ id: "re_5", status: "succeeded" }).status).toBe(
       "succeeded",
     );
+  });
+
+  it("omits providerStatus when Stripe did not send one", () => {
+    expect(stripeRefundResult({ id: "re_6" })).toEqual({
+      id: "re_6",
+      status: "pending",
+      providerStatus: undefined,
+    });
+  });
+});
+
+describe("buildStripePaidResult", () => {
+  const clientWithRate = (rate?: unknown) =>
+    ({
+      checkout: { sessions: { retrieve: vi.fn() } },
+      shippingRates: {
+        retrieve: rate === undefined ? vi.fn() : vi.fn(async () => rate),
+      },
+    }) as unknown as StripeCheckoutClient;
+
+  const session = (over: Record<string, unknown> = {}) =>
+    ({
+      id: "cs_paid",
+      amount_total: 2500,
+      currency: "gbp",
+      ...over,
+    }) as unknown as Stripe.Checkout.Session;
+
+  it("parses metadata items and ignores a missing shipping rate", async () => {
+    const result = await buildStripePaidResult(
+      clientWithRate(),
+      session({
+        metadata: {
+          public_id: "ord_1",
+          items: JSON.stringify([{ id: 1, q: 2, n: "Tee", p: 1250 }]),
+        },
+        shipping_cost: {},
+      }),
+      "stripe.paid",
+    );
+    expect(result.order?.items).toEqual([
+      {
+        productId: 1,
+        variantId: null,
+        name: "Tee",
+        priceCents: 1250,
+        quantity: 2,
+      },
+    ]);
+    expect(result.order?.shippingLabel).toBeNull();
+    expect(result.order?.deliveryMethod).toBeNull();
+  });
+
+  it("records a snapshot issue when metadata items cannot be parsed", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const result = await buildStripePaidResult(
+        clientWithRate(),
+        session({
+          metadata: { items: "not-json" },
+        }),
+        "stripe.paid",
+      );
+      expect(result.order?.items).toBeUndefined();
+      expect(result.order?.snapshotIssue).toEqual({
+        source: "stripe",
+        reference: "cs_paid",
+        raw: "not-json",
+      });
+      expect(log).toHaveBeenCalledWith(
+        expect.stringContaining('"checkout_snapshot_parse_failed"'),
+      );
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("reads an expanded shipping rate object and its missing label", async () => {
+    const full = await buildStripePaidResult(
+      clientWithRate(),
+      session({
+        shipping_cost: {
+          shipping_rate: {
+            display_name: "Courier",
+            metadata: { delivery: "shipping" },
+          },
+        },
+      }),
+      "stripe.paid",
+    );
+    expect(full.order?.shippingLabel).toBe("Courier");
+    expect(full.order?.deliveryMethod).toBe("shipping");
+
+    const sparse = await buildStripePaidResult(
+      clientWithRate(),
+      session({
+        shipping_cost: {
+          shipping_rate: { metadata: {} },
+        },
+      }),
+      "stripe.paid",
+    );
+    expect(sparse.order?.shippingLabel).toBeNull();
+    expect(sparse.order?.deliveryMethod).toBe("unknown");
+  });
+
+  it("reads a retrieved rate without a display name", async () => {
+    const result = await buildStripePaidResult(
+      clientWithRate({ metadata: { delivery: "pickup" } }),
+      session({
+        shipping_cost: { shipping_rate: "shr_1" },
+      }),
+      "stripe.paid",
+    );
+    expect(result.order?.shippingLabel).toBeNull();
+    expect(result.order?.deliveryMethod).toBe("pickup");
+  });
+
+  it("maps both collected_information and legacy shipping_details addresses", async () => {
+    const full = await buildStripePaidResult(
+      clientWithRate(),
+      session({
+        collected_information: {
+          shipping_details: {
+            name: "Buyer",
+            address: {
+              line1: "1 Test St",
+              line2: "Flat 2",
+              city: "London",
+              state: "LDN",
+              postal_code: "N1",
+              country: "GB",
+            },
+          },
+        },
+      }),
+      "stripe.paid",
+    );
+    expect(full.order?.shippingAddress).toEqual({
+      name: "Buyer",
+      line1: "1 Test St",
+      line2: "Flat 2",
+      city: "London",
+      state: "LDN",
+      postal: "N1",
+      country: "GB",
+    });
+
+    const sparse = await buildStripePaidResult(
+      clientWithRate(),
+      session({
+        shipping_details: { address: {} },
+      }),
+      "stripe.paid",
+    );
+    expect(sparse.order?.shippingAddress).toEqual({
+      name: null,
+      line1: null,
+      line2: null,
+      city: null,
+      state: null,
+      postal: null,
+      country: null,
+    });
   });
 });
 
@@ -536,6 +820,38 @@ describe("createStripeProvider.createCheckout", () => {
       "D1 write failed",
     );
   });
+
+  it("still sends weight-only metadata without caller metadata and defaults shipping currency", async () => {
+    stripeState.sessionsCreate.mockReset();
+    stripeState.sessionsCreate.mockResolvedValue({
+      id: "cs_5",
+      url: "https://checkout.stripe.test/5",
+      amount_total: 0,
+      currency: "gbp",
+      expires_at: 1_800_000_000,
+    });
+    const provider = createStripeProvider(captureDb().db, "sk_test", "whsec");
+    await provider.createCheckout(
+      checkoutParams({
+        lineItems: [],
+        metadata: undefined,
+        shipping: {
+          addressCountries: ["GB"],
+          options: [{ label: "Post", amountCents: 0 }],
+          shipmentWeightGrams: 100,
+        },
+      }),
+    );
+    const arg = stripeState.sessionsCreate.mock.calls[0]![0] as Record<
+      string,
+      unknown
+    >;
+    expect(arg.metadata).toEqual({ shipping_weight_grams: "100" });
+    const options = arg.shipping_options as Array<{
+      shipping_rate_data: { fixed_amount: { currency: string } };
+    }>;
+    expect(options[0]!.shipping_rate_data.fixed_amount.currency).toBe("usd");
+  });
 });
 
 function signedHeaders() {
@@ -597,6 +913,29 @@ describe("createStripeProvider.verifyWebhook", () => {
     expect(await provider().verifyWebhook("{}", signedHeaders())).toEqual({
       type: "checkout.session.completed",
       pendingReservationId: "res_2",
+    });
+
+    stripeState.constructEventAsync.mockResolvedValue({
+      type: "checkout.session.completed",
+      id: "ev_2",
+      data: { object: { payment_status: "unpaid", metadata: {} } },
+    });
+    expect(await provider().verifyWebhook("{}", signedHeaders())).toEqual({
+      type: "checkout.session.completed",
+      pendingReservationId: undefined,
+    });
+  });
+
+  it("releases expired sessions without a reservation id", async () => {
+    stripeState.constructEventAsync.mockReset();
+    stripeState.constructEventAsync.mockResolvedValue({
+      type: "checkout.session.expired",
+      id: "ev_exp",
+      data: { object: {} },
+    });
+    expect(await provider().verifyWebhook("{}", signedHeaders())).toEqual({
+      type: "checkout.session.expired",
+      releaseReservationId: undefined,
     });
   });
 
@@ -729,6 +1068,67 @@ describe("createStripeProvider.verifyWebhook", () => {
     });
     expect(await provider().verifyWebhook("{}", signedHeaders())).toEqual({
       type: "customer.created",
+    });
+  });
+
+  it("ignores refund events with no charge id or no payment intent correlation", async () => {
+    stripeState.constructEventAsync.mockReset();
+    stripeState.constructEventAsync.mockResolvedValue({
+      type: "refund.failed",
+      id: "ev_no_charge",
+      data: { object: { charge: null } },
+    });
+    expect(await provider().verifyWebhook("{}", signedHeaders())).toEqual({
+      type: "refund.failed",
+    });
+
+    stripeState.constructEventAsync.mockResolvedValue({
+      type: "refund.failed",
+      id: "ev_expanded_charge",
+      data: { object: { charge: { id: "ch_obj" }, payment_intent: "pi_ref" } },
+    });
+    stripeState.chargesRetrieve.mockReset();
+    stripeState.chargesRetrieve.mockResolvedValue({
+      id: "ch_obj",
+      payment_intent: null,
+      amount_refunded: 100,
+    });
+    expect(await provider().verifyWebhook("{}", signedHeaders())).toEqual({
+      type: "refund.failed",
+      refundSync: {
+        eventId: "ev_expanded_charge",
+        providerPaymentId: "pi_ref",
+        providerChargeId: "ch_obj",
+        cumulativeRefundedCents: 100,
+        currency: null,
+        allowDecrease: true,
+      },
+    });
+
+    stripeState.chargesRetrieve.mockResolvedValue({
+      id: "ch_obj",
+      payment_intent: null,
+      amount_refunded: 0,
+    });
+    stripeState.constructEventAsync.mockResolvedValue({
+      type: "refund.failed",
+      id: "ev_unmatched",
+      data: { object: { charge: "ch_obj", payment_intent: null } },
+    });
+    expect(await provider().verifyWebhook("{}", signedHeaders())).toEqual({
+      type: "refund.failed",
+    });
+  });
+
+  it("returns no refund sync for charge.refunded without a payment intent", async () => {
+    stripeState.constructEventAsync.mockReset();
+    stripeState.constructEventAsync.mockResolvedValue({
+      type: "charge.refunded",
+      id: "ev_orphan",
+      data: { object: { id: "ch_orphan", payment_intent: null } },
+    });
+    expect(await provider().verifyWebhook("{}", signedHeaders())).toEqual({
+      type: "charge.refunded",
     });
   });
 });

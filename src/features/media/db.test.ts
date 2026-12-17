@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { D1Database } from "@cloudflare/workers-types";
 import { createFakeD1 } from "../../../test/helpers/fakeD1";
 import {
   attachMediaToProduct,
@@ -237,6 +238,47 @@ describe("media/db writes", () => {
       replaceProductImageFromMedia(fake.db, 999, "media/a.png", 1),
     ).resolves.toBe(false);
     fake.close();
+  });
+
+  it("falls back to empty results, zero counts, false writes, and null meta", async () => {
+    const stmt = {
+      bind() {
+        return stmt;
+      },
+      async all() {
+        return {};
+      },
+      async first() {
+        return null;
+      },
+      async run() {
+        return {};
+      },
+    };
+    const db = {
+      prepare() {
+        return stmt;
+      },
+    } as unknown as D1Database;
+
+    expect(await listMedia(db, 10, 0)).toEqual([]);
+    expect(await countMedia(db)).toBe(0);
+    expect(await trashMedia(db, 1)).toBe(false);
+    expect(await restoreMedia(db, 1)).toBe(false);
+    expect(await findMediaByKeys(db, ["media/a.png"])).toEqual([]);
+    await expect(
+      createMediaRecord(db, {
+        image_key: "media/a.png",
+        original_name: "a.png",
+        mime_type: null,
+        size_bytes: null,
+      }),
+    ).rejects.toThrow("media insert returned no row");
+    expect((await pageImageDimensions(db, 1)).size).toBe(0);
+    expect(await replaceProductImageFromMedia(db, 1, "media/a.png", 1)).toBe(
+      false,
+    );
+    expect(await setLogoFromMedia(db, "media/a.png")).toBe(false);
   });
 
   it("setLogoFromMedia writes the logo only when media exists and updates an existing logo", async () => {

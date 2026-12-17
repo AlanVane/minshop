@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { D1Database } from "@cloudflare/workers-types";
 import { createFakeD1 } from "../../../test/helpers/fakeD1";
 import {
   ancestors,
@@ -283,6 +284,42 @@ describe("categories/db writes", () => {
         .first<{ n: number }>(),
     ).toEqual({ n: 0 });
     fake.close();
+  });
+});
+
+describe("categories/db fallbacks", () => {
+  const emptyDb = () => {
+    const stmt = {
+      bind() {
+        return stmt;
+      },
+      async all() {
+        return {};
+      },
+      async first() {
+        return null;
+      },
+    };
+    return {
+      prepare() {
+        return stmt;
+      },
+    } as unknown as D1Database;
+  };
+
+  it("returns empty lists, maps, and zero counts when D1 omits results", async () => {
+    const db = emptyDb();
+    expect(await listCategories(db)).toEqual([]);
+    expect(await getCategoriesByPublicIds(db, ["cat_0123456789"])).toEqual([]);
+    expect(await descendantIds(db, 1)).toEqual([]);
+    expect(await ancestors(db, 1)).toEqual([]);
+    expect((await productCounts(db)).size).toBe(0);
+    expect(await categoriesForProduct(db, 1)).toEqual([]);
+    expect((await categoriesForProducts(db, [1])).get(1)).toEqual([]);
+    expect(await relatedProducts(db, 1)).toEqual([]);
+    expect(await productsInSharedCategories(db, [1], 4)).toEqual([]);
+    expect(await productsInCategory(db, 1, 10)).toEqual([]);
+    expect(await countProductsInCategory(db, 1)).toBe(0);
   });
 });
 

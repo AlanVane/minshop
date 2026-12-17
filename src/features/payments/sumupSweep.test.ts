@@ -87,4 +87,21 @@ describe("sweepExpiredSumUpCheckouts", () => {
     expect(await sweepExpiredSumUpCheckouts(db, null)).toBe(0);
     expect(settleSumUpCheckout).not.toHaveBeenCalled();
   });
+
+  it("returns 0 without a merchant code and tolerates missing results", async () => {
+    vi.mocked(getStoreSettings).mockResolvedValue({} as never);
+    const { db } = fakeDb([{ payment_hash: "paid" }]);
+    await expect(
+      sweepExpiredSumUpCheckouts(db, "https://shop.test", 10),
+    ).resolves.toBe(0);
+    expect(settleSumUpCheckout).not.toHaveBeenCalled();
+
+    vi.mocked(getStoreSettings).mockResolvedValue({
+      sumupMerchantCode: "merchant-1",
+    } as never);
+    const { db: emptyDb } = fakeDb(undefined as never);
+    await expect(
+      sweepExpiredSumUpCheckouts(emptyDb, "https://shop.test", 10),
+    ).resolves.toBe(0);
+  });
 });

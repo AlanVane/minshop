@@ -58,6 +58,16 @@ describe("isoOrderDate", () => {
       "2026-08-27T12:00:00.000Z",
     );
   });
+
+  it("accepts explicit ISO timestamps, offsets, and falls back on invalid input", () => {
+    expect(isoOrderDate("2026-08-27T12:00:00Z")).toBe(
+      "2026-08-27T12:00:00.000Z",
+    );
+    expect(isoOrderDate("2026-08-27T12:00:00+01:00")).toBe(
+      "2026-08-27T11:00:00.000Z",
+    );
+    expect(isoOrderDate("not a date")).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  });
 });
 
 describe("clickDropDashboardUrl", () => {
@@ -210,6 +220,67 @@ describe("fetchClickDropOrder", () => {
     const result = await fetchClickDropOrder("key", 42);
     expect(result).toMatchObject({ ok: false, notFound: true });
   });
+
+  it("handles 401, non-JSON errors, message-less errors, object payloads, and empty payloads", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({}), { status: 401 })),
+    );
+    await expect(fetchClickDropOrder("key", 42)).resolves.toMatchObject({
+      ok: false,
+      error: expect.stringContaining("API key"),
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("not json", { status: 400 })),
+    );
+    await expect(fetchClickDropOrder("key", 42)).resolves.toMatchObject({
+      ok: false,
+      uncertain: false,
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("", { status: 500 })),
+    );
+    await expect(fetchClickDropOrder("key", 42)).resolves.toMatchObject({
+      ok: false,
+      uncertain: true,
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({}), { status: 400 })),
+    );
+    await expect(fetchClickDropOrder("key", 42)).resolves.toMatchObject({
+      ok: false,
+      error: expect.stringContaining("400"),
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({ orderIdentifier: 42, trackingNumber: "TT2" }),
+            { status: 200 },
+          ),
+      ),
+    );
+    await expect(fetchClickDropOrder("key", 42)).resolves.toMatchObject({
+      ok: true,
+      value: { orderIdentifier: 42, trackingNumber: "TT2" },
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify([]), { status: 200 })),
+    );
+    await expect(fetchClickDropOrder("key", 42)).resolves.toMatchObject({
+      ok: false,
+      error: expect.stringContaining("empty"),
+    });
+  });
 });
 
 describe("pushOrderToClickDrop", () => {
@@ -283,6 +354,82 @@ describe("pushOrderToClickDrop", () => {
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toContain("no packed weight");
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses an incomplete recipient address before calling the API", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await pushOrderToClickDrop("key", {
+      order,
+      shipTo: { ...shipTo, name: "" },
+      items: [],
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain("address");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("handles 401, message-less errors, missing created ids, and uncertain classification", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({}), { status: 401 })),
+    );
+    await expect(
+      pushOrderToClickDrop("key", { order, shipTo, items: [] }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: expect.stringContaining("API key"),
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({}), { status: 400 })),
+    );
+    await expect(
+      pushOrderToClickDrop("key", { order, shipTo, items: [] }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: expect.stringContaining("400"),
+    });
+
+    const emptyIdCases: Array<[unknown, boolean]> = [
+      [{ createdOrders: [{}] }, true],
+      [{ errorsCount: 1, successCount: 0, createdOrders: [{}] }, false],
+      [{ errorsCount: 1, successCount: 1, createdOrders: [{}] }, true],
+    ];
+    for (const [body, uncertain] of emptyIdCases) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response(JSON.stringify(body), { status: 200 })),
+      );
+      const result = await pushOrderToClickDrop("key", {
+        order,
+        shipTo,
+        items: [],
+      });
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.error).toMatch(/order id/i);
+        expect(result.uncertain).toBe(uncertain);
+      }
+    }
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({ createdOrders: [{ orderIdentifier: 99 }] }),
+            { status: 200 },
+          ),
+      ),
+    );
+    await expect(
+      pushOrderToClickDrop("key", { order, shipTo, items: [] }),
+    ).resolves.toMatchObject({
+      ok: true,
+      value: { orderIdentifier: 99, orderReference: null },
+    });
   });
 });
 
@@ -544,5 +691,46 @@ describe("buildClickDropCreatePayload contents", () => {
     expect(item.orderTax).toBe(2);
     expect(item.shippingCostCharged).toBe(4);
     expect(item.total).toBe(25);
+  });
+
+  it("falls back to GBP, a timestamp reference, and empty recipient fields", () => {
+    const body = buildClickDropCreatePayload({
+      order: {
+        ...order,
+        public_id: null,
+        currency: "",
+      },
+      shipTo: {
+        name: undefined,
+        line1: undefined,
+        line2: undefined,
+        city: undefined,
+        state: undefined,
+        postal: undefined,
+        country: undefined,
+      } as never,
+      items: [{ name: "Widget", price_cents: 2100, quantity: 1 }],
+    });
+    const item = (body.items as Array<Record<string, unknown>>)[0]!;
+    expect(item.orderReference).toBe("order-2026-08-27 12:00:00");
+    expect(item.currencyCode).toBe("GBP");
+    expect(
+      (item.recipient as { address: Record<string, unknown> }).address,
+    ).toEqual({
+      fullName: "Customer",
+      addressLine1: "",
+      city: "",
+      countryCode: "GB",
+    });
+  });
+
+  it("throws when the packed weight is missing", () => {
+    expect(() =>
+      buildClickDropCreatePayload({
+        order: { ...order, shipping_weight_grams: null },
+        shipTo,
+        items: [],
+      }),
+    ).toThrow(/packed weight/);
   });
 });
