@@ -50,6 +50,80 @@ jobs:
       - name: Run complete verification
         run: npm run verify
 
+  changes:
+    name: Detect UI changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ui: ${{ steps.filter.outputs.ui }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Detect UI-related paths
+        id: filter
+        shell: bash
+        run: |
+          set -euo pipefail
+          head="$(git rev-parse HEAD)"
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            base="${{ github.event.pull_request.base.sha }}"
+          else
+            base="${{ github.event.before }}"
+          fi
+
+          ui=false
+          if [[ -z "$base" || "$base" =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            # A new branch or rewritten history has no usable base: run rather than skip.
+            ui=true
+          else
+            changed="$(git diff --name-only "$base" "$head")"
+            if grep -Eq '^(src/|public/|migrations/|scripts/|test/e2e/|\.github/workflows/)' <<<"$changed"; then
+              ui=true
+            elif grep -Eq '^(seed.*\.sql|astro\.config\.mjs|theme\.config\.json|tsconfig.*\.json|wrangler.*\.jsonc|package(-lock)?\.json|playwright\.config\.ts|\.nvmrc)$' <<<"$changed"; then
+              ui=true
+            fi
+          fi
+          echo "ui=$ui" >> "$GITHUB_OUTPUT"
+
+  e2e:
+    name: Browser E2E
+    needs: [changes, verify]
+    if: needs.changes.outputs.ui == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install storefront dependencies
+        run: npm ci
+
+      - name: Create isolated Wrangler configuration
+        run: |
+          sed \
+            -e 's/__NAME__/minshop-check/g' \
+            -e 's/__DB_NAME__/minshop-check-db/g' \
+            -e 's/__DB_ID__/00000000-0000-0000-0000-000000000000/g' \
+            -e 's/__BUCKET__/minshop-check-images/g' \
+            -e 's/__FILES_BUCKET__/minshop-check-files/g' \
+            wrangler.template.jsonc > wrangler.jsonc
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run browser E2E
+        run: npm run test:e2e
+
   # Which themes exist is a property of the TREE, not of this file: a generated
   # store carries its merchant-owned theme plus whatever shipped themes it kept,
   # and a hardcoded list here would silently stop covering them. Discovery

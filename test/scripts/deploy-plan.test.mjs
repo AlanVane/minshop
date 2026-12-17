@@ -313,9 +313,16 @@ describe('private deliverable provisioning', () => {
     const workflow = readFileSync('.github/workflows/verify.yml', 'utf8');
     expect(placeholders.length).toBeGreaterThan(0);
     for (const placeholder of placeholders) {
-      // Both render sites must cover it: the verify job and the theme matrix.
+      // Every CI job that renders the template must cover every placeholder:
+      // verify, e2e, and the theme matrix.
+      const renderSites =
+        workflow.split('wrangler.template.jsonc > wrangler.jsonc').length - 1;
+      expect(renderSites).toBeGreaterThan(0);
       const substitutions = workflow.split(`s/${placeholder}/`).length - 1;
-      expect(substitutions, `${placeholder} is not substituted at both render sites`).toBe(2);
+      expect(
+        substitutions,
+        `${placeholder} is not substituted at every render site`,
+      ).toBe(renderSites);
     }
   });
 
