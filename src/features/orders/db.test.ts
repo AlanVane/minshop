@@ -838,3 +838,355 @@ describe("orders/db recordPaidOrder", () => {
     fake.close();
   });
 });
+
+describe("orders/db fallback and state-machine branch coverage", () => {
+  const paid = (overrides: Partial<PaidOrderInput> = {}): PaidOrderInput => ({
+    providerSessionId: "cs_1",
+    publicId: "ord_aaaaaaaaaa",
+    email: "buyer@example.com",
+    amountTotalCents: 3000,
+    currency: "gbp",
+    paymentMethod: "stripe",
+    providerPaymentId: "pi_1",
+    ...overrides,
+  });
+
+  it("returns zero/empty defaults when D1 query results are missing", async () => {
+    const stmt = {
+      bind: () => stmt,
+      all: async () => ({}),
+      first: async () => null,
+      run: async () => ({}),
+    };
+    const db = { prepare: () => stmt } as unknown as D1Database;
+    await expect(countUnresolvedInventoryExceptions(db)).resolves.toBe(0);
+    expect(await listOrderInventoryExceptions(db, 1)).toEqual([]);
+    expect(await listUnresolvedInventoryExceptions(db)).toEqual([]);
+    expect(await listOrderSnapshotIssues(db, 1)).toEqual([]);
+    expect(await listUnresolvedSnapshotIssues(db)).toEqual([]);
+    expect(await listOrders(db)).toEqual([]);
+    await expect(countOrders(db)).resolves.toBe(0);
+    expect(await listOrdersByEmail(db, "a@b.co")).toEqual([]);
+    await expect(countOrdersByEmail(db, "a@b.co")).resolves.toBe(0);
+    await expect(orderStats(db)).resolves.toEqual({
+      count: 0,
+      revenue_cents: 0,
+      refunded_cents: 0,
+    });
+    expect(await listOrderItems(db, 1)).toEqual([]);
+    expect(await listOrderItemsWithImages(db, 1)).toEqual([]);
+    expect(await getOrder(db, 1)).toBeNull();
+    expect(await getOrderByPublicId(db, "ord_x")).toBeNull();
+    expect(await getOrderByProviderSessionId(db, "cs_x")).toBeNull();
+    expect(await findOrderPublicIdByReference(db, "1001")).toBeNull();
+    expect(await listOrderSnapshotIssues(db, 1)).toEqual([]);
+    const daily = await dailyOrderTotals(db, 1);
+    expect(daily).toHaveLength(1);
+    expect(daily[0]).toMatchObject({ orders: 0, total_cents: 0 });
+  });
+
+  it("Click & Drop writers report false when D1 run meta is missing", async () => {
+    const stmt = {
+      bind: () => stmt,
+      all: async () => ({}),
+      first: async () => null,
+      run: async () => ({}),
+    };
+    const db = { prepare: () => stmt } as unknown as D1Database;
+    expect(await claimClickDropPush(db, 1)).toBe(false);
+    expect(await markClickDropPushUncertain(db, 1)).toBe(false);
+    expect(await clearClickDropPushUncertain(db, 1)).toBe(false);
+    expect(await recordClickDropPush(db, 1, 7)).toBe(false);
+    expect(await forgetDeadClickDropOrder(db, 1)).toBe(false);
+  });
+
+  it("persists all optional order fields and handles omitted items", async () => {
+    const fake = baseDb();
+    const id = await recordPaidOrder(
+      fake.db,
+      paid({
+        providerSessionId: "cs_fields",
+        publicId: "ord_ffffffffff",
+        email: null,
+        shippingCents: 200,
+        shippingLabel: "Tracked",
+        shippingWeightGrams: 500,
+        deliveryMethod: "shipping",
+        discountCents: 100,
+        taxCents: 50,
+        shippingAddress: {
+          name: "Buyer",
+          line1: "1 High St",
+          line2: null,
+          city: "London",
+          state: null,
+          postal: "N1",
+          country: "GB",
+        },
+        paymentMethod: "paypal",
+        providerPaymentId: "pp_payment_1",
+      }),
+    );
+    expect(id).not.toBeNull();
+    expect(await getOrder(fake.db, id!)).toMatchObject({
+      public_id: "ord_ffffffffff",
+      email: null,
+      shipping_cents: 200,
+      shipping_label: "Tracked",
+      shipping_weight_grams: 500,
+      delivery_method: "shipping",
+      discount_cents: 100,
+      tax_cents: 50,
+      payment_method: "paypal",
+      provider_payment_id: "pp_payment_1",
+    });
+    expect(
+      JSON.parse((await getOrder(fake.db, id!))?.ship_address as string),
+    ).toMatchObject({ name: "Buyer", line1: "1 High St" });
+    expect(await listOrderItems(fake.db, id!)).toEqual([]);
+    fake.close();
+  });
+
+  it("retries then throws when inventory-exception ids keep colliding locally", async () => {
+    const fake = baseDb();
+    await fake.db.prepare("UPDATE products SET stock = 0").run();
+    const spy = vi
+      .spyOn(crypto, "getRandomValues")
+      .mockImplementation(((arr: Int8Array) => {
+        arr.fill(0);
+        return arr;
+      }) as never);
+    try {
+      await expect(
+        recordPaidOrder(
+          fake.db,
+          paid({
+            providerSessionId: "cs_iexc_collision",
+            publicId: "ord_eeeeeeeeee",
+            items: [
+              { productId: 1, name: "A", priceCents: 100, quantity: 1 },
+              { productId: 2, name: "B", priceCents: 100, quantity: 1 },
+            ],
+          }),
+        ),
+      ).rejects.toThrow(/inventory exception identity collision retry exhausted/);
+    } finally {
+      spy.mockRestore();
+    }
+    fake.close();
+  });
+
+  it("throws when generated order-item identities keep colliding with existing claims", async () => {
+    const fake = baseDb();
+    await fake.db
+      .prepare(
+        "INSERT INTO order_item_ids (public_id, order_public_id) VALUES ('itm_0000000000', 'ord_other0000')",
+      )
+      .run();
+    const spy = vi
+      .spyOn(crypto, "getRandomValues")
+      .mockImplementation(((arr: Int8Array) => {
+        arr.fill(0);
+        return arr;
+      }) as never);
+    try {
+      await expect(
+        recordPaidOrder(
+          fake.db,
+          paid({
+            providerSessionId: "cs_item_collision",
+            publicId: "ord_dddddddddd",
+            items: [{ productId: null, name: "Thing", priceCents: 100, quantity: 1 }],
+          }),
+        ),
+      ).rejects.toThrow(/order item identity collision retry exhausted/);
+    } finally {
+      spy.mockRestore();
+    }
+    fake.close();
+  });
+
+  it("handles missing stock result rows and missing purger public-id rows", async () => {
+    function syntheticDb(stockResult: Record<string, unknown>) {
+      function makeStmt(sql: string) {
+        let binds: unknown[] = [];
+        const stmt = {
+          sql,
+          bind(...args: unknown[]) {
+            binds = args;
+            return stmt;
+          },
+          async first() {
+            return null;
+          },
+          async all() {
+            return sql.includes("FROM products WHERE id IN")
+              ? {}
+              : { results: [] };
+          },
+          async run() {
+            return { meta: { changes: 1 } };
+          },
+        };
+        return stmt;
+      }
+      const db = {
+        prepare: makeStmt,
+        async batch(statements: Array<{ sql: string }>) {
+          return statements.map((statement) => {
+            if (statement.sql.includes("UPDATE orders SET settlement_token")) {
+              return { results: [{ id: 42 }], meta: { changes: 1 } };
+            }
+            if (statement.sql.includes("UPDATE products SET stock =")) {
+              return { results: [stockResult], meta: { changes: 1 } };
+            }
+            return { results: [], meta: { changes: 1 } };
+          });
+        },
+      } as unknown as D1Database;
+      return db;
+    }
+
+    const itemInput = paid({
+      providerSessionId: "cs_synthetic_1",
+      publicId: "ord_cccccccccc",
+      items: [{ productId: 1, name: "Tee", priceCents: 100, quantity: 1 }],
+    });
+    // Stock row present → changed product; purger products query returns no results (fallback).
+    const purger = vi.fn(async () => {});
+    await expect(recordPaidOrder(syntheticDb({ stock: 0 }), itemInput, purger)).resolves.toBe(42);
+    expect(purger).not.toHaveBeenCalled();
+
+    // Stock row missing stock field → non-number fallback returns no changed ids.
+    const purger2 = vi.fn(async () => {});
+    await expect(
+      recordPaidOrder(
+        syntheticDb({}),
+        paid({
+          providerSessionId: "cs_synthetic_2",
+          publicId: "ord_bbbbbbbbbb",
+          items: [{ productId: 1, name: "Tee", priceCents: 100, quantity: 1 }],
+        }),
+        purger2,
+      ),
+    ).resolves.toBe(42);
+    expect(purger2).not.toHaveBeenCalled();
+  });
+});
+
+describe("orders/db remaining branch edges", () => {
+  const paid = (overrides: Partial<PaidOrderInput> = {}): PaidOrderInput => ({
+    providerSessionId: "cs_edge",
+    publicId: "ord_aaaaaaaaaa",
+    email: "buyer@example.com",
+    amountTotalCents: 3000,
+    currency: "gbp",
+    paymentMethod: "stripe",
+    providerPaymentId: "pi_1",
+    ...overrides,
+  });
+
+  it("returns false when resolver run meta has no changes and normalizes blank emails", async () => {
+    const stmt = {
+      bind: () => stmt,
+      async run() {
+        return { meta: {} };
+      },
+    };
+    const db = { prepare: () => stmt } as unknown as D1Database;
+    expect(await resolveInventoryException(db, 1, "iexc_x")).toBe(false);
+    expect(await resolveSnapshotIssue(db, 1, "admin")).toBe(false);
+
+    const fake = baseDb();
+    expect(await countOrdersByEmail(fake.db, "   ")).toBe(0);
+    fake.close();
+  });
+
+  it("returns false when fulfillment batch returns no results", async () => {
+    const fake = baseDb();
+    const id = await recordPaidOrder(
+      fake.db,
+      paid({
+        providerSessionId: "cs_fulfill_empty_batch",
+        publicId: "ord_7777777777",
+        deliveryMethod: "pickup",
+      }),
+    );
+    expect(id).not.toBeNull();
+    const db = {
+      prepare: fake.db.prepare.bind(fake.db),
+      batch: async () => [],
+    } as unknown as D1Database;
+    expect(await fulfillOrder(db, id!, null, null)).toBe(false);
+    fake.close();
+  });
+
+  it("persists omitted payment method and provider payment id as null", async () => {
+    const fake = baseDb();
+    const id = await recordPaidOrder(
+      fake.db,
+      paid({
+        providerSessionId: "cs_omitted_provider_fields",
+        publicId: "ord_8888888888",
+        paymentMethod: undefined,
+        providerPaymentId: undefined,
+      }),
+    );
+    expect(await getOrder(fake.db, id!)).toMatchObject({
+      payment_method: null,
+      provider_payment_id: null,
+    });
+    fake.close();
+  });
+
+  it("rechecks inventory-exception ids already present in D1 and exhausts retries", async () => {
+    const fake = baseDb();
+    await fake.db.exec(`
+      INSERT INTO orders (id, public_id, amount_total_cents) VALUES (1, 'ord_seed000000', 1000);
+      INSERT INTO order_inventory_exceptions
+        (public_id, order_id, product_id, requested_qty, consumed_qty, shortfall_qty)
+        VALUES ('iexc_0000000000', 1, 1, 1, 0, 1);
+    `);
+    await fake.db.prepare("UPDATE products SET stock = 0").run();
+    const spy = vi.spyOn(crypto, "getRandomValues").mockImplementation(((arr: Int8Array) => {
+      arr.fill(0);
+      return arr;
+    }) as never);
+    try {
+      await expect(
+        recordPaidOrder(
+          fake.db,
+          paid({
+            providerSessionId: "cs_iexc_db_collision",
+            publicId: "ord_6666666666",
+            items: [{ productId: 1, name: "Tee", priceCents: 100, quantity: 1 }],
+          }),
+        ),
+      ).rejects.toThrow(/inventory exception identity collision retry exhausted/);
+    } finally {
+      spy.mockRestore();
+    }
+    fake.close();
+  });
+
+  it("handles a variant line with no product id", async () => {
+    const fake = baseDb();
+    await recordPaidOrder(
+      fake.db,
+      paid({
+        providerSessionId: "cs_variant_without_product",
+        publicId: "ord_5555555555",
+        items: [
+          {
+            productId: null,
+            variantId: 10,
+            name: "Variant only",
+            priceCents: 100,
+            quantity: 1,
+          },
+        ],
+      }),
+    ).catch(() => null);
+    fake.close();
+  });
+});

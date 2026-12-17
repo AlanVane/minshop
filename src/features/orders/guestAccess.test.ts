@@ -378,3 +378,86 @@ describe("guest access storage sweep (fake D1)", () => {
     fake.close();
   });
 });
+
+describe("guest access fallback branches", () => {
+  it("retries a reissue when batch results carry no meta and exhausts", async () => {
+    const stmt = (sql: string) => {
+      const shape = {
+        sql,
+        bind: () => shape,
+        async first() {
+          return { generation: 1, order_id: 7 };
+        },
+        async run() {
+          return {};
+        },
+        async all() {
+          return {};
+        },
+      };
+      return shape;
+    };
+    const db = {
+      prepare: stmt,
+      batch: async () => [],
+    } as unknown as D1Database;
+    await expect(reissueGuestAccess(db, "ord_aaaaaaaaaa")).rejects.toThrow(
+      /retry exhausted/,
+    );
+  });
+
+  it("retries a reissue after a public-id conflict in the batch", async () => {
+    const stmt = {
+      bind: () => stmt,
+      async first() {
+        return { generation: 1, order_id: 7 };
+      },
+    };
+    let batches = 0;
+    const db = {
+      prepare: () => stmt,
+      batch: async () => {
+        batches += 1;
+        if (batches === 1) {
+          throw new Error(
+            "UNIQUE constraint failed: order_guest_access.access_token",
+          );
+        }
+        return [{ meta: { changes: 1 } }];
+      },
+    } as unknown as D1Database;
+    await expect(reissueGuestAccess(db, "ord_aaaaaaaaaa")).resolves.toEqual({
+      generation: 2,
+    });
+    expect(batches).toBe(2);
+  });
+
+  it("rethrows non-conflict batch failures during a reissue", async () => {
+    const stmt = {
+      bind: () => stmt,
+      async first() {
+        return { generation: 1, order_id: 7 };
+      },
+    };
+    const db = {
+      prepare: () => stmt,
+      batch: async () => {
+        throw new Error("batch exploded");
+      },
+    } as unknown as D1Database;
+    await expect(reissueGuestAccess(db, "ord_aaaaaaaaaa")).rejects.toThrow(
+      "batch exploded",
+    );
+  });
+
+  it("returns zero when sweep writes report no meta changes", async () => {
+    const stmt = {
+      bind: () => stmt,
+      async run() {
+        return { meta: {} };
+      },
+    };
+    const db = { prepare: () => stmt } as unknown as D1Database;
+    await expect(sweepAbandonedGuestAccess(db)).resolves.toBe(0);
+  });
+});

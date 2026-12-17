@@ -466,3 +466,175 @@ describe("expiry sweeps and settlement reads", () => {
     fake.close();
   });
 });
+
+describe("reservation snapshot validation (fake D1)", () => {
+  const valid = () => ({
+    productId: 1,
+    variantId: null,
+    publicId: null,
+    fileKey: null,
+    fileName: null,
+    fileMime: null,
+    fileSizeBytes: null,
+    name: "Tee",
+    priceCents: 100,
+    quantity: 1,
+  });
+
+  it("rejects every malformed item shape across all snapshot readers", async () => {
+    const fake = createFakeD1({
+      seed: `
+        INSERT INTO checkout_reservations (public_id, items, payment_method, status, expires_at)
+          VALUES ('res_x', '[]', 'demo', 'active', datetime('now', '+1 hour'));
+      `,
+    });
+    const invalidShapes: unknown[] = [
+      { not: "array" },
+      [],
+      [{ ...valid(), productId: 0 }],
+      [{ ...valid(), productId: 1.5 }],
+      [{ ...valid(), quantity: 0 }],
+      [{ ...valid(), quantity: 1.5 }],
+      [{ ...valid(), priceCents: -1 }],
+      [{ ...valid(), priceCents: 1.5 }],
+      [{ ...valid(), variantId: 0 }],
+      [{ ...valid(), variantId: 1.5 }],
+      [{ ...valid(), publicId: "bad-prefix" }],
+      [{ ...valid(), publicId: 123 }],
+      [{ ...valid(), fileKey: 123 }],
+      [{ ...valid(), fileName: 123 }],
+      [{ ...valid(), fileMime: 123 }],
+      [{ ...valid(), fileSizeBytes: -1 }],
+      [{ ...valid(), fileSizeBytes: 1.5 }],
+      [{ ...valid(), name: 123 }],
+    ];
+    for (const shape of invalidShapes) {
+      await fake.db
+        .prepare("UPDATE checkout_reservations SET items = ? WHERE public_id = 'res_x'")
+        .bind(JSON.stringify(shape))
+        .run();
+      expect(await getActiveReservationItems(fake.db, "res_x")).toBeNull();
+      expect(await getSettlementReservation(fake.db, "res_x")).toBeNull();
+      expect(await getReservationStatusSnapshot(fake.db, "res_x")).toBeNull();
+    }
+    fake.close();
+  });
+
+  it("accepts a fully populated valid reservation snapshot", async () => {
+    const fake = createFakeD1({
+      seed: `
+        INSERT INTO checkout_reservations (public_id, items, payment_method, status, expires_at)
+          VALUES ('res_ok', '[]', 'demo', 'active', datetime('now', '+1 hour'));
+      `,
+    });
+    const full = {
+      ...valid(),
+      variantId: 2,
+      publicId: "itm_aaaaaaaaaa",
+      fileKey: "digital/a.pdf",
+      fileName: "a.pdf",
+      fileMime: "application/pdf",
+      fileSizeBytes: 10,
+    };
+    await fake.db
+      .prepare("UPDATE checkout_reservations SET items = ? WHERE public_id = 'res_ok'")
+      .bind(JSON.stringify([full]))
+      .run();
+    expect((await getActiveReservationItems(fake.db, "res_ok"))?.[0]).toEqual(full);
+    expect((await getSettlementReservation(fake.db, "res_ok"))?.items[0]).toEqual(full);
+    expect((await getReservationStatusSnapshot(fake.db, "res_ok"))?.items[0]).toEqual(full);
+    fake.close();
+  });
+
+  it("returns false from release when the guarded batch reports no released row", async () => {
+    const fake = createFakeD1({
+      seed: `
+        INSERT INTO products (id, name, price_cents, stock, active, public_id)
+          VALUES (1, 'Tee', 1000, 5, 1, 'prod_aaaaaaaaaa');
+        INSERT INTO checkout_reservations (public_id, items, payment_method, status, expires_at)
+          VALUES ('res_race', '[{"productId":1,"name":"Tee","priceCents":100,"quantity":1}]', 'demo', 'active', datetime('now', '+1 hour'));
+      `,
+    });
+    const losingDb = {
+      prepare: fake.db.prepare.bind(fake.db),
+      batch: async () => [],
+    } as unknown as D1Database;
+    const purger = vi.fn(async () => {});
+    await expect(releaseInventoryReservation(losingDb, "res_race", purger)).resolves.toBe(false);
+    expect(purger).not.toHaveBeenCalled();
+    fake.close();
+  });
+
+  it("throws when order-item claims keep colliding and rethrows non-collision batch failures", async () => {
+    const fake = seeded();
+    const spy = vi.spyOn(crypto, "getRandomValues").mockImplementation(((arr: Int8Array) => {
+      arr.fill(0);
+      return arr;
+    }) as never);
+    try {
+      await expect(
+        reserveInventory(
+          fake.db,
+          "res_dup_items",
+          [item({ quantity: 1 }), item({ quantity: 1 })],
+          600,
+          "demo",
+        ),
+      ).rejects.toThrow(/order item identity collision retry exhausted/);
+    } finally {
+      spy.mockRestore();
+    }
+
+    const failingDb = {
+      prepare: fake.db.prepare.bind(fake.db),
+      batch: async () => {
+        throw new Error("batch exploded");
+      },
+    } as unknown as D1Database;
+    await expect(
+      reserveInventory(failingDb, "res_batch_fail", [item({ quantity: 1 })], 600, "demo"),
+    ).rejects.toThrow("batch exploded");
+    fake.close();
+  });
+});
+
+describe("reservation missing query results", () => {
+  it("treats missing product public-id results as an empty purge list", async () => {
+    const fake = seedTinyStock();
+    await reserveInventory(
+      fake.db,
+      "res_purge_fallback",
+      [item({ productId: 2, quantity: 1 })],
+      600,
+      "demo",
+    );
+    const db = {
+      prepare(sql: string) {
+        if (sql.includes("SELECT id, public_id FROM products WHERE id IN")) {
+          const empty = {
+            bind: () => empty,
+            all: async () => ({}),
+          };
+          return empty;
+        }
+        return fake.db.prepare(sql);
+      },
+      batch: fake.db.batch.bind(fake.db),
+    } as unknown as D1Database;
+    const purger = vi.fn(async () => {});
+    await expect(
+      releaseInventoryReservation(db, "res_purge_fallback", purger),
+    ).resolves.toBe(true);
+    expect(purger).not.toHaveBeenCalled();
+    fake.close();
+  });
+
+  it("treats missing expired-row results as an empty sweep", async () => {
+    const stmt = {
+      bind: () => stmt,
+      all: async () => ({}),
+    };
+    const db = { prepare: () => stmt } as unknown as D1Database;
+    await expect(releaseExpiredReservations(db, 10)).resolves.toBeUndefined();
+  });
+});

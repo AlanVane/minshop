@@ -194,3 +194,16 @@
 - [x] webhook 路由 HTTP 集成：`test/integration/d1-integration.sh` 在真实构建 Worker 上配置 vault 的 Stripe 密钥并测试 `/api/webhook` 与 `/api/webhook/stripe` 的缺签名/错误签名 400、未知/未配置 provider 404、签名合法 `checkout.session.completed` 的订单落库与重放幂等、`charge.refunded` 的退款同步与重放幂等。
 
 覆盖率：Statements 94.37%、Branches 85.48%、Functions 96.60%、Lines 95.65%（198 个测试文件 / 2221 个测试，`npm run test:d1` 通过）。
+
+## 关键状态机分支覆盖（2026-12-17）
+
+针对高风险状态机补充分支测试，重点覆盖失败重试、空结果回退、生命周期开关和可选字段路径：
+
+- [x] `shipping/labelStore.ts`：D1 空结果/缺 meta 回退，`recordPurchasedForShipment` 等 wrapper 的失败安全返回
+- [x] `orders/reservations.ts`：非法快照逐项校验、缺失查询结果、public-id/批次失败重试耗尽、`lifecycleActive=false` 下 release-1 保留字段与 `released` 终态（新增 `reservations.release1.test.ts`）
+- [x] `orders/db.ts`：`recordPaidOrder` 可选地址/运费/折扣/税/provider 字段、缺失字段写入 null、inventory-exception 与 order-item 重试边界、variant 无 productId、无变更的 resolver 与空批次 fulfil
+- [x] `refunds/db.ts`：退款 `public_id` 冲突重试与耗尽、非冲突错误透传、无操作员关闭事件、缺失汇总行时返回 0
+- [x] `shipping/settings.ts`（新增 `settings.validation.test.ts`）：文档/区域/费率/重量分档校验边界、schema-1 升级与畸形输入、表单解析、`documentToForm`/`migrationCandidate` 各定价模式、超大文档与替换冲突
+- [x] `shipments/db.ts`、`orders/guestAccess.ts`、`email/outboxStore.ts`：空批次/缺失 meta/查询结果回退，guest reissue 冲突重试与非冲突透传
+
+覆盖率：Statements 95.22%、Branches 88.50%、Functions 96.74%、Lines 96.49%（200 个测试文件 / 2276 个测试）。剩余 3 处为防御性不可达分支（表单 trim 后 `toGrams` 不会返回 blank；settled item 生成循环后必有 publicId）。

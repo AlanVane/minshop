@@ -507,3 +507,39 @@ describe("shipment state transitions", () => {
     fake.close();
   });
 });
+
+describe("shipments/db fallback branches", () => {
+  it("returns empty/default values when reads have no result rows", async () => {
+    const stmt = {
+      bind: () => stmt,
+      all: async () => ({}),
+      first: async () => null,
+    };
+    const db = { prepare: () => stmt } as unknown as D1Database;
+    expect(await listRemainingOrderItems(db, 1)).toEqual([]);
+    expect(await orderShipmentSummary(db, 1)).toEqual({
+      shipment_count: 0,
+      shipped_units: 0,
+      shippable_units: 0,
+    });
+  });
+
+  it("treats empty batch results as no state transition", async () => {
+    const fake = orderDb();
+    const losingDb = {
+      prepare: fake.db.prepare.bind(fake.db),
+      batch: async () => [],
+    } as unknown as D1Database;
+    expect(await ensureSingleShipment(losingDb, 1)).toBeNull();
+    expect(await shipShipment(losingDb, 10, 1, "ups", "UP1")).toBe(false);
+    expect(await unshShipment(losingDb, 10, 1)).toBe(false);
+
+    await fake.db
+      .prepare(
+        "INSERT INTO shipments (id, public_id, order_id, status) VALUES (10, 'shp_aaaaaaaaaa', 1, 'pending')",
+      )
+      .run();
+    expect(await cancelShipment(losingDb, 10, 1)).toBe("not_pending");
+    fake.close();
+  });
+});
